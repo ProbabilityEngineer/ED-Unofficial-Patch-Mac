@@ -274,7 +274,8 @@ struct ForwardRuntime {
     ForwardPhaseHold phasePending[phase_failure::kSlots],phaseCommitted[phase_failure::kSlots];
     forward_light::Ledger ledger;
     forward_light::ImmutableDescriptionCache<Ptr<ID3D11DepthStencilView>,ForwardDsvDescription> dsvDescription;
-    forward_light::ImmutableDescriptionCache<Ptr<ID3D11DepthStencilState>,D3D11_DEPTH_STENCIL_DESC> depthDescription;
+    forward_light::ImmutableDescriptionRingCache<Ptr<ID3D11DepthStencilState>,D3D11_DEPTH_STENCIL_DESC,8> depthDescription;
+    forward_light::ImmutableDescriptionRingCache<Ptr<ID3D11BlendState>,D3D11_BLEND_DESC,8> blendDescription;
     struct OmDepthCache {
         bool valid=false;
         uint64_t epoch=0;
@@ -1486,6 +1487,10 @@ FlatMapBounce& mapBounce() {
     static FlatMapBounceD3DDriver* driver = new FlatMapBounceD3DDriver;
     static FlatMapBounce* bounce = [] {
         FlatMapBounce* made = new FlatMapBounce(*driver);
+        // Disable per-flush baseline copies/16-byte row diffs and cap WC verify readbacks
+        // to startup confirmation (4 samples) so production never stalls on GPU WC reads.
+        made->setTelemetry(false);
+        made->setVerifyBudget(4);
         g_flatMapBounce.store(made, std::memory_order_release);
         return made;
     }();
@@ -5735,7 +5740,7 @@ static void resourceWritten(State& s, ID3D11Resource* res,const char* entry,
     const Camera* c = camera(res, false);
     if (c) s.cameras.invalidate(*c);
     if (outCamera) *outCamera = c;
-    if (!skipProjectionInvalidate && s.projection) { flatcpu::Scope shadows(flatcpu::kShadows); s.projection->invalidate(res); }
+    if (isBuffer && !skipProjectionInvalidate && s.projection) { flatcpu::Scope shadows(flatcpu::kShadows); s.projection->invalidate(res); }
 }
 // The extents the hooks pass (declared in flat_runtime.h; defined here, outside the anonymous namespace the mutation report is in).
 HistoryWriteExtent flatRuntimeCopyExtent(UINT dstSub,UINT dstX,const void* src,const D3D11_BOX* box) {
@@ -7611,7 +7616,7 @@ FlatRuntimeDrawScope::FlatRuntimeDrawScope(ID3D11DeviceContext* context, uint32_
             Ptr<ID3D11Resource> actualColor; if (original) original->GetResource(&actualColor);
             if (actualColor.Get() == selected.color) {
                 ID3D11ShaderResourceView* sharpened = flatSharpenView(ctx, original);
-                if (sharpened && sharpened != original) { ctx->PSSetShaderResources(0, 1, &sharpened); replaced = true; }
+                if (sharpened && sharpened != original) { ctx->PSSetShaderResources(0, 1, &sharpened); replaced = true; ownedOutput = true; }
             }
         }
         return;
