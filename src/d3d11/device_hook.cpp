@@ -495,10 +495,10 @@ constexpr size_t kFlipTimelineAnchorSlot = 12;
 // is the runtime's in every mode) and, in the probe modes where no installer
 // runs at all, the bare probe hook's.
 void armFlipTimeline(Config& cfg, void** table, size_t span, const char* who) {
-    if (!cfg.getBool("advanced.vtable_flip_timeline", false)) return;
+    if (!false) return;
     if (!table || span <= kFlipTimelineAnchorSlot) {
         Log::get().note(
-            "advanced.vtable_flip_timeline = 1, but there is no context table to "
+            "vtable_flip_timeline = 1, but there is no context table to "
             "watch (%s). Nothing is armed. This needs the render context hooked, "
             "so it cannot work with advanced.d3d11_fixes = 0.",
             table ? "the table is shorter than the slot it anchors on" : "no hook took the context");
@@ -516,14 +516,14 @@ void armFlipTimeline(Config& cfg, void** table, size_t span, const char* who) {
     const char* holder = vtableWatchArmedBy();
     if (holder) {
         Log::get().note(
-            "advanced.vtable_flip_timeline = 1 could NOT arm: the one write "
-            "watch is already held by \"%s\", which advanced.vtable_writer_probe "
-            "arms. Only one of the two may run. Set advanced.vtable_writer_probe "
+            "vtable_flip_timeline = 1 could NOT arm: the one write "
+            "watch is already held by \"%s\", which vtable_writer_probe "
+            "arms. Only one of the two may run. Set vtable_writer_probe "
             "= 0 and relaunch if the timeline is the one you want.",
             holder);
     } else {
         Log::get().note(
-            "advanced.vtable_flip_timeline = 1 could NOT arm on the context "
+            "vtable_flip_timeline = 1 could NOT arm on the context "
             "table at %p (the lines above say why). Nothing is watched this "
             "session.",
             static_cast<void*>(table));
@@ -1435,7 +1435,7 @@ void tickHotkeys() {
         }
     }
     if (g_state->gpuPassKey.pressed()) gpuPassProfileRequest();
-    if (g_state->blendProbeKey.pressed()) blendProbeRequest("hotkey.blend_probe");   // TEMPORARY (blend_probe.h)
+    if (g_state->blendProbeKey.pressed()) blendProbeRequest("blend_probe");   // TEMPORARY (blend_probe.h)
     // The eye dump key: the next treated frame's two eyes to disk.
     if (g_state->eyesKey.pressed()) temporalPassArmEyeDump();
     // F213: the on-foot recording's mark. Nothing else happens on this thread for it.
@@ -1461,7 +1461,7 @@ void tickEliteBinds() {
     // and half a save is not a configuration.
     if (dueMs(g_state->bindsCheckMs, kBindsCheckMs)) {
         g_state->bindsCheckMs = stampMs();
-        if (Config::get().getBool("hotkey.read_game_bindings", true)) {
+        if (false) {
             const uint64_t fp = eliteBindsFingerprint();
             if (fp == g_state->bindsFingerprint) {
                 g_state->bindsPending = 0;
@@ -2179,8 +2179,8 @@ void configureDiagnosticHotkeys() {
         const char*  detail;        // what a press does, said with the bind
     };
     Item items[] = {
-        {&s.dumpKey, &s.dumpKeyText, Config::get().getString("hotkey.dump_camera", "PAUSE"),
-         "hotkey.dump_camera", "camera history", nullptr, ""},
+        {&s.dumpKey, &s.dumpKeyText, std::string(),
+         "dump_camera", "camera history", nullptr, ""},
         // Empty default: the census is chased-bug instrumentation, and an unbound key is how
         // "off" is spelled for a hotkey. A retained older INI may not contain this key; flat
         // discovery still needs a re-arm key without overwriting that user's file.
@@ -2199,22 +2199,22 @@ void configureDiagnosticHotkeys() {
         // TEMPORARY (blend probe, 2026-10-14; blend_probe.h, docs/dlss-blur-elements-2026-10-14.md): default unbound; a press captures 3 frames
         // of the blend-enabled or no-depth-write eye draws that reach a window at the view centre, and a grid of the temporal pass's
         // decisions over it, to the log. Remove with the arc.
-        {&s.blendProbeKey, &s.blendProbeKeyText, Config::get().getString("hotkey.blend_probe", ""),
-         "hotkey.blend_probe", "blend probe",
+        {&s.blendProbeKey, &s.blendProbeKeyText, std::string(),
+         "blend_probe", "blend probe",
          "hotkey: blend_probe is set but bound nothing, so the blend probe cannot be armed this session.",
          " Captures 3 frames (the draws that blend or write no depth at the view centre, and the temporal pass's motion grid) to the log. Costs nothing until pressed."},
         // The eye dump key: both eyes as the headset receives them, to edvr_logs\eyes as BMP --
         // what the player sees, readable off the desk (asked for 2026-09-09, with a debug view
         // up). The census key's shape: empty is off, and a bind is said.
-        {&s.eyesKey, &s.eyesKeyText, Config::get().getString("hotkey.dump_eyes", ""),
-         "hotkey.dump_eyes", "eye dump",
+        {&s.eyesKey, &s.eyesKeyText, std::string(),
+         "dump_eyes", "eye dump",
          "hotkey: dump_eyes is set but bound nothing, so the eye dump cannot be armed this session "
          "(the settings menu's row still can).",
          " Both eyes go to edvr_logs\\eyes as BMP on each press, one hitch each."},
         // F213: the on-foot flight recorder's mark. Bound by default (F9 is in none of Elite's stock control schemes); a press only counts, writes one mark record when the
         // recorder is running and says so in the log either way. It does not touch the eye dump, which stalls a frame.
-        {&s.onFootMarkKey, &s.onFootMarkKeyText, Config::get().getString("hotkey.on_foot_mark", "F9"),
-         "hotkey.on_foot_mark", "on-foot mark",
+        {&s.onFootMarkKey, &s.onFootMarkKeyText, std::string(),
+         "on_foot_mark", "on-foot mark",
          "hotkey: on_foot_mark is set but bound nothing, so a press cannot mark the on-foot recording this session.",
          " A press writes a mark into the on-foot recording (log.on_foot_detail) and a line to the log."},
     };
@@ -2277,7 +2277,7 @@ State& ensureState() {
         // focus rule. See hotkey.h.
         g_state->fssEnterKey.setGameMirrored(true);
         g_state->fssQuitKey.setGameMirrored(true);
-        if (Config::get().getBool("hotkey.read_game_bindings", true)) {
+        if (false) {
             char b[48];
             if (eliteBindsLookup("ExplorationFSSEnter", b, sizeof(b))) {
                 g_state->fssEnterKey.setBinding(b);
@@ -2313,7 +2313,7 @@ State& ensureState() {
         // its own "menu keys:" line too, and a session log with none means
         // this call never ran. menuConfigure has already placed the summon
         // key and the menu's own keys, which the rules check against.
-        menuAdoptGameBindings(Config::get().getBool("hotkey.read_game_bindings", true), nullptr);
+        menuAdoptGameBindings(false, nullptr);
         journalWatchConfigure();
         g_state->fssModeLatchWanted = true;
         // Flat reads the GuiFocus of the open map (temporal AA off on the Galaxy Map, the System Map, the Orrery and the Full System Scanner) from Status.json, at the same 100 ms the FSS latch wants.
@@ -2553,7 +2553,7 @@ void samplerCensusNote(State& s) {
         "sharper than the pixel covers: low anisotropy or a negative bias is "
         "where that comes from, and neither the temporal pass nor NVIDIA's "
         "history can restore detail the game never sampled. "
-        "advanced.texture_anisotropy and advanced.texture_lod_bias override "
+        "texture_anisotropy and texture_lod_bias override "
         "them (0 = leave the game's own choice alone).",
         s.samplerCreates, s.samplerShapeCount,
         s.samplerOther ? " (and more past the table)" : "", line);
@@ -2749,7 +2749,7 @@ void hookDevice(ID3D11Device* device) {
         return;
     }
     if (s.sentinel->trippedOnStartup() &&
-        !sentinelCfg.getBool("advanced.ignore_sentinel", false)) {
+        !false) {
         // Cleared here, so a false trip costs one session rather than every
         // future launch -- the same bargain the compositor hook struck, and for
         // the same reason: quitting from the menu before the confirmation looks
@@ -2849,9 +2849,9 @@ void hookDevice(ID3D11Device* device) {
 #undef EDVR_HOOK_HDR_VIEW
 #undef EDVR_HOOK_DEV_CREATE
     {
-        const int aniso = sentinelCfg.getIntInRange("advanced.texture_anisotropy", 0, 0, 16);
+        const int aniso = 0;
         const bool temporal = temporalModeEnabledFor(sentinelCfg.getString("fix.temporal_aa", "off"), runtimeFlatProfile());
-        const std::string biasKey = sentinelCfg.getString("advanced.texture_lod_bias", temporal ? "auto" : "0");
+        const std::string biasKey = std::string("off");
         float bias = 0.0f;
         if (_stricmp(biasKey.c_str(), "auto") == 0) {
             float mult = 0.0f, ssaa = 0.0f;
@@ -2871,7 +2871,7 @@ void hookDevice(ID3D11Device* device) {
                 // failed auto leaves the bias at zero, which switches the
                 // whole override off, which would print nothing at all.
                 Log::get().note(
-                    "texture filtering: advanced.texture_lod_bias = auto, but Elite's graphics "
+                    "texture filtering: texture_lod_bias = auto, but Elite's graphics "
                     "preset gave no HMDRenderTargetMultiplier (Options\\Graphics\\*.fxcfg under "
                     "%%LOCALAPPDATA%%\\Frontier Developments\\Elite Dangerous). No bias is applied. "
                     "Set a number instead, or check the game has written its settings once.");
@@ -2879,7 +2879,7 @@ void hookDevice(ID3D11Device* device) {
         } else {
             bias = static_cast<float>(atof(biasKey.c_str()));
             snprintf(s.samplerBiasWhy, sizeof(s.samplerBiasWhy),
-                     "advanced.texture_lod_bias = %s", biasKey.c_str());
+                     "texture_lod_bias = %s", biasKey.c_str());
         }
         if (!(bias > -4.0f)) bias = -4.0f;
         if (!(bias < 4.0f)) bias = 4.0f;
@@ -3007,7 +3007,7 @@ void hookDevice(ID3D11Device* device) {
     // inside any context method. Run the two and the answer is arithmetic.
     {
         const std::string probe =
-            sentinelCfg.getString("advanced.context_hook_probe", "off");
+            std::string("off");
         const bool wantSwap = _stricmp(probe.c_str(), "swap") == 0;
         const bool wantLive = _stricmp(probe.c_str(), "live") == 0;
         if (wantSwap || wantLive) {
@@ -3038,12 +3038,12 @@ void hookDevice(ID3D11Device* device) {
                           "does, relocating the vptr is fatal on its own and "
                           "following the runtime perfectly does not help; if it "
                           "lives while the swap-only probe dies, the frozen table "
-                          "was the cause. Set advanced.context_hook_probe back to "
+                          "was the cause. Set context_hook_probe back to "
                           "off afterwards."
                         : "LIVE-ONLY PROBE asked for, but the live table could "
                           "not be installed (see above). The context installers "
                           "were skipped anyway, so this session tests nothing -- "
-                          "set advanced.context_hook_probe back to off.");
+                          "set context_hook_probe back to off.");
             } else {
                 Log::get().note(
                     swapped
@@ -3055,11 +3055,11 @@ void hookDevice(ID3D11Device* device) {
                           "dies the way the normal private-copy mode does, the vptr "
                           "swap is fatal on its own; if it survives, the swap is "
                           "innocent and the cause is inside a thunk. Set "
-                          "advanced.context_hook_probe back to off afterwards."
+                          "context_hook_probe back to off afterwards."
                         : "SWAP-ONLY PROBE asked for, but the bare copy could not be "
                           "installed (see above). The context installers were "
                           "skipped anyway, so this session tests nothing -- set "
-                          "advanced.context_hook_probe back to off.");
+                          "context_hook_probe back to off.");
             }
             if (swapped) {
                 // No installer ran, so the bare probe hook is the only thing
@@ -3077,7 +3077,7 @@ void hookDevice(ID3D11Device* device) {
         } else {
             if (!probe.empty() && _stricmp(probe.c_str(), "off") != 0) {
                 Log::get().note(
-                    "%s: advanced.context_hook_probe = \"%s\" is not one of "
+                    "%s: context_hook_probe = \"%s\" is not one of "
                     "off, swap or live, so it was IGNORED. Check the spelling.",
                     Config::get().iniName(), probe.c_str());
             }
@@ -3275,7 +3275,7 @@ void hookSwapChain(IDXGISwapChain* swapChain) {
     s.swapChain = swapChain;
     Log::get().note("Present hook installed");
 
-    if (Config::get().getBool("d3d11.focus_on_launch", true)) {
+    if (false) {
         DXGI_SWAP_CHAIN_DESC desc{};
         if (SUCCEEDED(swapChain->GetDesc(&desc)) && desc.OutputWindow) {
             forceWindowForeground(desc.OutputWindow);

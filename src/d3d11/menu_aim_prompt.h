@@ -87,8 +87,8 @@ inline Writes writesFor(int choice) noexcept {
     Writes w;
     if (choice != kMouseAim && choice != kLookToAim) return w;
     w.count = 2;
-    w.pair[0] = {"fix.native_on_foot_look_to_aim", choice == kLookToAim ? "on" : "off"};
-    w.pair[1] = {"menu.aim_choice_prompt", "off"};
+    w.pair[0] = {"native_on_foot_look_to_aim", choice == kLookToAim ? "on" : "off"};
+    w.pair[1] = {"aim_choice_prompt", "off"};
     return w;
 }
 
@@ -112,8 +112,8 @@ struct Decision {
 inline Decision decide(const Trigger& t) noexcept {
     if (t.shownThisSession) return {Verdict::Wait, "already shown this session"};
     if (!t.vr) return {Verdict::NotShown, "the flat profile has no such page"};
-    if (!t.keyOn) return {Verdict::NotShown, "menu.aim_choice_prompt is off"};
-    if (!t.nativeOnFoot) return {Verdict::NotShown, "fix.native_on_foot is off"};
+    if (!t.keyOn) return {Verdict::NotShown, "aim_choice_prompt is off"};
+    if (!t.nativeOnFoot) return {Verdict::NotShown, "native_on_foot is off"};
     if (t.menuOpen) return {Verdict::Wait, "the menu is open"};
     if (!t.focused) return {Verdict::Wait, "the game's window does not have the keyboard"};
     return {Verdict::Show, nullptr};

@@ -538,9 +538,9 @@ void depthProbeConfigure(Config& cfg) {
     // on), whatever the Anti-aliasing: with it off nothing else asks for the
     // pair, and the ADS sight lock and F113's row sources never had an eye.
     // The profile is asked first, so the flat profile never reads the key.
-    const bool captureOn = cfg.getBool("advanced.eye_depth_capture", false);
+    const bool captureOn = false;
     const bool vrProfile = false;
-    const bool nativeOnFootVr = vrProfile && depthProbeNativeOnFootVr(vrProfile, cfg.getString("fix.native_on_foot", "on"));
+    const bool nativeOnFootVr = vrProfile && depthProbeNativeOnFootVr(vrProfile, std::string("off"));
     const DepthProbeWhy why = depthProbeWhyFor(mode, captureOn, nativeOnFootVr);
     invalidateScenePickCache();
     const bool wasWanted = g_wanted, wasPickOnly = g_wanted && g_pickOnly;
@@ -561,7 +561,7 @@ void depthProbeConfigure(Config& cfg) {
                                 "rows from it; the depth census and readbacks run", mode.c_str());
                 break;
             case DepthProbeWhy::kCapture:
-                Log::get().note("depth probe: on for advanced.eye_depth_capture (fix.temporal_aa = %s): the eye run's capture and the ADS sight lock take the "
+                Log::get().note("depth probe: on for eye_depth_capture (fix.temporal_aa = %s): the eye run's capture and the ADS sight lock take the "
                                 "scene pair; the depth census and readbacks run", mode.empty() ? "off" : mode.c_str());
                 break;
             case DepthProbeWhy::kNativeOnFoot:
@@ -572,7 +572,7 @@ void depthProbeConfigure(Config& cfg) {
             default:
                 // The flat profile never runs the probe (its Anti-aliasing reads off here and the capture key is refused): no line there, so its log is as it was.
                 if (vrProfile)
-                    Log::get().note("depth probe: off (fix.temporal_aa is off, the eye depth capture is off, and native on-foot VR is off: fix.native_on_foot)");
+                    Log::get().note("depth probe: off (fix.temporal_aa is off, the eye depth capture is off, and native on-foot VR is off: native_on_foot)");
                 break;
         }
     }

@@ -199,7 +199,7 @@ void dropCapture() {
 }  // namespace
 
 void quadProbeConfigure(Config& cfg) {
-    const std::string spec = cfg.getString("advanced.quad_probe", "");
+    const std::string spec = std::string("off");
 
     uint32_t w = 0, h = 0, n = 0, skip = 0;
     char kind = 0;
@@ -255,8 +255,7 @@ void quadProbeConfigure(Config& cfg) {
             atLeastWanted = atLeast;
         }
     }
-    const uint32_t atMs = static_cast<uint32_t>(cfg.getIntInRange(
-        "advanced.quad_probe_at_ms", 0, 0, 3600000));
+    const uint32_t atMs = static_cast<uint32_t>(0);
 
     const bool armed = w != 0;
     // A re-armed probe is a fresh request: turning it off and on again is how

@@ -645,7 +645,7 @@ void menuComposeFooter(const MenuFooterInput& in, MenuMeasureFn measure, void* c
         // and that pair is on.
         snprintf(line2, sizeof(line2), "keys shared (%s)", in.pageName ? in.pageName : "");
     } else if (!in.privateWanted) {
-        snprintf(line2, sizeof(line2), "keys shared (menu.keyboard)");
+        snprintf(line2, sizeof(line2), "keys shared (keyboard)");
         if (in.adopted && offPair(in, pair, sizeof(pair))) {
             append(line2, sizeof(line2), "  ");
             append(line2, sizeof(line2), pair);

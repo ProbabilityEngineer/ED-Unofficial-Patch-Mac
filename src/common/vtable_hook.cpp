@@ -1526,7 +1526,7 @@ bool vtableWatchSlot(void** vtable, size_t slot, size_t slotCount,
             "NOT HERE: every re-patch this DLL makes goes through a function "
             "that makes the page writable first, so it never faults and the "
             "watch never sees it -- and while that page is open, a write by "
-            "anybody else lands unseen too. Set advanced.vtable_flip_timeline "
+            "anybody else lands unseen too. Set vtable_flip_timeline "
             "back to 0 afterwards.",
             g_watch.who, static_cast<unsigned>(kFlipFullLines),
             static_cast<unsigned>(kFlipCrumbs),
@@ -1535,7 +1535,7 @@ bool vtableWatchSlot(void** vtable, size_t slot, size_t slotCount,
         Log::get().note(
             "VTableHook %s: only writes INSIDE the table are reported; the rest "
             "are counted and summarised when it stops. Set "
-            "advanced.vtable_writer_probe back to 0 afterwards.",
+            "vtable_writer_probe back to 0 afterwards.",
             g_watch.who);
     }
     return true;

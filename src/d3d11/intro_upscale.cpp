@@ -430,7 +430,7 @@ bool build(ID3D11DeviceContext* ctx, ID3D11ShaderResourceView* src) {
                  (g_small[0].tex ? 2 : 0)) / 1048576.0;
         Log::get().note(
             "intro video upscale: %s -- %ux%u to %ux%u%s%s, and the composite "
-            "samples ours. The width is fix.vscreen_res_width, floored at "
+            "samples ours. The width is vscreen_res_width, floored at "
             "twice the source; %.0f MB while the intro runs. No resampler "
             "adds detail: this is a 1080p source either way, and its blocking "
             "is in the encode.",

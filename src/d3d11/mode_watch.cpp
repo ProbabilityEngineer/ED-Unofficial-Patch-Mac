@@ -380,7 +380,7 @@ private:
 // The settings patched into the game or the device at creation (design section 3.4, Q7). They keep the launch's values until the next
 // launch, so the switch line names each one whose value in the file now differs from the value in effect.
 constexpr size_t kPatchedCount = 3;
-const char* const kPatchedKeys[kPatchedCount] = {"advanced.texture_anisotropy", "advanced.texture_lod_bias", "fix.vscreen_res_width"};
+const char* const kPatchedKeys[kPatchedCount] = {"texture anisotropy", "texture LOD bias", "on-foot screen width"};
 // The values in effect, read once in modeWatchStart (after Config::init, before the device exists). Never updated: a switch changes the
 // file's values, not the game's.
 std::string g_inEffect[kPatchedCount];
@@ -390,9 +390,8 @@ std::string g_inEffect[kPatchedCount];
 void readPatched(std::string* out) {
     const Config& cfg = Config::get();
     const bool temporal = temporalModeEnabled(cfg.getString("fix.temporal_aa", "off"));
-    out[0] = cfg.getString(kPatchedKeys[0], "0");
-    out[1] = cfg.getString(kPatchedKeys[1], temporal ? "auto" : "0");
-    out[2] = cfg.getString(kPatchedKeys[2], "auto");
+    (void)temporal;   // strip stage 2d: the three keys are gone; flat always read them as "off"
+    out[0] = out[1] = out[2] = "off";
 }
 
 // The rig's view of the switch (tools\profile_switch_test): real switches committed and teardowns run. The skip is the rig's control

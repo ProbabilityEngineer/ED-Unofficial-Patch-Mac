@@ -457,7 +457,7 @@ bool learnSize(ID3D11DeviceContext* ctx) {
                     "panel curvature: the SIZE buffer read back %.3f x %.3f, which "
                     "cannot be a panel size. The bend needs a gain in model units "
                     "and there is none to be had, so it stands down. Set "
-                    "advanced.panel_curvature_z_gain to supply one by hand.",
+                    "panel_curvature_z_gain to supply one by hand.",
                     sz[0], sz[1]);
                 detail::g_panelCurveStoodDown = true;
             }
@@ -487,7 +487,7 @@ bool learnSize(ID3D11DeviceContext* ctx) {
             Log::get().note(
                 "panel curvature: nothing is bound to vertex slots 1..3, so the "
                 "panel's SIZE cannot be read and the bend has no gain to put it in "
-                "model units. Standing down. advanced.panel_curvature_z_gain "
+                "model units. Standing down. panel_curvature_z_gain "
                 "supplies one by hand if this build binds it elsewhere.");
             detail::g_panelCurveStoodDown = true;
         }
@@ -724,7 +724,7 @@ void panelCurveConfigure(Config& cfg) {
     const int wasSeg = detail::g_panelCurveSegments;
     const int wasSign = g_sign;
 
-    float c = cfg.getFloat("fix.panel_curvature", 0.0f);
+    float c = 0.0f;
     if (c < 0.0f || c > kMaxCurvature) {
         Log::get().note(
             "panel curvature: %.3f is outside 0..%.1f -- the number is the fraction "
@@ -735,14 +735,13 @@ void panelCurveConfigure(Config& cfg) {
     }
     detail::g_panelCurveCurvature = c;
     g_sWanted = c > 0.0f && !g_sStoodDown;   // the surface strip follows the live curvature, and nothing else of the screen's
-    detail::g_panelCurveSegments = cfg.getIntInRange("advanced.panel_curvature_segments",
-                                   kDefaultSegments, kMinSegments, kMaxSegments);
+    detail::g_panelCurveSegments = 0;
     // Which way the bend goes. 1 is toward the viewer and is correct on the
     // build this was measured against; -1 is the escape hatch if a game
     // update ever flips the handedness of the panel's transform. See
     // kTowardViewer for what was measured and how.
-    g_sign = cfg.getIntInRange("advanced.panel_curvature_sign", 1, -1, 1) < 0 ? -1 : 1;
-    g_zGainCfg = cfg.getFloat("advanced.panel_curvature_z_gain", 0.0f);
+    g_sign = 0 < 0 ? -1 : 1;
+    g_zGainCfg = 0.0f;
     if (g_zGainCfg < 0.0f || g_zGainCfg > 10000.0f) g_zGainCfg = 0.0f;
 
     // A strip of N columns has N-1 INTERIOR vertex columns, and the whole
@@ -759,7 +758,7 @@ void panelCurveConfigure(Config& cfg) {
             "the two edges always get the same depth, because cos is even. So the "
             "screen will stay FLAT and merely move away and narrow, which looks "
             "like it receding rather than curving. Raise "
-            "advanced.panel_curvature_segments to 64 to see the bend.",
+            "panel_curvature_segments to 64 to see the bend.",
             detail::g_panelCurveSegments, detail::g_panelCurveSegments == 1 ? "" : "s", detail::g_panelCurveSegments, detail::g_panelCurveSegments - 1);
     }
 
@@ -810,7 +809,7 @@ bool panelCurveSubstitute(ID3D11DeviceContext* ctx, PanelCurveDrawFn draw, bool 
                 "winding is inverted; if it is flat with several columns, the bend "
                 "is being cancelled by the transform; if it bows AWAY from you, "
                 "this build's handedness differs from the one this was measured "
-                "on and advanced.panel_curvature_sign = -1 is the fix.",
+                "on and panel_curvature_sign = -1 is the fix.",
                 detail::g_panelCurveSegments, detail::g_panelCurveCurvature);
         }
     });

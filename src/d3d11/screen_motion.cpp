@@ -226,7 +226,7 @@ void screenMotionConfigure(Config& cfg) {
     bool on=temporalModeEnabledFor(cfg.getString("fix.temporal_aa","off"), runtimeFlatProfile());
     if(on!=detail::g_screenMotionEnabled){g_gpu.close();g=State{};detail::g_screenMotionEnabled=on;detail::g_screenMotionFailed=false;}
     if(on&&!g_gpu.policyNoted){g_gpu.policyNoted=true;Log::get().note("on-foot motion GPU diagnostics: enabled for screen UI clears/reissues, per-eye screen projection, and weapon identify/capture/raster; exact sparse query intervals only, one admission per category per frame, 1800 source-frame windows and a 120-frame no-wait drain.");}
-    const bool weapon=cfg.getBool("fix.weapon_stability",true);
+    const bool weapon=false;
     if(weapon!=g.weapon)g_gpu.close();
     g.weapon=weapon;
     weaponMotionConfigure(detail::g_screenMotionEnabled && g.weapon);

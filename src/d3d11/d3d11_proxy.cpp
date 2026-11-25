@@ -746,7 +746,7 @@ HookMode contextHookModeFor(ID3D11DeviceContext* ctx) {
     // mode is fatal can pick the other for itself, in a text file, without a
     // build.
     const std::string want =
-        Config::get().getString("advanced.context_hook_mode", "auto");
+        std::string("off");
     HookMode mode = probed;
     const char* forced = nullptr;
     if (_stricmp(want.c_str(), "shared") == 0 ||
@@ -777,7 +777,7 @@ HookMode contextHookModeFor(ID3D11DeviceContext* ctx) {
         // their evening. Config's own numeric and boolean readers say this for
         // their own bad values; a string one has to say it itself.
         Log::get().note(
-            "%s: advanced.context_hook_mode = \"%s\" is not one of auto, "
+            "%s: context_hook_mode = \"%s\" is not one of auto, "
             "shared, private or live, so it was IGNORED and the probe decided as "
             "usual. Check the spelling.",
             Config::get().iniName(), want.c_str());
@@ -801,7 +801,7 @@ HookMode contextHookModeFor(ID3D11DeviceContext* ctx) {
         // being compared with another log, and it must not be something a
         // reader has to notice the ABSENCE of a word to spot.
         Log::get().note(
-            "context hook mode: FORCED to %s by advanced.context_hook_mode = "
+            "context hook mode: FORCED to %s by context_hook_mode = "
             "%s. The probe on its own would have chosen %s. Remove the setting "
             "to go back to the probe.",
             forced, want.c_str(), hookModeName(probed));

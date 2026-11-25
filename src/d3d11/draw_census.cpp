@@ -1583,7 +1583,7 @@ static void runCensusSchedule(uint32_t frameNo) {
         g_scheduleRead = true;
         g_firstFrameMs = stampMs();
         const std::string spec =
-            Config::get().getString("advanced.census_at_ms", "");
+            std::string("off");
         const char* p = spec.c_str();
         while (*p && g_scheduleCount < kMaxSchedule) {
             char* end = nullptr;
@@ -1595,7 +1595,7 @@ static void runCensusSchedule(uint32_t frameNo) {
         }
         if (g_scheduleCount) {
             Log::get().note(
-                "DC: advanced.census_at_ms holds %u moment(s) -- a census is "
+                "DC: census_at_ms holds %u moment(s) -- a census is "
                 "armed at each of them, measured from this first frame edge, "
                 "recording offscreen draws regardless of census_offscreen. "
                 "For the startup sequence, which no keypress can reach.",
@@ -1612,7 +1612,7 @@ static void runCensusSchedule(uint32_t frameNo) {
         g_forceOffscreen = true;
         drawGateArm();   // draw_gate.h: this tick is not the gate's sample
         Log::get().note(
-            "DC: census armed by advanced.census_at_ms entry %u of %u -- it "
+            "DC: census armed by census_at_ms entry %u of %u -- it "
             "asked for %llu ms and landed at %llu ms, frame %u.",
             i + 1, g_scheduleCount,
             static_cast<unsigned long long>(g_scheduleMs[i]),
@@ -1701,12 +1701,8 @@ void drawCensusFrameBoundary(uint32_t frameNo) {
             g_framesWanted = g_flatFrames;
             g_maxLines = g_flatLines;
         } else {
-            g_framesWanted = static_cast<uint32_t>(Config::get().getIntInRange(
-                "advanced.census_frames", static_cast<int>(kCensusFrames), 1,
-                static_cast<int>(kCensusFramesMax)));
-            g_maxLines = static_cast<uint32_t>(Config::get().getIntInRange(
-                "advanced.census_lines", static_cast<int>(kMaxLines), 256,
-                static_cast<int>(kMaxLinesCeiling)));
+            g_framesWanted = static_cast<uint32_t>(0);
+            g_maxLines = static_cast<uint32_t>(0);
         }
         detail::g_drawCensusFramesLeft = g_framesWanted;
         detail::g_drawCensusCaptureIdActive=detail::g_drawCensusCaptureIdPending;
@@ -1734,7 +1730,7 @@ void drawCensusFrameBoundary(uint32_t frameNo) {
         // The auto arm's rider wins over the ini: a census fired at an
         // offscreen build that recorded no offscreen draws is the exact
         // capture this module already wasted a day on once.
-        detail::g_drawCensusOffscreen = Config::get().getBool("advanced.census_offscreen", false) ||
+        detail::g_drawCensusOffscreen = false ||
                       g_forceOffscreen;
         g_forceOffscreen = false;
         // The CB watch's shader, and a fresh dump budget. The watch SLOTS
@@ -1744,14 +1740,13 @@ void drawCensusFrameBoundary(uint32_t frameNo) {
         // "unwritten".
         {
             const std::string cw =
-                Config::get().getString("advanced.census_cb_watch", "");
+                std::string("off");
             char* end = nullptr;
             g_cbWatchHash =
                 cw.empty() ? 0 : _strtoui64(cw.c_str(), &end, 16);
             g_cbWatchHash2 =
                 (end && *end == ',') ? _strtoui64(end + 1, nullptr, 16) : 0;
-            g_cbWatchSlot = static_cast<uint32_t>(Config::get().getIntInRange(
-                "advanced.census_cb_slot", 0, 0, 13));
+            g_cbWatchSlot = static_cast<uint32_t>(0);
         }
         g_cbDumps = 0;
         for (Interned& e : g_tab) e = Interned();

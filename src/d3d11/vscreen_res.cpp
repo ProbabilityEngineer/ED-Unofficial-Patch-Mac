@@ -400,7 +400,7 @@ void resolveVScreenTargetResolution(Config& cfg, uint32_t* outWidth, uint32_t* o
     if (outWidth) *outWidth = 0;
     if (outHeight) *outHeight = 0;
     if (outDecision) *outDecision = vscreenfit::Decision{};
-    const std::string widthCfg = cfg.getString("fix.vscreen_res_width", "auto");
+    const std::string widthCfg = std::string("off");
     uint32_t w = 0;
     if (_stricmp(widthCfg.c_str(), "auto") == 0) {
         uint32_t eyeWidth = 0;
@@ -410,14 +410,14 @@ void resolveVScreenTargetResolution(Config& cfg, uint32_t* outWidth, uint32_t* o
                     "vScreen resolution: auto, but no per-eye render width is on record "
                     "yet for this install -- the on-foot screen stays at the game's own "
                     "1920x1080 until a session with VR running has completed once. Set "
-                    "fix.vscreen_res_width to a width in pixels instead if you don't want "
+                    "vscreen_res_width to a width in pixels instead if you don't want "
                     "to wait.");
             }
             return;
         }
         vscreenfit::Inputs in;
         in.eyeWidth = eyeWidth;
-        in.distance = cfg.getFloat("fix.panel_distance", 1.0f);
+        in.distance = 0.0f;
         vscreenfit::Record stored;
         if (lastKnownPanelFootprint(cfg.logDir(), &stored)) {
             in.haveFootprint = true;
@@ -441,7 +441,7 @@ void resolveVScreenTargetResolution(Config& cfg, uint32_t* outWidth, uint32_t* o
     if (w > 8192) w = 8192;
     if (announce && _stricmp(widthCfg.c_str(), "auto") != 0) {
         Log::get().note(
-            "vScreen resolution: explicit %u wide (fix.vscreen_res_width), %ux%u at 16:9, "
+            "vScreen resolution: explicit %u wide (vscreen_res_width), %ux%u at 16:9, "
             "used exactly: auto's rule is not in play.",
             w, w, (w * 9 + 8) / 16);
     }

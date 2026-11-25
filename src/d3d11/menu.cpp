@@ -1974,7 +1974,7 @@ Page makeAimPromptPage() {
         e.choice = c;
         p.entries.push_back(e);
     }
-    const bool lookOn = _stricmp(Config::get().getString("fix.native_on_foot_look_to_aim", "off").c_str(), "on") == 0;
+    const bool lookOn = _stricmp(std::string("off").c_str(), "on") == 0;
     p.highlight = firstRow + aimprompt::highlightFor(lookOn);
     return p;
 }
@@ -3237,7 +3237,7 @@ void buildContent(MenuContent& c) {
                                      ? ". ED-UP keeps the menu key from the game, so those are masked while it is installed."
                                      : ". The key is watched, not captured: the game sees the press too, so one press does both.");
                     } else if (!s.readGameBindings && !runtimeFlatProfile()) {   // flat never reads them (the gate refuses the key), so it says nothing
-                        body += "\nNot checked against your Elite bindings (hotkey.read_game_bindings is off).";
+                        body += "\nNot checked against your Elite bindings (read_game_bindings is off).";
                     }
                 }
                 // The Anti-aliasing row's badge (above) explained: what runs instead of MetalFX, why, and what brings it back.
@@ -5276,7 +5276,7 @@ void menuAdoptGameBindings(bool enabled, const char* why) {
         }
         s.aliasSource = 1;
         s.contentDirty = true;
-        Log::get().note("menu keys: not read from Elite (hotkey.read_game_bindings = 0); the "
+        Log::get().note("menu keys: not read from Elite; the "
                         "menu's own keys only.");
         return;
     }
@@ -5312,10 +5312,10 @@ static void menuAdoptGameBindingsSwitch(Config& cfg, bool summonChanged, const s
     // the old key leaves hotkey.cpp's registry with the binding, and the tick
     // below re-resolves the aliases when the registry changes).
     {
-        const bool read = cfg.getBool("hotkey.read_game_bindings", true);
+        const bool read = false;
         if (s.configured && s.aliasSource != 0 && read != s.readGameBindings) {
             if (read) {
-                Log::get().note("menu keys: hotkey.read_game_bindings turned on; reading your "
+                Log::get().note("menu keys: read_game_bindings turned on; reading your "
                                 "Elite panel keys now.");
             }
             menuAdoptGameBindings(read, nullptr);
@@ -5361,8 +5361,8 @@ static void menuReadFpsOverlayKeys(Config& cfg) {
     State& s = g_s;
     const FpsOverlayMode mode = parseFpsOverlay(cfg.getString("menu.fps_overlay", "off").c_str());
     const bool ovLock = cfg.getBool("menu.fps_overlay_lock", false);
-    float yaw = cfg.getFloat("menu.fps_overlay_yaw", 0.0f);
-    float pitch = cfg.getFloat("menu.fps_overlay_pitch", 20.0f);
+    float yaw = 0.0f;
+    float pitch = 0.0f;
     if (!(yaw >= -60.0f) || yaw > 60.0f) yaw = 0.0f;
     if (!(pitch >= -45.0f) || pitch > 45.0f) pitch = 20.0f;
     if (s.configured && ovLock != s.overlayLock) {
@@ -5378,17 +5378,17 @@ static void menuReadFpsOverlayKeys(Config& cfg) {
 // The [menu] keys: the profiles that read them (menu_policy.h) -- the flat profile reads none, and its values are the policy's.
 static void menuReadMenuKeys(Config& cfg) {
     State& s = g_s;
-    const std::string kb = cfg.getString("menu.keyboard", "private");
+    const std::string kb = std::string("off");
     s.privateWanted = _stricmp(kb.c_str(), "shared") != 0;
-    const std::string aim = cfg.getString("menu.aim", "keys");
+    const std::string aim = std::string("off");
     s.aimMode = _stricmp(aim.c_str(), "head") == 0 ? 0 : _stricmp(aim.c_str(), "keys") == 0 ? 1 : 2;
-    float d = cfg.getFloat("menu.distance", 1.4f);
+    float d = 0.0f;
     if (!(d >= 0.5f) || d > 5.0f) d = 1.4f;
     s.distance = d;
-    float c = cfg.getFloat("menu.curve", 0.2f);
+    float c = 0.0f;
     if (!(c >= 0.0f) || c > 0.9f) c = 0.2f;
     s.curve = c;
-    float t = cfg.getFloat("menu.text_degrees", 1.1f);
+    float t = 0.0f;
     if (!(t >= 0.6f) || t > 3.0f) t = 1.1f;
     if (s.configured && t != s.textDeg) {
         // The floating monitor has its own reference raster. Make a text
@@ -5397,9 +5397,9 @@ static void menuReadMenuKeys(Config& cfg) {
         s.overlayTextMs = 0;
     }
     s.textDeg = t;
-    float w = cfg.getFloat("menu.width_degrees", 30.0f);
+    float w = 0.0f;
     if (!(w >= 16.0f) || w > 45.0f) w = 30.0f;
-    s.idleSeconds = cfg.getIntInRange("menu.idle_dismiss", 0, 0, 600);
+    s.idleSeconds = 0;
     s.tooltipDelayS = menuReadTooltipDelay(cfg);
     // With a tooltip beside it, the panel reaches out to
     // atan(2.14 * tan(w/2)) on the right -- 29.8 degrees at the default
@@ -5428,9 +5428,9 @@ static void menuReadMenuKeys(Config& cfg) {
     s.widthDeg = w;
     s.tooltipsWere = s.tooltipDelayS > 0.0f;
     s.toasts = cfg.getBool("menu.toasts", true);
-    s.aimPromptKeyOn = cfg.getBool("menu.aim_choice_prompt", true);   // F177
-    s.nativeOnFootKeyOn = _stricmp(cfg.getString("fix.native_on_foot", "on").c_str(), "on") == 0;
-    const bool dev = cfg.getBool("menu.developer", false);
+    s.aimPromptKeyOn = false;   // F177
+    s.nativeOnFootKeyOn = _stricmp(std::string("off").c_str(), "on") == 0;
+    const bool dev = false;
     if (dev != s.developer) {
         s.developer = dev;
         if (s.configured) buildPages();
