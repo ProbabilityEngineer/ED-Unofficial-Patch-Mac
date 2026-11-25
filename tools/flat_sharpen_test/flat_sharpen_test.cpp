@@ -668,7 +668,7 @@ void panelTable(const std::string& root, const std::string& gen) {
              at = schema.find(std::string("{\"advanced\", \"") + e.key + "\",", at + 1)) ++count;
         check(count == 1, (name + " appears once (no second row in the developer tier)").c_str());
     }
-    check(schemaRow(schema, "advanced", "slow_test_ms").find("MenuTier::Advanced") != std::string::npos,
+    check(schemaRow(schema, "advanced", "d3d11_fixes").find("MenuTier::Advanced") != std::string::npos,
           "control: another [advanced] key is still a developer-tier row");
 }
 
