@@ -171,7 +171,7 @@ void orbitalWidthFrameBoundary(ID3D11DeviceContext* ctx) {
     }
     pollProbe(ctx);
     ow::Inputs in;
-    in.vr = runtimeVrProfile();
+    in.vr = false;
     in.refused = g_refused.load(std::memory_order_acquire) != 0;
     in.panelLive = uiPanelScaleLive();
     // The layer/render density ratio: the panel factor with Supersampling in it, without the size budget (which

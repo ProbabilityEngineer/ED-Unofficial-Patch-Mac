@@ -30,7 +30,7 @@
 #include "../common/guard.h"
 #include "../common/log.h"
 #include "../common/perf_math.h"
-#include "../common/runtime_profile.h"  // runtimeFlatProfile, runtimeVrProfile: which profile the cross-profile cost line names
+#include "../common/runtime_profile.h"  // runtimeFlatProfile: which profile the cross-profile cost line names
 #include "../common/slow_test.h"
 #include "../common/timing.h"
 #include "../common/vtable_hook.h"  // vtableWatchDumpRecent, the flip timeline
@@ -1057,7 +1057,7 @@ void perfMonitorProfileSwitch() {
 
 void perfMonitorCrossProfileFrame() {
     cross_profile::Reporter::Lines lines;
-    g_crossProfile.frame(nowMs(), static_cast<uint64_t>(qpcFrequency()), runtimeFlatProfile(), runtimeVrProfile(), lines);
+    g_crossProfile.frame(nowMs(), static_cast<uint64_t>(qpcFrequency()), runtimeFlatProfile(), false, lines);
     for (int i = 0; i < lines.count; ++i) Log::get().note("%s", lines.text[i]);
 }
 

@@ -539,7 +539,7 @@ void depthProbeConfigure(Config& cfg) {
     // pair, and the ADS sight lock and F113's row sources never had an eye.
     // The profile is asked first, so the flat profile never reads the key.
     const bool captureOn = cfg.getBool("advanced.eye_depth_capture", false);
-    const bool vrProfile = runtimeVrProfile();
+    const bool vrProfile = false;
     const bool nativeOnFootVr = vrProfile && depthProbeNativeOnFootVr(vrProfile, cfg.getString("fix.native_on_foot", "on"));
     const DepthProbeWhy why = depthProbeWhyFor(mode, captureOn, nativeOnFootVr);
     invalidateScenePickCache();

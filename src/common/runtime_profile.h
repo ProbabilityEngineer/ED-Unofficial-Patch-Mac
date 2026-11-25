@@ -103,10 +103,6 @@ inline void runtimeProfileSet(RuntimeProfile p) { g_runtimeProfile.store(p, std:
 inline bool runtimeFlatProfile() {
     return g_runtimeProfile.load(std::memory_order_relaxed) == RuntimeProfile::Flat;
 }
-inline bool runtimeVrProfile() {
-    const RuntimeProfile p = g_runtimeProfile.load(std::memory_order_relaxed);
-    return p == RuntimeProfile::Vr || p == RuntimeProfile::LegacyVr;
-}
 // Passthrough forwards only, like Invalid, so no fix runs in it.
 inline bool runtimeFeaturesAllowed() {
     const RuntimeProfile p = g_runtimeProfile.load(std::memory_order_relaxed);
@@ -164,7 +160,6 @@ inline bool runtimeScopeIncludesVr() {
 // every profile; the rest only by flat. advanced.game_update_check (TEMPORARY, issue 124: docs\design-game-update-signatures-2026-10-25.md)
 // is read by every profile too and is not in the installer's view: a hidden instrument, off by default, removed with its arc.
 inline bool runtimeProfileAllowsKey(const char* key) {
-    if (runtimeVrProfile()) return true;
     if (!key) return false;
     if (std::strncmp(key, "log.", 4) == 0 || std::strcmp(key, "advanced.real_dll") == 0 ||
         std::strcmp(key, "advanced.game_update_check") == 0)

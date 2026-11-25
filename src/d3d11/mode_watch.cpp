@@ -540,7 +540,7 @@ void modeWatchFrameBoundary() {
     // The VR-side query always runs (switch detection needs it, Passthrough included), but is timed only while flat is the active profile:
     // the report divides this site by flat frames, and Passthrough counts none (cross_profile_cost.h inactiveFor).
     cross_profile::Probe probe = cross_profile::enterSite(cross_profile::Site::VrModeWatchFrame,
-        cross_profile::inactiveFor(cross_profile::Owner::Vr, runtimeFlatProfile(), runtimeVrProfile()));
+        cross_profile::inactiveFor(cross_profile::Owner::Vr, runtimeFlatProfile(), false));
     const bool live = edvrQueryNativeRenderSizing(EDVR_NATIVE_RENDER_SIZING_VERSION_1, sizeof(sizing), &sizing) && sizing.valid == 1;
     probe.stop();
     if (live && !lastLive) modeWatchHint(ModeHint::LiveRise);

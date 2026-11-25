@@ -183,8 +183,7 @@ ID3D11ShaderResourceView* uniformSrv(ID3D11DeviceContext* ctx) {
 
 void scrimConfigure(Config& cfg) {
     const bool was = detail::g_scrimOn;
-    const std::string m = runtimeVrProfile() ?
-        cfg.getString("fix.loading_dim", "screen") : "stock";
+    const std::string m = "stock";
     const LoadingDimMode dm = loadingDimParse(m);
     if (!dm.recognised) {
         Log::get().note("loading_dim \"%s\" is not screen or stock; running "

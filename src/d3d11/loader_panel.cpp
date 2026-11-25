@@ -287,8 +287,7 @@ void recordNone(const char* why) {
 
 void loaderPanelConfigure(Config& cfg) {
     const bool was = detail::g_loaderPanelOn;
-    detail::g_loaderPanelOn = loadingDimParse(runtimeVrProfile() ?
-        cfg.getString("fix.loading_dim", "screen") : "stock").withhold;
+    detail::g_loaderPanelOn = loadingDimParse("stock").withhold;
     if (was != detail::g_loaderPanelOn) {
         if (!detail::g_loaderPanelOn) {
             dropPending();

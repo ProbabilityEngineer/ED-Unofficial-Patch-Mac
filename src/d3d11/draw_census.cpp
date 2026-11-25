@@ -718,8 +718,8 @@ void finish() {
             "DC unseen: %u draws this census returned from the verdict chain "
             "before either census call could record them -- %u substituted "
             "particle billboards (the billboard fix), %u "
-            "witchspace-star skips (fix.witchspace_stars = off), %u FSS chrome "
-            "skips, %u space-dust skips (fix.supercruise_dust / fix.normal_space_dust = off). They are in no "
+            "witchspace-star skips, %u FSS chrome "
+            "skips, %u space-dust skips. They are in no "
             "DC line above. Enable the withheld effects for a census of their draws.",
             g_unseen, g_unseenBy[0], g_unseenBy[1], g_unseenBy[2], g_unseenBy[3]);
     }

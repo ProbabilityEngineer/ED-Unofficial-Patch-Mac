@@ -959,7 +959,7 @@ void srvTurretHudNoteIssue(ID3D11DeviceContext* ctx) {
 }
 
 void srvTurretFrameTick(uint32_t frameNo) {
-    if (!runtimeVrProfile()) {   // flat (or not yet decided): every state stays at its zero, alignTick adds an exact 0
+    {   // flat (the only profile since strip stage 2d): every state stays at its zero, alignTick adds an exact 0
         anchorTick(false, frameNo, 0);   // a radar anchor armed in VR gets a zero offset (a live switch to flat puts the game's own place back)
         if (detail::g_srvTurretWatchOnly.exchange(false, std::memory_order_relaxed)) detail::g_srvTurretHudWanted.store(false, std::memory_order_relaxed);
         g_sheetLatch.reset();

@@ -5242,7 +5242,7 @@ void menuProfileSwitch() {
     // reason said in the flat profile does not stand for the VR one.
     s.aimPromptDoor = aimprompt::Door{};
     s.aimPromptFailedWithDoor = 0;
-    s.aimPromptAfterSwitch = !runtimeVrProfile();
+    s.aimPromptAfterSwitch = true;
     if (!s.aimPromptShown) s.aimPromptNoted = false;
 }
 
@@ -5440,7 +5440,7 @@ static void menuReadMenuKeys(Config& cfg) {
 void menuConfigure(Config& cfg) {
     State& s = g_s;
     const bool flat = runtimeFlatProfile();
-    if (!flat && !runtimeVrProfile()) {
+    if (!flat) {
         s.configured = false;
         s.summon.setBinding("");
         s.monitorKey.setBinding("");

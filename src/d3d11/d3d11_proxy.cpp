@@ -442,7 +442,7 @@ BOOL CALLBACK initOnceCallback(PINIT_ONCE, PVOID, PVOID*) {
     edvr::pinGraphicsModuleOnce(reinterpret_cast<const void*>(&initOnceCallback));
     edvr::Log::get().note("%s", edvr::runtimeProfileLogLine().c_str());
     // The launch's profile, for the runtime's headset-while-flat frames (frame_flag.h).
-    edvr::setVrProfileActive(edvr::runtimeVrProfile());
+    edvr::setVrProfileActive(false);
     // The seat memory's setting, before any frame: the runtime's start-up reads it to choose between the stored seat and its own centre.
     edvr::seatContextPublish();
     edvr::Log::get().note("game command line: %s", edvr::runtimeGameCommandLine().c_str());

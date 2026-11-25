@@ -151,7 +151,7 @@ void srvTurretEntryFadeNoteMove(uint32_t serial) {
 
 double srvTurretEntryFadeTick(uint32_t frameNo) {
     const double now = lumaProbeClockMs();
-    const bool vr = runtimeVrProfile();
+    const bool vr = false;
     // In the Scorpion in VR: Status.json's seat bits say an SRV (Flags bit 26 -> seat kind bit 2) and the journal says which one. The burst reading and the 100 ms Status.json cadence
     // are on exactly then; the cadence is what brings the edge in sooner.
     const bool inSrv = vr && (journalSeatKind() & 4u) != 0 && journalSrvScorpion();

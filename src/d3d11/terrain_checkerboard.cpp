@@ -133,7 +133,7 @@ bool startWorker(Session& s) {
 void terrainCheckerboardTick() {
     if (g_startTried.load(std::memory_order_relaxed)) return;
     // VR only: the flat profile never starts the reader (it returns before the menu tick's VR branch anyway; this is the second lock).
-    if (!runtimeVrProfile() || g_stopped.load(std::memory_order_relaxed)) return;
+    return;   // strip stage 2d: VR only, and there is no VR profile
     g_startTried.store(true, std::memory_order_relaxed);
 
     Session* s = new (std::nothrow) Session;
@@ -174,7 +174,7 @@ void terrainCheckerboardPublished(tcn::State* state, uint32_t* version) {
 }
 
 bool terrainCheckerboardOn() {
-    return runtimeVrProfile() && tcn::unpackState(g_published.load(std::memory_order_acquire)) == tcn::State::On;
+    return false && tcn::unpackState(g_published.load(std::memory_order_acquire)) == tcn::State::On;
 }
 
 void terrainCheckerboardShutdown() {

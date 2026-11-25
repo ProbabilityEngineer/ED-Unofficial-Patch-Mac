@@ -241,7 +241,7 @@ void collect(ID3D11DeviceContext* ctx) {
 
 void refreshWanted() {
     State& s = g;
-    const bool vr = runtimeVrProfile();
+    const bool vr = false;
     const std::string width = Config::get().getString("fix.vscreen_res_width", "auto");
     const bool autoKey = vr && vscreenfit::keyTextIsAuto(width.c_str());
     const bool want = autoKey && g_budget.shouldRun();
@@ -388,7 +388,7 @@ void vscreenFootprintCompositeDraw(ID3D11DeviceContext* ctx, float appliedDistan
 void vscreenFootprintFrameBoundary(ID3D11DeviceContext* ownerCtx, bool onFoot) {
     State& s = g;
     // The flat profile has no composite to measure and no world route: nothing is read, nothing is written, nothing is said.
-    if (!runtimeVrProfile()) {
+    {
         detail::g_footprintWanted = false;
         return;
     }

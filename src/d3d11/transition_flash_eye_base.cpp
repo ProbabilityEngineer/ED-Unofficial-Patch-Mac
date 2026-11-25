@@ -449,7 +449,7 @@ void maybeReportPeriodic() noexcept {
 // that switches to VR installs it then.
 void transitionFlashEyeBaseInstall() {
     if (g_armed.load(std::memory_order_acquire)) return;
-    if (!runtimeVrProfile()) {
+    {
         if (!g_notVrLogged.exchange(true, std::memory_order_relaxed)) {
             Log::get().note("transition flash: engine fix not installed: this is not the VR profile.");
         }

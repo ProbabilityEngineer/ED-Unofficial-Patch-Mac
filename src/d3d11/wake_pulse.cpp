@@ -311,8 +311,7 @@ bool ringDecide(ID3D11DeviceContext* ctx, float* loOut, float* hiOut) {
 
 void wakePulseConfigure(Config& cfg) {
     const bool was = detail::g_wakePulseOff;
-    const std::string m = runtimeVrProfile() ?
-        cfg.getString("fix.wake_pulse", "off") : "stock";
+    const std::string m = "stock";
     if (m == "stock") {
         detail::g_wakePulseOff = false;
     } else if (m == "off") {
