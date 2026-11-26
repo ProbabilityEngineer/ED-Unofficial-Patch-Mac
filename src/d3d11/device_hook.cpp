@@ -31,6 +31,7 @@ extern "C" IMAGE_DOS_HEADER __ImageBase;
 #include "../common/d3d11_device_slots.h"   // kDevSlotCheckFormatSupport / kDevSlotCheckFeatureSupport
 #include "../common/format_query_log.h"     // formatHooksInstalledLine: the one line that says the hooks went on
 #include "../common/temporal_mode.h"
+#include "../common/texture_lod_bias.h"
 #include "../common/runtime_profile.h"
 #include "../common/frame_flag.h"
 #include "../common/seat_context.h"   // seatContextPublish: the seat memory's word for the runtime
@@ -2849,42 +2850,32 @@ void hookDevice(ID3D11Device* device) {
 #undef EDVR_HOOK_HDR_VIEW
 #undef EDVR_HOOK_DEV_CREATE
     {
-        const int aniso = 0;
-        const bool temporal = temporalModeEnabledFor(sentinelCfg.getString("fix.temporal_aa", "off"), runtimeFlatProfile());
-        const std::string biasKey = std::string("off");
-        float bias = 0.0f;
+        const int aniso = 0;   // strip stage 2d: advanced.texture_anisotropy is removed (flat read it as 0)
+        const bool flat = runtimeFlatProfile();
+        const std::string biasKey = readTextureLodBiasKey(sentinelCfg, flat);
+        float mult = 0.0f, ssaa = 0.0f;
+        char file[80] = {};
         if (_stricmp(biasKey.c_str(), "auto") == 0) {
-            float mult = 0.0f, ssaa = 0.0f;
-            char file[80] = {};
-            if (eliteHmdMultiplier(&mult, &ssaa, file, sizeof(file))) {
-                bias = log2f(mult);
-                s.samplerBiasAuto = true;
-                s.samplerBiasMult = mult;
-                snprintf(s.samplerBiasWhy, sizeof(s.samplerBiasWhy),
-                         "auto: Elite renders at %.3f of the size the runtime recommends "
-                         "(HMDRenderTargetMultiplier in %s; its SSAAMultiplier is %.3f), and "
-                         "log2 of that is the bias the mips want",
-                         static_cast<double>(mult), file[0] ? file : "its graphics preset",
-                         static_cast<double>(ssaa));
-            } else {
-                // Say it here rather than leave it to the sampler line: a
-                // failed auto leaves the bias at zero, which switches the
-                // whole override off, which would print nothing at all.
-                Log::get().note(
-                    "texture filtering: texture_lod_bias = auto, but Elite's graphics "
-                    "preset gave no HMDRenderTargetMultiplier (Options\\Graphics\\*.fxcfg under "
-                    "%%LOCALAPPDATA%%\\Frontier Developments\\Elite Dangerous). No bias is applied. "
-                    "Set a number instead, or check the game has written its settings once.");
-            }
-        } else {
-            bias = static_cast<float>(atof(biasKey.c_str()));
-            snprintf(s.samplerBiasWhy, sizeof(s.samplerBiasWhy),
-                     "texture_lod_bias = %s", biasKey.c_str());
+            (void)eliteHmdMultiplier(&mult, &ssaa, file, sizeof(file));
         }
-        if (!(bias > -4.0f)) bias = -4.0f;
-        if (!(bias < 4.0f)) bias = 4.0f;
+        const TextureLodBiasResult resolved =
+            resolveTextureLodBias(flat, biasKey, mult, ssaa, file);
+        if (resolved.autoMissing) {
+            // Say it here rather than leave it to the sampler line: a
+            // failed auto leaves the bias at zero, which switches the
+            // whole override off, which would print nothing at all.
+            Log::get().note(
+                "texture filtering: advanced.texture_lod_bias = auto, but Elite's graphics "
+                "preset gave no %s (Options\\Graphics\\*.fxcfg under "
+                "%%LOCALAPPDATA%%\\Frontier Developments\\Elite Dangerous). No bias is applied. "
+                "Set a number instead, or check the game has written its settings once.",
+                flat ? "SSAAMultiplier" : "HMDRenderTargetMultiplier");
+        }
+        s.samplerBiasAuto = resolved.isAuto;
+        s.samplerBiasMult = resolved.activeMult;
+        snprintf(s.samplerBiasWhy, sizeof(s.samplerBiasWhy), "%s", resolved.why);
         s.samplerAniso = aniso;
-        s.samplerBias = bias;
+        s.samplerBias = resolved.bias;
     }
     s.deviceHook.replace(kDevCreateSamplerState, &hookedCreateSamplerState,
                          reinterpret_cast<void**>(&s.realCreateSamplerState));
