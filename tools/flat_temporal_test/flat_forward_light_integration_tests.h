@@ -168,7 +168,7 @@ inline unsigned run() {
         adapter.find("fresh[freshCount++]={reinterpret_cast<uintptr_t>(resource.Get()),false};")!=std::string::npos&&
         adapter.find("fresh[freshCount++]={reinterpret_cast<uintptr_t>(resource.Get()),true};")!=std::string::npos&&
         adapter.find("for(unsigned i=0;i<count;++i)forwardMutation(s,writes[i].resource,writes[i].uav);")!=std::string::npos&&
-        adapter.find("if(plan==FlatQueryPlan::Shortcut){forwardApplyWrites(s,f.writes,f.writeCount);return;}")!=std::string::npos&&
+        adapter.find("if(plan==FlatQueryPlan::Shortcut){forwardApplyWrites(s,f.writes,f.writeCount);s.forwardLight.lastDrawScannedRtvs=true;return;}")!=std::string::npos&&
         adapter.find("flatQueryCut().compared(FlatQuery::ForwardTargets,agree)")!=std::string::npos&&
         adapter.find("forwardApplyWrites(s,fresh,freshCount);")!=std::string::npos,"all writable MRT identities invalidate conversion, held or freshly read");
     expect(adapter.find("forwardRefusal(s,Reason::Abandoned,reinterpret_cast<void*>(issue.color))")!=std::string::npos&&
