@@ -3651,6 +3651,8 @@ bool g_liftHoldSettingSeen = false;
 constexpr uint64_t kLiftHoldNoCutMs = 10000;
 uint64_t g_liftHoldSinceMs = 0;           // 0: no hold
 uint64_t g_liftHoldCutMs = 0;             // the cut seen during the hold, or 0
+bool g_liftHoldUp = false;                // the hold is a ride up (it began in the hangar): it ends when the doors are done (cc::liftDoorsDone), not by time
+constexpr uint64_t kLiftUpHoldCapMs = 3000;   // the ride up's hold, at most this long after the cut (the doors read fully open about 1 s after it)
 uint64_t g_liftTicks = 0;                 // the ticks from then, the first included, while it stayed on
 uint64_t g_liftTot0[6] = {};              // g_concWin.tot when it came on
 bool g_concWasCull = false;               // the cull's own part of `active` at the last tick (wantCull and the clearing machine), apart from the lift
@@ -5953,20 +5955,27 @@ void concourseTick(uint64_t now, uint32_t frame) {
     }
     const bool liftEnded = g_liftWasOn && !liftOn;
     if (liftEnded) g_liftEndMs = now;
-    // Only on the way down, out of the concourse (Status says not in the hangar): the flash was the hangar's first frames. On the way up the hold left the doors
-    // stuck part-open when the cull came back while they moved (2026-11-29, at every hold from 0 to 1500 ms; 4000 was too choppy), and main's ride up had neither.
-    if (liftEnded && g_liftGate.lastEnd() == cc::LiftEnd::kTimedOut && !inHangar) {
+    // Both ways. Down, out of the concourse: until g_liftArrivalHoldMs after the cut (the flash was the hangar's first frames). Up, out of the hangar: until the doors
+    // are done (cc::liftDoorsDone), at most kLiftUpHoldCapMs after the cut. The cull switching back on while the doors moved stopped them at two thirds open (a hold
+    // that ended by time, 0 to 1500 ms, and main's cull coming on just after the cut); with it off they opened smoothly (2026-11-29). 4000 ms was too choppy.
+    if (liftEnded && g_liftGate.lastEnd() == cc::LiftEnd::kTimedOut) {
         g_liftHoldSinceMs = now;
         g_liftHoldCutMs = 0;
-        Log::get().note("concourse cull: lift: the whole cull is held off until %llu ms after the camera cut", static_cast<unsigned long long>(g_liftArrivalHoldMs));
+        g_liftHoldUp = inHangar;
+        if (g_liftHoldUp)
+            Log::get().note("concourse cull: lift: going up: the whole cull is held off until the doors are open (at most %llu ms after the camera cut)",
+                            static_cast<unsigned long long>(kLiftUpHoldCapMs));
+        else
+            Log::get().note("concourse cull: lift: the whole cull is held off until %llu ms after the camera cut", static_cast<unsigned long long>(g_liftArrivalHoldMs));
     }
     if (g_liftHoldSinceMs != 0) {
         if (cutNow && g_liftHoldCutMs == 0) g_liftHoldCutMs = now;
-        const bool arrived = g_liftHoldCutMs != 0 && now - g_liftHoldCutMs >= g_liftArrivalHoldMs;
+        const bool upDone = g_liftHoldUp && g_liftHoldCutMs != 0 && now > g_liftHoldCutMs && (cc::liftDoorsDone(liftRead) || now - g_liftHoldCutMs >= kLiftUpHoldCapMs);
+        const bool arrived = g_liftHoldUp ? upDone : g_liftHoldCutMs != 0 && now - g_liftHoldCutMs >= g_liftArrivalHoldMs;
         const bool noRide = g_liftHoldCutMs == 0 && now - g_liftHoldSinceMs >= kLiftHoldNoCutMs;
         if (arrived || noRide || !effective || liftOn) {
             Log::get().note("concourse cull: lift: the hold ends after %llu ms (%s)", static_cast<unsigned long long>(now - g_liftHoldSinceMs),
-                            arrived ? "arrived, the doors open" : noRide ? "no camera cut: no ride" : !effective ? "the key is off" : "the lift gate is on again");
+                            arrived ? (g_liftHoldUp ? (cc::liftDoorsDone(liftRead) ? "arrived, the doors read open" : "arrived, the cap after the cut") : "arrived, the doors open") : noRide ? "no camera cut: no ride" : !effective ? "the key is off" : "the lift gate is on again");
             g_liftHoldSinceMs = 0;
             g_liftHoldCutMs = 0;
         }

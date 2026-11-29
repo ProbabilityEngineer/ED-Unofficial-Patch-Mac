@@ -577,6 +577,14 @@ inline bool liftLetsBake(const LiftReading& r) noexcept {
     if (!r.cabin || !(r.cabinDistM <= kLiftInsideM)) return true;
     return r.doors && r.gap1 >= kLiftGap1OpenM && r.gap2 >= kLiftGap2OpenM;
 }
+// The doors have finished letting the player out of the cabin: they read fully open, or the camera is outside the cabin. Only a reading counts: a tick that does not
+// see the cabin (just after the cut it can be missing) says nothing. The ride up's hold ends here (optimized_station.cpp): the cull switching back on while the doors
+// moved stopped them for a moment at two thirds open, every ride (2026-11-29; smooth with the cull off).
+inline bool liftDoorsDone(const LiftReading& r) noexcept {
+    if (!r.cabin) return false;
+    if (!(r.cabinDistM <= kLiftInsideM)) return true;
+    return r.doors && r.gap1 >= kLiftGap1OpenM && r.gap2 >= kLiftGap2OpenM;
+}
 enum class LiftEnd : uint8_t { kNone, kDoorsMoved, kCut, kLeftCabin, kTimedOut, kGateOff };
 inline const char* liftEndName(LiftEnd e) noexcept {
     switch (e) {
