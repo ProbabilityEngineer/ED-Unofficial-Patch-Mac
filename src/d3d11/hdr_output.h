@@ -86,6 +86,8 @@ void hdrOutputStartup();
 // True when fix.hdr is on. Every hook site below is a no-op when it is off,
 // so the DLL behaves exactly as it does without this feature.
 bool hdrOutputOn();
+// The scene white, UI white and peak HDR output uses now (auto values resolved), for F8's Auto labels. False while HDR is not running.
+bool hdrOutputLiveNits(float* scene, float* ui, float* peak);
 
 // The swapchain the game asked for, widened. Returns true when `out` was
 // filled with a desc to use instead of the game's: FP16 format, and

@@ -299,7 +299,7 @@ constexpr float kDefaultUiNits = 500.0f;      // RenoDX Elite preset's graphics 
 constexpr float kFallbackPeakNits = 1000.0f;  // no usable display report, no ini value
 constexpr float kMinWhiteNits = 80.0f;
 constexpr float kMaxWhiteNits = 2000.0f;
-constexpr float kMinPeakNits = 400.0f;
+constexpr float kMinPeakNits = 250.0f;   // 400 until 2026-11-29: a DisplayHDR 400 monitor that macOS clips near 418 needs room below it
 constexpr float kMaxPeakNits = 10000.0f;
 // The shoulder needs room above diffuse white; below this ratio it is a clip.
 constexpr float kMinPeakOverScene = 1.25f;

@@ -637,16 +637,15 @@ float4 m(uint vid : SV_VertexID) : SV_Position {
 // HDR calibration patterns (ED-UP for Mac, 2026-11-29; advanced.hdr_calibration). Drawn into the backbuffer after the output
 // transform, so every patch is an absolute brightness whatever scene white, UI white and the peak say: PQ (ST 2084) code values,
 // or linear scRGB (1.0 = 80 nits) when the swapchain is linear. Only the rectangle c2 names is written; the rest of the frame (the
-// game, and the F8 card at the upper left) is left as it is. c0 = mode (1 peak, 2 SDR comparison, 3 near black), scene white, UI
+// game, and the F8 card at the upper left) is left as it is. c0 = mode (1 peak, 2 SDR comparison), scene white, UI
 // white, macOS's SDR white (scene white when there is no reading); c1 = PQ (1) or linear (0), the peak in effect, 0, 0; c2 = the
 // rectangle x, y, w, h.
-//   peak:  nine boxes at the F8 peak row's values (400..2000 nits), each inside a ring at 10000 (the most PQ can say). A box the
+//   peak:  twelve boxes at the F8 peak row's values (250..2000 nits), each inside a ring at 10000 (the most PQ can say). A box the
 //          display shows brighter than anything it can show is lost in its ring; the brightest box still told apart from its ring
 //          is the display's real peak. A box at the peak in effect has a marker under its label.
-//   sdr:   the rectangle (the left half of the screen) shown as the game would look in SDR: each pixel's light relative to scene
-//          white, clipped at 1, at macOS's SDR white; the right half stays HDR. A line marks the split. Scene white matches SDR
-//          where the midtones on both sides match.
-//   black: 0, 0.05, 0.1, 0.25, 0.5, 1, 2 and 5 nits on black: the shadows the display keeps apart.
+//   sdr:   the rectangle is the whole screen: its left half shown as the game would look in SDR (each pixel's light relative to
+//          scene white, clipped at 1, at macOS's SDR white), the right half left HDR; a line marks the split and each half is
+//          labelled SDR or HDR at the top. Scene white matches SDR where the midtones match.
 inline constexpr char kHdrCalibrationCs[] = R"HLSL(
 RWTexture2D<float4> target : register(u0);
 cbuffer calib : register(b0) { float4 c0; float4 c1; float4 c2; };
@@ -667,7 +666,9 @@ float3 pqEncode3(float3 nits) {
     return pow((0.8359375 + 18.8515625 * ym) / (1.0 + 18.6875 * ym), 78.84375);
 }
 
-static const uint kGlyph[11] = {0x7B6F, 0x2C97, 0x73E7, 0x73CF, 0x5BC9, 0x79CF, 0x79EF, 0x7292, 0x7BEF, 0x7BCF, 0x0002};
+// 0-9, the point, then S (as 5), D, R and H.
+static const uint kGlyph[15] = {0x7B6F, 0x2C97, 0x73E7, 0x73CF, 0x5BC9, 0x79CF, 0x79EF, 0x7292, 0x7BEF, 0x7BCF, 0x0002,
+                                0x79CF, 0x6B6E, 0x6BAD, 0x5BED};
 bool glyphLit(uint glyph, int2 cell) {
     if (cell.x < 0 || cell.x > 2 || cell.y < 0 || cell.y > 4) return false;
     return ((kGlyph[glyph] >> (14 - (cell.y * 3 + cell.x))) & 1) != 0;
@@ -696,6 +697,16 @@ bool numberLit(float2 p, float2 centre, float scale, float value, int decimals) 
     return glyphLit(glyph, cell);
 }
 
+// Three letters (glyphs a, b, c) centred at `centre`, cells of `scale` pixels.
+bool wordLit(float2 p, float2 centre, float scale, uint a, uint b, uint c) {
+    const float width = 11.0 * scale;
+    float2 o = p - float2(centre.x - 0.5 * width, centre.y - 2.5 * scale);
+    if (o.y < 0 || o.y >= 5 * scale || o.x < 0 || o.x >= width) return false;
+    int slot = (int)(o.x / (4 * scale));
+    int2 cell = int2((int)((o.x - slot * 4 * scale) / scale), (int)(o.y / scale));
+    return glyphLit(slot == 0 ? a : slot == 1 ? b : c, cell);
+}
+
 [numthreads(8, 8, 1)]
 void m(uint3 id : SV_DispatchThreadID) {
     const float2 size = c2.zw;
@@ -703,13 +714,13 @@ void m(uint3 id : SV_DispatchThreadID) {
     const uint2 px = uint2(c2.xy) + id.xy;
     const float2 p = float2(id.xy) + 0.5;
     const int mode = (int)(c0.x + 0.5);
-    const float labelNits = mode == 3 ? 20.0 : c0.z;
+    const float labelNits = c0.z;
     float4 colour = enc(0.0);
     if (mode == 1) {
-        static const float kBox[9] = {400, 450, 500, 600, 800, 1000, 1400, 1600, 2000};
-        const float2 cell = size / float2(3, 3);
-        const int2 ci = min(int2(p / cell), int2(2, 2));
-        const int i = ci.y * 3 + ci.x;
+        static const float kBox[12] = {250, 300, 350, 400, 450, 500, 600, 800, 1000, 1400, 1600, 2000};
+        const float2 cell = size / float2(4, 3);
+        const int2 ci = min(int2(p / cell), int2(3, 2));
+        const int i = ci.y * 4 + ci.x;
         const float2 local = p - ci * cell;
         const float side = min(cell.x, cell.y * 0.6) * 0.8;
         const float2 boxCentre = float2(0.5 * cell.x, 0.36 * cell.y);
@@ -723,26 +734,25 @@ void m(uint3 id : SV_DispatchThreadID) {
         else if (abs(kBox[i] - c1.y) < 1.0 && abs(local.y - (labelY + 4.0 * scale)) < 0.5 * scale && abs(local.x - boxCentre.x) < 6.0 * scale)
             colour = enc(labelNits);
     } else if (mode == 2) {
-        // The game's own picture, as SDR would show it: the HDR light relative to scene white, clipped at SDR white, at macOS's SDR
-        // white. The rightmost two columns are the split line, at the SDR white.
-        if (p.x >= size.x - 2.0) {
+        // The game's own picture, as SDR would show it, left of the middle: the HDR light relative to scene white, clipped at SDR
+        // white, at macOS's SDR white. Two columns at the middle are the split line; each half is labelled at the top. The right
+        // half is otherwise left as it is.
+        const float half = floor(0.5 * size.x);
+        const float scale = max(3.0, floor(size.y * 0.012));
+        const float labelY = 8.0 * scale;
+        const bool left = p.x < half - 1.0;
+        if (abs(p.x - half) <= 1.0) {
             colour = enc(c0.w);
+        } else if (wordLit(p, float2(left ? 0.5 * half : 1.5 * half, labelY), scale, left ? 11 : 14, 12, 13)) {
+            colour = enc(c0.w);
+        } else if (!left) {
+            return;
         } else {
             const float4 hdr = target[px];
             const float3 nits = c1.x > 0.5 ? pqDecodeNits(hdr.rgb) : max(hdr.rgb, 0.0) * 80.0;
             const float3 sdr = min(nits / max(c0.y, 1.0), 1.0) * c0.w;
             colour = float4(c1.x > 0.5 ? pqEncode3(sdr) : sdr / 80.0, hdr.a);
         }
-    } else if (mode == 3) {
-        static const float kDark[8] = {0, 0.05, 0.1, 0.25, 0.5, 1, 2, 5};
-        static const int kDecimals[8] = {0, 2, 1, 2, 1, 0, 0, 0};
-        const float2 cell = size / float2(4, 2);
-        const int2 ci = min(int2(p / cell), int2(3, 1));
-        const int i = ci.y * 4 + ci.x;
-        const float2 local = p - ci * cell;
-        const float scale = max(2.0, floor(min(cell.x / 20.0, cell.y * 0.035)));
-        if (all(abs(local - float2(0.5 * cell.x, 0.4 * cell.y)) < float2(0.38 * cell.x, 0.3 * cell.y))) colour = enc(kDark[i]);
-        else if (numberLit(local, float2(0.5 * cell.x, 0.85 * cell.y), scale, kDark[i], kDecimals[i])) colour = enc(labelNits);
     }
     target[px] = colour;
 }

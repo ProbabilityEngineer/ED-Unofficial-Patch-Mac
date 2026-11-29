@@ -1283,6 +1283,17 @@ std::string displayValue(const MenuRowDef& d, const std::string& v) {
             // menu_schema.h: "+0.15 m", "0 ms (exact)", "30%", or the plain number.
             return menuFormatNumber(d, atof(v.c_str()));
         case MenuKind::Choice: {
+            // The HDR whites' and peak's Auto shows the value in use (2026-11-29): "Auto (283)".
+            if (isHdrWhiteRow(d) && strcmp(d.key, "hdr_rolloff") != 0 && strcmp(d.key, "hdr_calibration") != 0 &&
+                (v.empty() || _stricmp(v.c_str(), "auto") == 0)) {
+                float scene = 0.0f, ui = 0.0f, peak = 0.0f;
+                if (hdrOutputLiveNits(&scene, &ui, &peak)) {
+                    const float n = strcmp(d.key, "hdr_scene_nits") == 0 ? scene : strcmp(d.key, "hdr_ui_nits") == 0 ? ui : peak;
+                    char text[48];
+                    snprintf(text, sizeof text, "Auto (%.0f)", n);
+                    return text;
+                }
+            }
             if (isFpsOverlayRow(d)) {
                 const char* word = fpsOverlayWord(parseFpsOverlay(v.c_str()));
                 for (const ChoiceItem& c : choicesOf(d)) {
