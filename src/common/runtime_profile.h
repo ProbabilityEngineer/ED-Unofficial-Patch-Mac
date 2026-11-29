@@ -123,7 +123,7 @@ inline std::string runtimeProfileLogLine() {
 inline const std::string& runtimeGameCommandLine() { return g_gameCommandLineUtf8; }
 
 // What the mode watch starts from: the Settings.xml path (empty when LOCALAPPDATA is not set), the install scope, and the launch file's
-// read (its mode is Vr when the read is unknown, design Q2). The command line's override is not part of it.
+// read (its mode is Flat when the read is unknown: ED-UP for Mac, install_scope.h, #223). The command line's override is not part of it.
 inline const std::wstring& runtimeSettingsPathWide() { return g_settingsPathWide; }
 inline InstallScope runtimeInstallScope() { return g_launchDecision.scope.scope; }
 inline ModeRead runtimeLaunchRead() { return g_launchDecision.mode; }

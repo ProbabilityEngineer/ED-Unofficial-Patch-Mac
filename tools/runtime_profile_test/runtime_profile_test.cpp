@@ -116,8 +116,8 @@ void legacyCases() {
 
 void settingsCases() {
     const ModeRead none = readGameMode(nullptr);
-    check(!none.known && none.value == -1 && none.mode == GameMode::Vr && !none.fileRead,
-        "settings: null text is unknown, Vr, file absent");
+    check(!none.known && none.value == -1 && none.mode == GameMode::Flat && !none.fileRead,
+        "settings: null text is unknown, Flat (ED-UP for Mac), file absent");
     for (int m = 0; m <= 6; ++m) {
         const std::string xml = "<Settings>\r\n<StereoscopicMode>" + std::to_string(m) + "</StereoscopicMode>\r\n</Settings>\r\n";
         const ModeRead r = readGameMode(xml.c_str());
@@ -131,24 +131,24 @@ void settingsCases() {
     const ModeRead spaced = readGameMode("<Settings>\r\n<StereoscopicMode>\r\n  1 \t\r\n</StereoscopicMode>\r\n</Settings>");
     check(spaced.known && spaced.value == 1 && spaced.mode == GameMode::Flat, "settings: CRLF and spaces inside the tag read mode 1");
     const ModeRead absentTag = readGameMode("<Settings><PresetName>Custom</PresetName></Settings>");
-    check(!absentTag.known && absentTag.mode == GameMode::Vr && absentTag.fileRead, "settings: tag absent is unknown, Vr, file read");
+    check(!absentTag.known && absentTag.mode == GameMode::Flat && absentTag.fileRead, "settings: tag absent is unknown, Flat, file read (#223)");
     const ModeRead seven = readGameMode("<StereoscopicMode>7</StereoscopicMode>");
-    check(!seven.known && seven.mode == GameMode::Vr && seven.fileRead, "settings: mode 7 is unknown");
+    check(!seven.known && seven.mode == GameMode::Flat && seven.fileRead, "settings: mode 7 is unknown");
     const ModeRead minus = readGameMode("<StereoscopicMode>-1</StereoscopicMode>");
-    check(!minus.known && minus.mode == GameMode::Vr && minus.fileRead, "settings: mode -1 is unknown");
+    check(!minus.known && minus.mode == GameMode::Flat && minus.fileRead, "settings: mode -1 is unknown");
     const ModeRead empty = readGameMode("");
-    check(!empty.known && empty.mode == GameMode::Vr && empty.fileRead, "settings: empty text is unknown, file read");
+    check(!empty.known && empty.mode == GameMode::Flat && empty.fileRead, "settings: empty text is unknown, file read");
 }
 
-// The closing tag must follow the number in full (stereo_mode.h). A cut-off or mismatched tag reads unknown, and an unknown mode runs Vr
-// through the launch decision (Q2), so a half-written Settings.xml cannot pick the Flat profile.
+// The closing tag must follow the number in full (stereo_mode.h). A cut-off or mismatched tag reads unknown, and in ED-UP for Mac an
+// unknown mode runs Flat through the launch decision (the port is flat only; a mode 2 to 6 is passthrough since strip stage 2d).
 void closingTagCases() {
     const ScopeRead both = parseInstallDescriptor("[install]\r\nschema = 2\r\nscope = both\r\n");
     for (int m = 0; m <= 6; ++m) {
         const std::string xml = "<Settings>\r\n  <StereoscopicMode>\r\n\t" + std::to_string(m) + " \r\n</StereoscopicMode>\r\n</Settings>";
         const ModeRead r = readGameMode(xml.c_str());
         const GameMode want = m <= 1 ? GameMode::Flat : GameMode::Vr;
-        const RuntimeProfile wantActive = m <= 1 ? RuntimeProfile::Flat : RuntimeProfile::Vr;
+        const RuntimeProfile wantActive = m <= 1 ? RuntimeProfile::Flat : RuntimeProfile::Passthrough;
         const LaunchDecision d = decideLaunch(both, r, VrSwitch::None, false, false);
         char name[120];
         std::snprintf(name, sizeof name, "closing tag: complete mode %d with CRLF and whitespace reads %s", m, gameModeName(want));
@@ -174,8 +174,8 @@ void closingTagCases() {
         const ModeRead r = readGameMode(xml);
         const LaunchDecision d = decideLaunch(both, r, VrSwitch::None, false, false);
         char name[120];
-        std::snprintf(name, sizeof name, "closing tag: incomplete or mismatched case %d is unknown, Vr at launch", index);
-        check(!r.known && r.mode == GameMode::Vr && r.fileRead && d.effective == GameMode::Vr && d.active == RuntimeProfile::Vr, name);
+        std::snprintf(name, sizeof name, "closing tag: incomplete or mismatched case %d is unknown, Flat at launch", index);
+        check(!r.known && r.mode == GameMode::Flat && r.fileRead && d.effective == GameMode::Flat && d.active == RuntimeProfile::Flat, name);
     }
 }
 

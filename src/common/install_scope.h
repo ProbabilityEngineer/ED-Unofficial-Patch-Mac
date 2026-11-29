@@ -30,7 +30,10 @@ struct ScopeRead {
 enum class GameMode { Flat, Vr };
 
 // known is false when the mode is unknown (the file was absent or unreadable, the tag was absent, or its value was out of range).
-// Unknown reads as Vr (design Q2). fileRead says whether Settings.xml's text was read at all; it is false for an absent file.
+// Unknown reads as Flat in ED-UP for Mac (upstream's design Q2 reads it as Vr): the port is flat only, and Elite leaves
+// <StereoscopicMode> out of Settings.xml until the player changes a 3D setting (upstream #223), which with Vr meant passthrough and
+// ED-UP doing nothing for a new install. Only a mode Settings.xml names as 2 to 6 is Vr (and so passthrough, activeProfileFor).
+// fileRead says whether Settings.xml's text was read at all; it is false for an absent file.
 struct ModeRead {
     bool known;
     int value;
@@ -115,9 +118,9 @@ inline ScopeRead parseInstallDescriptor(std::string text) {
 // Settings.xml's text, or null when the file was absent, unreadable or too large. A text with no usable tag is a read file whose mode
 // is unknown.
 inline ModeRead readGameMode(const char* settingsXml) {
-    if (!settingsXml) return ModeRead{false, -1, GameMode::Vr, false};
+    if (!settingsXml) return ModeRead{false, -1, GameMode::Flat, false};
     int value = -1;
-    if (!parseStereoscopicMode(settingsXml, &value)) return ModeRead{false, -1, GameMode::Vr, true};
+    if (!parseStereoscopicMode(settingsXml, &value)) return ModeRead{false, -1, GameMode::Flat, true};
     return ModeRead{true, value, value <= 1 ? GameMode::Flat : GameMode::Vr, true};
 }
 

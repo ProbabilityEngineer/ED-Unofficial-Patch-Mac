@@ -33,7 +33,7 @@ class Watch {
 public:
     // fileMode is the launch file's class; effectiveMode is the class the launch runs, which a /vr or /novr override makes different from
     // the file (design section 3.1). EDVR runs effectiveMode from the start. The file is stale when the two differ, and then no read counts
-    // until a write has been seen. An unknown launch file already reads as Vr (design Q2).
+    // until a write has been seen. An unknown launch file reads as Flat in ED-UP for Mac (install_scope.h, #223).
     Watch(GameMode fileMode, GameMode effectiveMode)
         : committed_(effectiveMode), fileMode_(effectiveMode), fileStale_(fileMode != effectiveMode) {}
 
