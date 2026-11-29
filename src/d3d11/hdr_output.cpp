@@ -144,6 +144,11 @@ struct State {
     // (2026-11-29): the peak follows the panel's potential headroom (hdrrules::applyAutoNits), of the display the window is on.
     bool autoScene = false, autoUi = false, autoPeak = false;
     int edrScreenNoted = 0;
+    // A new EDR reading takes effect once it has held for kEdrSettleMs (2026-11-29): while macOS ramps the brightness it reports passing
+    // values (the F8 peak row flashed "1400 (... in use)" as the auto white jumped and the 1.25 x floor with it).
+    hdrrules::EdrReading edrPending;
+    ULONGLONG edrPendingSinceMs = 0;
+    uint64_t edrSettleHeld = 0;
     hdrrules::HdrNits baseNits = hdrrules::resolveNits(0.0f, 0.0f, 0.0f, 0.0f);   // resolveNits' result, before auto
     // The nits the shaders read live, at PS/CS b13 for EDVR's own draws (hdrOutputNitsBind); nits is what was last uploaded.
     ID3D11Buffer* nitsCb = nullptr;
@@ -719,6 +724,16 @@ void refreshAutoWhite(ID3D11DeviceContext* context) {
     r.potential = g_edrPotential.load(std::memory_order_relaxed);
     r.reference = g_edrReference.load(std::memory_order_relaxed);
     if (r.current == g.edr.current && r.potential == g.edr.potential && state == 1) return;
+    if (state == 1) {
+        constexpr ULONGLONG kEdrSettleMs = 300;
+        if (r.current != g.edrPending.current || r.potential != g.edrPending.potential) {
+            g.edrPending = r;
+            g.edrPendingSinceMs = now;
+            ++g.edrSettleHeld;
+            return;
+        }
+        if (now - g.edrPendingSinceMs < kEdrSettleMs) return;
+    }
     const bool read = state == 1;
     if (!read) {
         if (!g.edrAbsentNoted) {
@@ -1236,9 +1251,13 @@ bool hdrOutputOn() { return g.on; }
 
 bool hdrOutputAutoNits(float* white, float* peak) {
     if (!g.on || g_edrState.load(std::memory_order_acquire) != 1) return false;
-    hdrrules::EdrReading r;
-    r.current = g_edrCurrent.load(std::memory_order_relaxed);
-    r.potential = g_edrPotential.load(std::memory_order_relaxed);
+    // The settled reading the auto values use (refreshAutoWhite), so a brightness ramp does not flash through F8; the reader's latest
+    // only while nothing has settled yet (no row on Auto).
+    hdrrules::EdrReading r = g.edr;
+    if (!hdrrules::edrUsable(r)) {
+        r.current = g_edrCurrent.load(std::memory_order_relaxed);
+        r.potential = g_edrPotential.load(std::memory_order_relaxed);
+    }
     if (!hdrrules::edrUsable(r)) return false;
     if (white) *white = hdrrules::clampNits(hdrrules::edrSdrWhiteNits(r), hdrrules::kMinWhiteNits, hdrrules::kMaxWhiteNits);
     if (peak) *peak = hdrrules::edrPeakNits(r);

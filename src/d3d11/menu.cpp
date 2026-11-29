@@ -1257,6 +1257,19 @@ std::vector<ChoiceItem> choicesOf(const MenuRowDef& d) {
             }
             out.insert(out.begin() + static_cast<std::ptrdiff_t>(at), item);
         }
+        // The peak row offers only peaks that run as chosen (2026-11-29): one below 1.25 x the scene white in use runs as that, so it
+        // is not a choice. Auto always stays.
+        float scene = 0.0f, ui = 0.0f, live = 0.0f;
+        if (strcmp(d.key, "hdr_peak_nits") == 0 && hdrOutputLiveNits(&scene, &ui, &live)) {
+            const float floorNits = scene * 1.25f;
+            out.erase(std::remove_if(out.begin(), out.end(),
+                                     [&](const ChoiceItem& c) {
+                                         if (_stricmp(c.value.c_str(), "auto") == 0) return false;
+                                         const float v = static_cast<float>(atof(c.value.c_str()));
+                                         return v > 0.0f && v + 0.5f < floorNits;
+                                     }),
+                      out.end());
+        }
     }
     return out;
 }
