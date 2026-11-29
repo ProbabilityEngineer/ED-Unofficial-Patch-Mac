@@ -5804,7 +5804,9 @@ void concourseTick(uint64_t now, uint32_t frame) {
                 }
             }
             const bool rideBakes = !(realSky && camMode == cc::kCamTestModeBake);   // a real-sky room: a ride up arms no bake
-            if (g_camTimer.step(camMode, liftOn && !bakeWaits && rideBakes, anchor, now, &camEnd)) {
+            // The window waits for the lift to let the player go (cc::liftLetsBake): a ride up arms it, the anchor is seen as the doors open, and the bake starts once
+            // they are fully open or the player is out of the cabin.
+            if (g_camTimer.step(camMode, liftOn && !bakeWaits && rideBakes, anchor && cc::liftLetsBake(liftRead), now, &camEnd)) {
                 liftOn = false;
                 g_liftGate.stop();
             }

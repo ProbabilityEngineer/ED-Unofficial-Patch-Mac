@@ -4574,6 +4574,11 @@ int main(int argc, char** argv) {
             bool rearm = false;
             for (int i = 0; i < 10; ++i) rearm = rearm || to.step(rd(0.9f, 1.49f, 1.37f), false, armedAt + cc::kLiftMaxOnMs + 100 + 33u * i);
             check(!rearm, "lift gate: after a timeout the doors must be seen open again before it re-arms");
+            // The bake waits for the lift: in the cabin with the doors opening it may not start; fully open, or out of the cabin, it may.
+            check(!cc::liftLetsBake(rd(0.9f, 2.20f, 1.49f)) && !cc::liftLetsBake(rd(0.9f, 2.84f, 2.32f)) && !cc::liftLetsBake(rd(0.9f, 1.49f, 1.37f)),
+                  "lift bake: not while the doors are shut or still opening (gaps of the stuck rides)");
+            check(cc::liftLetsBake(rd(0.9f, 2.91f, 2.47f)) && cc::liftLetsBake(rd(0.9f, 2.91f, 2.45f)) && cc::liftLetsBake(rd(2.4f, 1.49f, 1.37f)),
+                  "lift bake: fully open, or the camera out of the cabin");
             to.stop();
             check(!to.on(), "lift gate: stop is off");
 

@@ -568,6 +568,15 @@ struct LiftReading {
     bool doors = false;        // all four door records were read
     float gap1 = 0.0f, gap2 = 0.0f;
 };
+// Whether a bake may start as far as the lift is concerned: the player is out of the cabin, or its doors are fully open. The bake moves the game's camera to the
+// room's centre, and arriving in the concourse with the doors still opening, the doors stopped where they were and stayed part-open, the game then fading the
+// player out of the cabin (2026-11-29: the bake began at gaps 2.2 to 2.84 on every stuck ride; at 2.91 2.47, fully open, they were fine).
+constexpr float kLiftGap1OpenM = 2.88f;    // fully open (the rides that were fine) reads 2.91; 2.84 to 2.86 were seen on rides of unknown outcome
+constexpr float kLiftGap2OpenM = 2.42f;    // and 2.45 to 2.49 (2.32 to 2.35 with those). A lift that never opens this wide lets go when the player steps out
+inline bool liftLetsBake(const LiftReading& r) noexcept {
+    if (!r.cabin || !(r.cabinDistM <= kLiftInsideM)) return true;
+    return r.doors && r.gap1 >= kLiftGap1OpenM && r.gap2 >= kLiftGap2OpenM;
+}
 enum class LiftEnd : uint8_t { kNone, kDoorsMoved, kCut, kLeftCabin, kTimedOut, kGateOff };
 inline const char* liftEndName(LiftEnd e) noexcept {
     switch (e) {
