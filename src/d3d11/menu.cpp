@@ -1324,13 +1324,15 @@ std::string displayValue(const MenuRowDef& d, const std::string& v) {
                     for (const ChoiceItem& c : choicesOf(d))
                         if (_stricmp(c.value.c_str(), "auto") == 0) return c.label;
                 }
-                // A peak below 1.25 x scene white runs as that: say so ("300 (354 in use)").
+                // A peak below 1.25 x scene white runs as that floor: the row shows the floor alone ("254"). Worked out from scene
+                // white, not by comparing with the peak in use, which lags the menu's own write by a frame and flashed "(old in use)".
                 float scene = 0.0f, ui = 0.0f, peak = 0.0f;
                 if (strcmp(d.key, "hdr_peak_nits") == 0 && hdrOutputLiveNits(&scene, &ui, &peak)) {
                     const float asked = static_cast<float>(atof(v.c_str()));
-                    if (asked > 0.0f && std::fabs(asked - peak) > 1.0f) {
+                    const float floorNits = scene * 1.25f;
+                    if (asked > 0.0f && asked + 0.5f < floorNits) {
                         char text[48];
-                        snprintf(text, sizeof text, "%.0f (%.0f in use)", asked, peak);
+                        snprintf(text, sizeof text, "%.0f nits", floorNits);
                         return text;
                     }
                 }

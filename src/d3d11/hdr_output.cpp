@@ -170,7 +170,10 @@ State g;
 // other passes too (a bloom step among them), and scaling those by scene/UI made UI white change the scene and the bloom (owner's
 // flight of a1007a09: about three copy draws a frame in the concourse, one tone). They get no nits now, and unbound the copy is the
 // identity (copyMacros).
-struct NitsBindCounts { uint64_t tone = 0, toneNoBloom = 0, copy = 0, copyByContext = 0, copyOther = 0, copyIdentity = 0; uint64_t sinceMs = 0; } g_nitsBinds;
+// copyByTarget (2026-11-29): output copies recognised by their target, the swapchain's backbuffer, where the flat runtime did not name
+// the draw (stood down, as at a window size that does not fit, or paused): without it those frames showed the scene unscaled at UI
+// white between the runtime's probe frames, and the picture flashed.
+struct NitsBindCounts { uint64_t tone = 0, toneNoBloom = 0, copy = 0, copyByContext = 0, copyOther = 0, copyIdentity = 0, copyByTarget = 0; uint64_t sinceMs = 0; } g_nitsBinds;
 
 // ---- macOS EDR, from DXMT's winemetal.dll ---------------------------------
 // The read costs ~0.9 ms (flight 2026-11-16: DXMT builds a ColorSync profile per call), so it runs on its own thread every 50 ms
@@ -1688,6 +1691,23 @@ bool hdrOutputNitsBind(ID3D11DeviceContext* ctx, ID3D11Buffer** saved, bool outp
         }
     }
     if (!ps || (ps != g.tonePs && ps != g.toneNoBloomPs && ps != g.copyPs)) return false;
+    if (ps == g.copyPs && !outputCopy && g.backBuffer) {
+        // Not named by the flat runtime: the output copy all the same when it draws into the swapchain's backbuffer.
+        ID3D11RenderTargetView* rtv = nullptr;
+        ctx->OMGetRenderTargets(1, &rtv, nullptr);
+        if (rtv) {
+            ID3D11Resource* res = nullptr;
+            rtv->GetResource(&res);
+            if (res) {
+                if (res == g.backBuffer) {
+                    outputCopy = true;
+                    ++g_nitsBinds.copyByTarget;
+                }
+                res->Release();
+            }
+            rtv->Release();
+        }
+    }
     if (ps == g.copyPs && !outputCopy) {
         ++g_nitsBinds.copyIdentity;   // not the output copy: left unbound, so the replacement copies as the game's shader did
         return false;
@@ -1727,13 +1747,14 @@ void hdrOutputBeforePresent(IDXGISwapChain* swapChain, ID3D11DeviceContext* cont
         if (now - g_nitsBinds.sinceMs >= 30000) {
             Log::get().note("hdr: live nits over %.0f s: bound for %llu tone, %llu tone (no bloom) and %llu final-copy draws (%llu of them "
                             "found by the bound shader where the binding shadow missed; %llu output copies drew a shader that is not EDVR's "
-                            "copy; %llu other draws of the copy replacement left unscaled). A tone replacement drawn without them uses the "
+                            "copy; %llu other draws of the copy replacement left unscaled; %llu output copies known by their target, the "
+                            "backbuffer). A tone replacement drawn without them uses the "
                             "values compiled at attach; final-copy 0 while the game draws means its scene-to-UI scale (hdr_scene_nits / "
                             "hdr_ui_nits) is not applied.",
                             double(now - g_nitsBinds.sinceMs) / 1000.0, (unsigned long long)g_nitsBinds.tone,
                             (unsigned long long)g_nitsBinds.toneNoBloom, (unsigned long long)g_nitsBinds.copy,
                             (unsigned long long)g_nitsBinds.copyByContext, (unsigned long long)g_nitsBinds.copyOther,
-                            (unsigned long long)g_nitsBinds.copyIdentity);
+                            (unsigned long long)g_nitsBinds.copyIdentity, (unsigned long long)g_nitsBinds.copyByTarget);
             g_nitsBinds = NitsBindCounts{};
             g_nitsBinds.sinceMs = now;
         }
