@@ -572,16 +572,6 @@ struct LiftReading {
 // second while its camera is away, and in the cabin that froze the opening doors on screen (2026-11-29: the pause moved with the bake, not with the cull). The doors'
 // gaps are no guide: they read fully open on the tick the player arrives, before the doors are drawn open. (A tick that does not see the cabin: the caller decides.)
 inline bool liftLetsBakeSeen(const LiftReading& r) noexcept { return r.cabin && !(r.cabinDistM <= kLiftInsideM); }
-constexpr float kLiftGap1OpenM = 2.88f;    // fully open (the rides that were fine) reads 2.91; 2.84 to 2.86 were seen on rides of unknown outcome
-constexpr float kLiftGap2OpenM = 2.42f;    // and 2.45 to 2.49 (2.32 to 2.35 with those). A lift that never opens this wide lets go when the player steps out
-// The doors have finished letting the player out of the cabin: they read fully open, or the camera is outside the cabin. Only a reading counts: a tick that does not
-// see the cabin (just after the cut it can be missing) says nothing. The ride up's hold ends here (optimized_station.cpp): the cull switching back on while the doors
-// moved stopped them for a moment at two thirds open, every ride (2026-11-29; smooth with the cull off).
-inline bool liftDoorsDone(const LiftReading& r) noexcept {
-    if (!r.cabin) return false;
-    if (!(r.cabinDistM <= kLiftInsideM)) return true;
-    return r.doors && r.gap1 >= kLiftGap1OpenM && r.gap2 >= kLiftGap2OpenM;
-}
 enum class LiftEnd : uint8_t { kNone, kDoorsMoved, kCut, kLeftCabin, kTimedOut, kGateOff };
 inline const char* liftEndName(LiftEnd e) noexcept {
     switch (e) {

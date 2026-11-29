@@ -4579,9 +4579,6 @@ int main(int argc, char** argv) {
                   "lift bake: not in the cabin, the doors shut, opening or reading fully open");
             check(cc::liftLetsBakeSeen(rd(2.4f, 1.49f, 1.37f)) && cc::liftLetsBakeSeen(rd(1.4f, 2.91f, 2.47f)),
                   "lift bake: the camera out of the cabin");
-            LiftReading noCabin;
-            check(!cc::liftDoorsDone(noCabin) && !cc::liftDoorsDone(rd(0.9f, 2.20f, 1.49f)) && cc::liftDoorsDone(rd(0.9f, 2.91f, 2.47f)) && cc::liftDoorsDone(rd(2.4f, 1.49f, 1.37f)),
-                  "lift doors done: not on a tick with no cabin seen, nor while opening; fully open or outside the cabin");
             to.stop();
             check(!to.on(), "lift gate: stop is off");
 

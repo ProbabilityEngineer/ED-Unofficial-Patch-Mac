@@ -81,7 +81,6 @@ inline bool flatProfileReadsKey(const char* key) {
         std::strcmp(key, "diag.concourse_panes") == 0 ||
         std::strcmp(key, "diag.concourse_clear_share") == 0 ||
         std::strcmp(key, "diag.concourse_lift_hold") == 0 ||
-        std::strcmp(key, "diag.concourse_lift_up_hold") == 0 ||
         std::strcmp(key, "diag.concourse_mirror_beyond") == 0 ||
         std::strcmp(key, "diag.concourse_glow") == 0 ||
         std::strcmp(key, "diag.concourse_backdrop_radius") == 0 ||
