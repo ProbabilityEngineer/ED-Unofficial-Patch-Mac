@@ -111,6 +111,12 @@ struct State {
     // The transform, in place.
     ID3D11ComputeShader* encodeCs = nullptr;
     ID3D11UnorderedAccessView* backUav = nullptr;
+    // advanced.hdr_calibration (2026-11-29): 0 off, 1 peak, 2 whites, 3 near black; drawn after the encode (drawCalibration).
+    int calibMode = 0;
+    ID3D11ComputeShader* calibCs = nullptr;
+    ID3D11Buffer* calibCb = nullptr;
+    bool calibFailed = false;
+    bool calibNoUavNoted = false;
 
     // The transform, out of place: the fallback for a backbuffer that will not
     // take a UAV.
@@ -538,6 +544,111 @@ float configuredPeakNits(const Config& cfg) {
     return cfg.getFloat("advanced.hdr_peak_nits", 0.0f);
 }
 
+// advanced.hdr_calibration: off | peak | white | black (anything else reads as off).
+int calibrationModeOf(const Config& cfg) {
+    const std::string v = cfg.getString("advanced.hdr_calibration", "off");
+    if (_stricmp(v.c_str(), "peak") == 0) return 1;
+    if (_stricmp(v.c_str(), "white") == 0) return 2;
+    if (_stricmp(v.c_str(), "black") == 0) return 3;
+    return 0;
+}
+
+void noteCalibration() {
+    static const char* const kWhat[4] = {
+        "off",
+        "peak: nine boxes at 300 to 2000 nits, each in a ring at 10000; the brightest box still told apart from its ring is the "
+        "display's real peak (the box at the peak in effect is marked under its label)",
+        "whites: scene white, UI white and macOS's SDR white (when there is a reading), left to right; in a window, the third should "
+        "match a white macOS window beside it",
+        "near black: 0, 0.05, 0.1, 0.25, 0.5, 1, 2 and 5 nits on black"};
+    Log::get().note("hdr: calibration patterns %s (advanced.hdr_calibration; drawn after the output transform, right of the F8 card, "
+                    "at absolute brightness whatever the whites and the peak say)", kWhat[g.calibMode]);
+}
+
+// The calibration shader and its constants, built at first use; a failure is said once and the patterns stay off.
+bool ensureCalibration() {
+    if (g.calibCs && g.calibCb) return true;
+    if (g.calibFailed || !g.device) return false;
+    g.calibFailed = true;
+    ID3DBlob* cs = compileHlsl(kHdrCalibrationCs, "calibration_cs", "cs_5_0", "m", nullptr);
+    if (!cs) {
+        Log::get().note("hdr: calibration patterns: the shader would not compile; they stay off");
+        return false;
+    }
+    const HRESULT hr = g.device->CreateComputeShader(cs->GetBufferPointer(), cs->GetBufferSize(), nullptr, &g.calibCs);
+    cs->Release();
+    D3D11_BUFFER_DESC bd = {};
+    bd.ByteWidth = 48;
+    bd.Usage = D3D11_USAGE_DEFAULT;
+    bd.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+    if (FAILED(hr) || FAILED(g.device->CreateBuffer(&bd, nullptr, &g.calibCb))) {
+        if (g.calibCs) { g.calibCs->Release(); g.calibCs = nullptr; }
+        Log::get().note("hdr: calibration patterns: the compute shader or its constants could not be created; they stay off");
+        return false;
+    }
+    g.calibFailed = false;
+    return true;
+}
+
+// The patterns, over the encoded backbuffer through the in-place path's view. Right of the F8 card (upper left, at most about a
+// third of the width), so the menu stays usable while they show.
+void drawCalibration(ID3D11DeviceContext* context) {
+    if (!g.calibMode || !context) return;
+    if (!g.backUav) {
+        if (!g.calibNoUavNoted) {
+            g.calibNoUavNoted = true;
+            Log::get().note("hdr: calibration patterns need the in-place output path (a backbuffer view for compute), which this "
+                            "session does not have; they are not drawn");
+        }
+        return;
+    }
+    if (!ensureCalibration()) return;
+    const float x0 = std::floor(0.56f * g.backWidth), y0 = std::floor(0.08f * g.backHeight);
+    const float w = std::floor(0.40f * g.backWidth), h = std::floor(0.84f * g.backHeight);
+    float sdrWhite = 0.0f;
+    if (g_edrState.load(std::memory_order_acquire) == 1) {
+        hdrrules::EdrReading r;
+        r.current = g_edrCurrent.load(std::memory_order_relaxed);
+        r.potential = g_edrPotential.load(std::memory_order_relaxed);
+        if (hdrrules::edrUsable(r)) sdrWhite = hdrrules::edrSdrWhiteNits(r);
+    }
+    const float v[12] = {float(g.calibMode), g.nits.scene, g.nits.ui, sdrWhite, g.effectivePq ? 1.0f : 0.0f, g.nits.peak, 0.0f, 0.0f,
+                         x0, y0, w, h};
+    context->UpdateSubresource(g.calibCb, 0, nullptr, v, 0, 0);
+
+    ID3D11RenderTargetView* oldRtv[D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT] = {};
+    ID3D11DepthStencilView* oldDsv = nullptr;
+    ID3D11ComputeShader* oldCs = nullptr;
+    ID3D11UnorderedAccessView* oldUav = nullptr;
+    ID3D11Buffer* oldCb = nullptr;
+    ID3D11Predicate* oldPredicate = nullptr;
+    BOOL oldPredicateValue = FALSE;
+    context->OMGetRenderTargets(D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT, oldRtv, &oldDsv);
+    context->CSGetShader(&oldCs, nullptr, nullptr);
+    context->CSGetUnorderedAccessViews(0, 1, &oldUav);
+    context->CSGetConstantBuffers(0, 1, &oldCb);
+    context->GetPredication(&oldPredicate, &oldPredicateValue);
+    if (oldPredicate) context->SetPredication(nullptr, FALSE);
+    context->OMSetRenderTargets(0, nullptr, nullptr);
+    ID3D11UnorderedAccessView* uav = g.backUav;
+    context->CSSetUnorderedAccessViews(0, 1, &uav, nullptr);
+    context->CSSetShader(g.calibCs, nullptr, 0);
+    ID3D11Buffer* cb = g.calibCb;
+    context->CSSetConstantBuffers(0, 1, &cb);
+    context->Dispatch((unsigned(w) + 7) / 8, (unsigned(h) + 7) / 8, 1);
+    context->CSSetConstantBuffers(0, 1, &oldCb);
+    context->CSSetShader(oldCs, nullptr, 0);
+    context->CSSetUnorderedAccessViews(0, 1, &oldUav, nullptr);
+    context->OMSetRenderTargets(D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT, oldRtv, oldDsv);
+    if (oldPredicate) context->SetPredication(oldPredicate, oldPredicateValue);
+    for (auto* rtv : oldRtv) if (rtv) rtv->Release();
+    if (oldDsv) oldDsv->Release();
+    if (oldCs) oldCs->Release();
+    if (oldUav) oldUav->Release();
+    if (oldCb) oldCb->Release();
+    if (oldPredicate) oldPredicate->Release();
+}
+
 // The live settings (2026-11-16): advanced.hdr_scene_nits, hdr_ui_nits, hdr_peak_nits, hdr_highlights and hdr_grading are read
 // again whenever the config changes (the ini is re-read when its file changes), so an A/B comparison needs no restart. fix.hdr,
 // hdr_encode, hdr_gamma and hdr_widen still take a restart (the swapchain, the transform's domain and the textures are settled early).
@@ -546,6 +657,13 @@ void refreshSettings(ID3D11DeviceContext* context) {
     const uint32_t gen = cfg.generation();
     if (gen == g.cfgGeneration) return;
     g.cfgGeneration = gen;
+    const int calib = calibrationModeOf(cfg);
+    if (calib != g.calibMode) {
+        g.calibMode = calib;
+        noteCalibration();
+        hdrrules::EdrReading probe;
+        if (calib && readEdr(&probe)) startEdrThread();   // the macOS SDR white patch
+    }
     const bool autoScene = sceneNitsAuto(cfg);
     const bool autoUi = _stricmp(cfg.getString("advanced.hdr_ui_nits", "").c_str(), "auto") == 0;
     const float scene = autoScene ? 0.0f : cfg.getFloat("advanced.hdr_scene_nits", 0.0f);
@@ -1052,6 +1170,7 @@ void hdrOutputStartup() {
     g.cfgUi = g.autoUi ? 0.0f : cfg.getFloat("advanced.hdr_ui_nits", 0.0f);
     g.cfgPeak = configuredPeakNits(cfg);
     g.autoPeak = g.cfgPeak <= 0.0f;
+    g.calibMode = calibrationModeOf(cfg);
     const std::string gamma = cfg.getString("advanced.hdr_gamma", "srgb");
     g.srgbDecode = _stricmp(gamma.c_str(), "2.2") != 0;
     const std::string widen = cfg.getString("advanced.hdr_widen", "auto");
@@ -1263,6 +1382,11 @@ void hdrOutputAttach(ID3D11Device* device) {
         if (dxmt)
             Log::get().note("hdr: macOS EDR headroom at attach: %.3f now, %.3f potential, %.3f reference", r.current, r.potential,
                             r.reference);
+    }
+    if (g.calibMode) {
+        noteCalibration();
+        hdrrules::EdrReading probe;
+        if (readEdr(&probe)) startEdrThread();   // the macOS SDR white patch
     }
     {
         D3D11_BUFFER_DESC bd = {};
@@ -1559,6 +1683,7 @@ void hdrOutputBeforePresent(IDXGISwapChain* swapChain, ID3D11DeviceContext* cont
             g_nitsBinds.sinceMs = now;
         }
     }
+    if (inPlace) drawCalibration(context);
     if (!encoded) {
         g.encodeFailed = true;
         Log::get().note("hdr: neither output path could run (%ux%u); the frame is presented "
@@ -1582,6 +1707,8 @@ void hdrOutputShutdown() {
     if (g.copyPs) { g.copyPs->Release(); g.copyPs = nullptr; }
     if (g.nitsCb) { g.nitsCb->Release(); g.nitsCb = nullptr; }
     g_edrStop.store(true, std::memory_order_relaxed);
+    if (g.calibCs) { g.calibCs->Release(); g.calibCs = nullptr; }
+    if (g.calibCb) { g.calibCb->Release(); g.calibCb = nullptr; }
     if (g.encodeCs) { g.encodeCs->Release(); g.encodeCs = nullptr; }
     if (g.drawVs) { g.drawVs->Release(); g.drawVs = nullptr; }
     if (g.drawPs) { g.drawPs->Release(); g.drawPs = nullptr; }

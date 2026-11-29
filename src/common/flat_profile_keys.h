@@ -143,6 +143,8 @@ inline bool flatProfileReadsKey(const char* key) {
         std::strcmp(key, "advanced.hdr_highlights") == 0 ||
         // fix.hdr's highlight curve (hdr_output.cpp, 2026-11-29): knee | renodx, knee by default.
         std::strcmp(key, "advanced.hdr_rolloff") == 0 ||
+        // fix.hdr's calibration patterns (hdr_output.cpp, 2026-11-29): off | peak | white | black, off by default.
+        std::strcmp(key, "advanced.hdr_calibration") == 0 ||
         // fix.hdr's widening selection (hdr_output.cpp, hdrrules::parseWidenMode): auto | all | candidate list, auto by default.
         // Unlisted, getString answers "off", which parses as an empty list -- nothing would widen and HDR would clip to SDR.
         std::strcmp(key, "advanced.hdr_widen") == 0 ||

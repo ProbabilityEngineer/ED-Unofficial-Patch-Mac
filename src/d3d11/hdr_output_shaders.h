@@ -633,4 +633,107 @@ float4 m(uint vid : SV_VertexID) : SV_Position {
 }
 )HLSL";
 
+
+// HDR calibration patterns (ED-UP for Mac, 2026-11-29; advanced.hdr_calibration). Drawn into the backbuffer after the output
+// transform, so every patch is an absolute brightness whatever scene white, UI white and the peak say: PQ (ST 2084) code values,
+// or linear scRGB (1.0 = 80 nits) when the swapchain is linear. Only the rectangle c2 names is written; the rest of the frame (the
+// game, and the F8 card at the upper left) is left as it is. c0 = mode (1 peak, 2 whites, 3 near black), scene white, UI white,
+// macOS's SDR white (0 when there is no reading); c1 = PQ (1) or linear (0), the peak in effect, 0, 0; c2 = the rectangle x, y, w, h.
+//   peak:  nine boxes at 300..2000 nits, each inside a ring at 10000 (the most PQ can say). A box the display shows brighter than
+//          anything it can show is lost in its ring; the brightest box still told apart from its ring is the display's real peak.
+//          A box at the peak in effect has a marker under its label.
+//   whites: scene white, UI white and macOS's SDR white, side by side on black; in a window, beside a white macOS window, the
+//          third should match it, and the first is the game's paper white.
+//   black: 0, 0.05, 0.1, 0.25, 0.5, 1, 2 and 5 nits on black: the shadows the display keeps apart.
+inline constexpr char kHdrCalibrationCs[] = R"HLSL(
+RWTexture2D<float4> target : register(u0);
+cbuffer calib : register(b0) { float4 c0; float4 c1; float4 c2; };
+
+float pqEncode(float nits) {
+    float y = saturate(nits / 10000.0);
+    float ym = pow(y, 0.1593017578125);
+    return pow((0.8359375 + 18.8515625 * ym) / (1.0 + 18.6875 * ym), 78.84375);
+}
+float4 enc(float nits) { float v = c1.x > 0.5 ? pqEncode(nits) : nits / 80.0; return float4(v, v, v, 1.0); }
+
+static const uint kGlyph[11] = {0x7B6F, 0x2C97, 0x73E7, 0x73CF, 0x5BC9, 0x79CF, 0x79EF, 0x7292, 0x7BEF, 0x7BCF, 0x0002};
+bool glyphLit(uint glyph, int2 cell) {
+    if (cell.x < 0 || cell.x > 2 || cell.y < 0 || cell.y > 4) return false;
+    return ((kGlyph[glyph] >> (14 - (cell.y * 3 + cell.x))) & 1) != 0;
+}
+// The number `value` with `decimals` decimals, centred at `centre`, each glyph 3 x 5 cells of `scale` pixels and a cell apart.
+bool numberLit(float2 p, float2 centre, float scale, float value, int decimals) {
+    uint digits[8];
+    int n = 0;
+    uint whole = (uint)(value * (decimals == 2 ? 100.0 : decimals == 1 ? 10.0 : 1.0) + 0.5);
+    int minDigits = decimals + 1;
+    [loop] for (int i = 0; i < 6 && (whole > 0 || i < minDigits); ++i) { digits[n++] = whole % 10; whole /= 10; }
+    int glyphs = n + (decimals > 0 ? 1 : 0);
+    float width = (glyphs * 4 - 1) * scale;
+    float2 o = p - float2(centre.x - 0.5 * width, centre.y - 2.5 * scale);
+    if (o.y < 0 || o.y >= 5 * scale || o.x < 0 || o.x >= width) return false;
+    int slot = (int)(o.x / (4 * scale));
+    int2 cell = int2((int)((o.x - slot * 4 * scale) / scale), (int)(o.y / scale));
+    // slot 0 is the leftmost glyph: the most significant digit; the point sits before the last `decimals` digits.
+    int fromRight = glyphs - 1 - slot;
+    uint glyph;
+    if (decimals > 0 && fromRight == decimals) glyph = 10;
+    else {
+        int digit = (decimals > 0 && fromRight > decimals) ? fromRight - 1 : fromRight;
+        glyph = digits[digit];
+    }
+    return glyphLit(glyph, cell);
+}
+
+[numthreads(8, 8, 1)]
+void m(uint3 id : SV_DispatchThreadID) {
+    const float2 size = c2.zw;
+    if (id.x >= (uint)size.x || id.y >= (uint)size.y) return;
+    const uint2 px = uint2(c2.xy) + id.xy;
+    const float2 p = float2(id.xy) + 0.5;
+    const int mode = (int)(c0.x + 0.5);
+    const float labelNits = mode == 3 ? 20.0 : c0.z;
+    float4 colour = enc(0.0);
+    if (mode == 1) {
+        static const float kBox[9] = {300, 400, 500, 600, 700, 800, 1000, 1400, 2000};
+        const float2 cell = size / float2(3, 3);
+        const int2 ci = min(int2(p / cell), int2(2, 2));
+        const int i = ci.y * 3 + ci.x;
+        const float2 local = p - ci * cell;
+        const float side = min(cell.x, cell.y * 0.6) * 0.8;
+        const float2 boxCentre = float2(0.5 * cell.x, 0.36 * cell.y);
+        const float2 d = abs(local - boxCentre);
+        const float m = max(d.x, d.y);
+        const float scale = max(2.0, floor(min(cell.x / 20.0, cell.y * 0.035)));
+        const float labelY = boxCentre.y + 0.5 * side + 5.0 * scale;
+        if (m < 0.25 * side) colour = enc(kBox[i]);
+        else if (m < 0.5 * side) colour = enc(10000.0);
+        else if (numberLit(local, float2(boxCentre.x, labelY), scale, kBox[i], 0)) colour = enc(labelNits);
+        else if (abs(kBox[i] - c1.y) < 1.0 && abs(local.y - (labelY + 4.0 * scale)) < 0.5 * scale && abs(local.x - boxCentre.x) < 6.0 * scale)
+            colour = enc(labelNits);
+    } else if (mode == 2) {
+        const float values[3] = {c0.y, c0.z, c0.w};
+        const float cellW = size.x / 3.0;
+        const int i = min((int)(p.x / cellW), 2);
+        const float2 local = float2(p.x - i * cellW, p.y);
+        const float scale = max(2.0, floor(min(cellW / 20.0, size.y * 0.02)));
+        if (values[i] > 0.0) {
+            if (all(abs(local - float2(0.5 * cellW, 0.42 * size.y)) < float2(0.4 * cellW, 0.32 * size.y))) colour = enc(values[i]);
+            else if (numberLit(local, float2(0.5 * cellW, 0.86 * size.y), scale, values[i], 0)) colour = enc(labelNits);
+        }
+    } else if (mode == 3) {
+        static const float kDark[8] = {0, 0.05, 0.1, 0.25, 0.5, 1, 2, 5};
+        static const int kDecimals[8] = {0, 2, 1, 2, 1, 0, 0, 0};
+        const float2 cell = size / float2(4, 2);
+        const int2 ci = min(int2(p / cell), int2(3, 1));
+        const int i = ci.y * 4 + ci.x;
+        const float2 local = p - ci * cell;
+        const float scale = max(2.0, floor(min(cell.x / 20.0, cell.y * 0.035)));
+        if (all(abs(local - float2(0.5 * cell.x, 0.4 * cell.y)) < float2(0.38 * cell.x, 0.3 * cell.y))) colour = enc(kDark[i]);
+        else if (numberLit(local, float2(0.5 * cell.x, 0.85 * cell.y), scale, kDark[i], kDecimals[i])) colour = enc(labelNits);
+    }
+    target[px] = colour;
+}
+)HLSL";
+
 }  // namespace edvr
