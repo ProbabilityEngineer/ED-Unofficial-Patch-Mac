@@ -99,6 +99,7 @@ constexpr Family kFamilies[] = {
     // pass: the skinning chain of D99A and its siblings, one colour output, blending off, depth write on. The pixel shader
     // reads SV_IsFrontFace at v7, the register the vertex shader's E would take, so E travels in v8 for this family (skinRegister).
     // Flat draws a different pixel shader (ED91F94E, Epic concourse 2026-11-20); that companion is flatPs. The VR shader stays 1AE6.
+    // ED91 has 1AE6's inputs (SV_IsFrontFace at v7) and the same two discards, and exports E in v8 too: it is on kSkinPairs (2026-11-29).
     {0xA6A39338C06E03A1ull, "vs_A6A39338C06E03A1", {0x1AE6AB9A94C0456Eull, 0, 0, 0}, false, 0xED91F94EC94FA5C2ull, false, true, 8, false},
     // 2026-11-05, the commander's suit, helmet, headset and collar on the Holo-Me screen (Frontier 12:48, eye run 125144765001, the ship stopped;
     // docs/vr-holo-me-head-flick-2026-11-05.md). No slot and no E, so these pixels took the head path while the face beside them had E: their motion
@@ -127,6 +128,9 @@ constexpr SkinPair kSkinPairs[] = {
     {0x7B0DC42D383F694Cull, 0x0DF03E64DF9DBEF1ull},
     {0x8B589D25B2A0ADDCull, 0x7268762D11A610F2ull},
     {0xA6A39338C06E03A1ull, 0x1AE6AB9A94C0456Eull},
+    // 2026-11-29: the hair's flat pixel shader. Off the list, it was every flat flight's one "no-history pair" (6-11k binds per 30 s on foot):
+    // hair had no previous pose, the upscaler had no motion for it, and its edges flickered. Checked by skin_clone_test --corpus (K9).
+    {0xA6A39338C06E03A1ull, 0xED91F94EC94FA5C2ull},
     {0x01DA82F8D0EA0C99ull, 0x2C3ADCD2FCD47298ull},
     {0x33A5025C48FC8259ull, 0x7AA0441EE0E88667ull},
 };
