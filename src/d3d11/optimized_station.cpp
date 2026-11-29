@@ -3643,6 +3643,13 @@ cc::LiftGate g_liftGate;                  // the lift gate (concourse_cull_core.
 bool g_liftWasOn = false;                 // the gate's state at the last tick
 uint64_t g_liftStartMs = 0;               // the tick the gate came on
 uint64_t g_liftEndMs = 0;                 // the tick it went off (the cull resuming just after is not a new arrival)
+// The arrival hold (2026-11-29): from the lift gate's release before arrival, the whole cull stays off (the outside as well as the room) until kLiftArrivalHoldMs
+// after the camera cut. With the cull still on at the cut, the first frames in the hangar were drawn with the concourse's culling (a flash as the doors opened),
+// and in the concourse the people the cull had held came into view as the doors opened. kLiftHoldNoCutMs ends a hold that sees no cut (no ride after all).
+constexpr uint64_t kLiftArrivalHoldMs = 4000;
+constexpr uint64_t kLiftHoldNoCutMs = 10000;
+uint64_t g_liftHoldSinceMs = 0;           // 0: no hold
+uint64_t g_liftHoldCutMs = 0;             // the cut seen during the hold, or 0
 uint64_t g_liftTicks = 0;                 // the ticks from then, the first included, while it stayed on
 uint64_t g_liftTot0[6] = {};              // g_concWin.tot when it came on
 bool g_concWasCull = false;               // the cull's own part of `active` at the last tick (wantCull and the clearing machine), apart from the lift
@@ -5934,6 +5941,23 @@ void concourseTick(uint64_t now, uint32_t frame) {
     }
     const bool liftEnded = g_liftWasOn && !liftOn;
     if (liftEnded) g_liftEndMs = now;
+    if (liftEnded && g_liftGate.lastEnd() == cc::LiftEnd::kTimedOut) {
+        g_liftHoldSinceMs = now;
+        g_liftHoldCutMs = 0;
+        Log::get().note("concourse cull: lift: the whole cull is held off until %llu ms after the camera cut", static_cast<unsigned long long>(kLiftArrivalHoldMs));
+    }
+    if (g_liftHoldSinceMs != 0) {
+        if (cutNow && g_liftHoldCutMs == 0) g_liftHoldCutMs = now;
+        const bool arrived = g_liftHoldCutMs != 0 && now - g_liftHoldCutMs >= kLiftArrivalHoldMs;
+        const bool noRide = g_liftHoldCutMs == 0 && now - g_liftHoldSinceMs >= kLiftHoldNoCutMs;
+        if (arrived || noRide || !effective || liftOn) {
+            Log::get().note("concourse cull: lift: the hold ends after %llu ms (%s)", static_cast<unsigned long long>(now - g_liftHoldSinceMs),
+                            arrived ? "arrived, the doors open" : noRide ? "no camera cut: no ride" : !effective ? "the key is off" : "the lift gate is on again");
+            g_liftHoldSinceMs = 0;
+            g_liftHoldCutMs = 0;
+        }
+    }
+    const bool liftHold = g_liftHoldSinceMs != 0;
     // The room's rigs were judged by the lift's rule: a verdict that outlives it would hold them back up to kRigRefreshN calls as the doors open. A new epoch starts them
     // empty, and a rig with no bound forwards. It matters when the cull stays on (the doors reopen in the concourse with no cut); an `active` that falls bumps it anyway.
     if (liftEnded) bumpRigEpoch();
@@ -5997,9 +6021,9 @@ void concourseTick(uint64_t now, uint32_t frame) {
         g_backdropSummaryMs = 0;
     }
     const bool backdropLift = concourseBackdropStep(now, wantCull);
-    const bool cullPart = cullPartRaw && !backdropLift;
+    const bool cullPart = cullPartRaw && !backdropLift && !liftHold;
     const bool cullActive = cullPart || liftOn || lookOn;
-    const bool roomOnlyOn = roomNow.room && roomNow.only && !liftOn && !lookOn;   // the live room: the door rule alone
+    const bool roomOnlyOn = roomNow.room && roomNow.only && !liftOn && !lookOn && !liftHold;   // the live room: the door rule alone
     const bool active = cullActive || roomOnlyOn;
     ConcoursePaneFeed feed;   // the look wants the game's own picture: no pane treatment, nothing withheld; nor does the live room's slab
     feed.measure = gateWanted && !lookOn && !bakeHolds;
@@ -6054,6 +6078,7 @@ void concourseTick(uint64_t now, uint32_t frame) {
             char liftWhy[96] = {};
             if (liftEnded && !g_concWasCull) std::snprintf(liftWhy, sizeof(liftWhy), "the lift: %s", cc::liftEndName(g_liftGate.lastEnd()));
             const char* why = liftWhy[0] != '\0' ? liftWhy
+                              : liftHold ? "the lift's arrival hold"
                               : backdropLift ? "the backdrop capture lifts it for a moment (hotkey.concourse_view_test)"
                               : !effective ? "the key or its override is off"
                               : sealedNow ? "the hangar seal engaged"
