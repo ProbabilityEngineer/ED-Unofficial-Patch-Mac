@@ -37,6 +37,7 @@
 #include "input_gate.h"
 #include "loaded_module_match.h"
 #include "ui_panel_scale.h"  // uiPanelScaleInstallEarly: the Supersampling setter and getter hooks at DLL load
+#include "net_keepalive.h"  // netKeepaliveInstall: one libcurl handle per HTTP pump, so loading reuses the TLS connection
 #include "mode_watch.h"    // modeWatchStart: the 3D mode watch, started after the profile lines
 #include "flat_isolation_mode.h"   // flatModuleNamesDxmt: the d3d11 exports note under DXMT
 
@@ -482,6 +483,9 @@ BOOL CALLBACK initOnceCallback(PINIT_ONCE, PVOID, PVOID*) {
     // The TEMPORARY instrument (advanced.game_update_check): off, nothing; on, on the known build, the resolver runs once on a background
     // thread and logs whether it finds every address where the hooks' constants put it.
     edvr::gameBuildStartup(&edvr::uiPanelScaleInstallAfterResolve);
+    // Before the menu's Continue: the HTTP pumps pay a TLS handshake per file unless each one keeps its
+    // first libcurl multi handle. Build 334925 only; any other bytes and it leaves the game's calls alone.
+    edvr::netKeepaliveInstall();
 
     if (g_missingExports) {
         // Under DXMT this is expected: its d3d11.dll exports the device-creation entry points Elite calls and little else, so most of

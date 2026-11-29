@@ -626,7 +626,7 @@ python tools\compile_cache.py --prune --keep thunks.obj cl.exe %CFLAGS% %NGXFLAG
     "src\d3d11\engine_velocity.cpp" "src\d3d11\skin_join_gpu.cpp" "src\d3d11\skin_entity_hook.cpp" ^
     "src\d3d11\celestial_motion.cpp" ^
     "src\d3d11\cockpit_glass_probe.cpp" "src\d3d11\cockpit_glass.cpp" ^
-    "src\d3d11\vertex_resync_hook.cpp" "src\d3d11\light_grid_cache_hook.cpp" "src\d3d11\vehicle_rig.cpp" ^
+    "src\d3d11\vertex_resync_hook.cpp" "src\d3d11\light_grid_cache_hook.cpp" "src\d3d11\stream_boost.cpp" "src\d3d11\vehicle_rig.cpp" ^
     "src\d3d11\xinput_watch.cpp" ^
     "src\d3d11\panel_curve.cpp" "src\d3d11\screen_motion.cpp" "src\d3d11\weapon_motion.cpp" ^
     "src\d3d11\mode_watch.cpp" ^
@@ -648,6 +648,7 @@ python tools\compile_cache.py --prune --keep thunks.obj cl.exe %CFLAGS% %NGXFLAG
     "src\d3d11\flat_sharpen.cpp" "src\d3d11\flat_ui_layer.cpp" "src\d3d11\flat_star_glow.cpp" "src\d3d11\flat_star_light.cpp" "src\d3d11\flat_dof_blur.cpp" ^
     "src\d3d11\hdr_output.cpp" ^
     "src\d3d11\hdr_fullscreen_mode.cpp" ^
+    "src\d3d11\net_keepalive.cpp" ^
     "src\d3d11\billboard_fix.cpp" ^
     "src\d3d11\particle_fix.cpp" "src\d3d11\shader_swap.cpp" "src\d3d11\sunglare_fix.cpp"
 if errorlevel 1 ( echo [edvr] ERROR: compile failed & exit /b 1 )
@@ -1858,6 +1859,22 @@ if errorlevel 1 ( echo [edvr] ERROR: hotkey_capture_test build failed & exit /b 
 )
 exit /b 0
 
+:rig_net_keepalive_test
+echo [edvr] === net_keepalive_test.exe ===
+REM The loading-connection table: one libcurl multi handle per pump thread, the
+REM 50 s refresh, a full table, the return-address gate. No device and no game.
+if not exist "%OBJ%\netkeepalive" mkdir "%OBJ%\netkeepalive"
+%CC% /nologo /O2 /MT /std:c++17 /EHsc /W4 /DWIN32_LEAN_AND_MEAN /DNOMINMAX ^
+    /D_CRT_SECURE_NO_WARNINGS /Fo"%OBJ%\netkeepalive"\ /Fe"%BUILD%\net_keepalive_test.exe" ^
+    "tools\net_keepalive_test\net_keepalive_test.cpp" ^
+    /link /INCREMENTAL:NO kernel32.lib user32.lib
+if errorlevel 1 ( echo [edvr] ERROR: net_keepalive_test build failed & exit /b 1 )
+"%BUILD%\net_keepalive_test.exe" || (
+    echo [edvr] ERROR: loading connection reuse failed its table checks
+    exit /b 1
+)
+exit /b 0
+
 :rig_gate_test
 echo [edvr] === gate_test.exe ===
 if not exist "%OBJ%\gatetest" mkdir "%OBJ%\gatetest"
@@ -2545,6 +2562,21 @@ if not exist "%OBJ%\lightgridcache" mkdir "%OBJ%\lightgridcache"
     /link /INCREMENTAL:NO kernel32.lib
 if errorlevel 1 ( echo [edvr] ERROR: light grid cache test build failed & exit /b 1 )
 "%BUILD%\light_grid_cache_test.exe" --self-test || exit /b 1
+exit /b 0
+
+:rig_stream_boost_test
+echo [edvr] === stream_boost_test.exe ===
+REM Pure hardware-scaling and pump-budget unit tests for src\d3d11\stream_boost_core.h:
+REM storage classification (HDD stand-down, NVMe, SATA, flash, TRIM fallback, unknown),
+REM CPU/RAM/storage ceilings, flat vs VR pump budgets, tight-frame throttling, VRAM eviction brake.
+if not exist "%OBJ%\streamboost" mkdir "%OBJ%\streamboost"
+%CC% /nologo /O2 /MT /std:c++17 /EHsc /W4 /DWIN32_LEAN_AND_MEAN /DNOMINMAX ^
+    /D_CRT_SECURE_NO_WARNINGS /Fo"%OBJ%\streamboost\\" ^
+    /Fe"%BUILD%\stream_boost_test.exe" "tools\stream_boost_test\stream_boost_test.cpp" ^
+    /link /INCREMENTAL:NO kernel32.lib
+if errorlevel 1 ( echo [edvr] ERROR: stream boost test build failed & exit /b 1 )
+"%BUILD%\stream_boost_test.exe" --dry-run || exit /b 1
+"%BUILD%\stream_boost_test.exe" --self-test || exit /b 1
 exit /b 0
 
 :rig_vehicle_rig_test
