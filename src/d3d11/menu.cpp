@@ -698,7 +698,8 @@ const char* stationWindowDistanceRefusal() { return "Window 3D distance is inact
 // build) leaves them dimmed too. The hint says which of the three it is.
 bool isHdrWhiteRow(const MenuRowDef& d) {
     return strcmp(d.section, "advanced") == 0 &&
-           (strcmp(d.key, "hdr_scene_nits") == 0 || strcmp(d.key, "hdr_ui_nits") == 0 || strcmp(d.key, "hdr_peak_nits") == 0);
+           (strcmp(d.key, "hdr_scene_nits") == 0 || strcmp(d.key, "hdr_ui_nits") == 0 || strcmp(d.key, "hdr_peak_nits") == 0 ||
+            strcmp(d.key, "hdr_rolloff") == 0 || strcmp(d.key, "hdr_calibration") == 0);
 }
 
 bool hdrWhiteRowDisabled() { return !hdrOutputOn(); }
@@ -1235,6 +1236,41 @@ std::vector<ChoiceItem> choicesOf(const MenuRowDef& d) {
         }
         pos = bar + 1;
     }
+    // The HDR scene white, UI white and peak rows (2026-11-29): Auto carries the value it gives now ("Auto (283)") and sits among the
+    // numbers where that value falls, so stepping the row passes through it in order. Where there is no EDR reading it stays first.
+    if (strcmp(d.section, "advanced") == 0 &&
+        (strcmp(d.key, "hdr_scene_nits") == 0 || strcmp(d.key, "hdr_ui_nits") == 0 || strcmp(d.key, "hdr_peak_nits") == 0)) {
+        float white = 0.0f, peak = 0.0f;
+        size_t autoAt = out.size();
+        for (size_t i = 0; i < out.size(); ++i)
+            if (_stricmp(out[i].value.c_str(), "auto") == 0) autoAt = i;
+        if (autoAt < out.size() && hdrOutputAutoNits(&white, &peak)) {
+            const float a = strcmp(d.key, "hdr_peak_nits") == 0 ? peak : white;
+            ChoiceItem item = out[autoAt];
+            char text[48];
+            snprintf(text, sizeof text, "Auto (%.0f)", a);
+            item.label = text;
+            out.erase(out.begin() + static_cast<std::ptrdiff_t>(autoAt));
+            size_t at = out.size();
+            for (size_t i = 0; i < out.size(); ++i) {
+                if (atof(out[i].value.c_str()) > a) { at = i; break; }
+            }
+            out.insert(out.begin() + static_cast<std::ptrdiff_t>(at), item);
+        }
+        // The peak row offers only peaks that run as chosen (2026-11-29): one below 1.25 x the scene white in use runs as that, so it
+        // is not a choice. Auto always stays.
+        float scene = 0.0f, ui = 0.0f, live = 0.0f;
+        if (strcmp(d.key, "hdr_peak_nits") == 0 && hdrOutputLiveNits(&scene, &ui, &live)) {
+            const float floorNits = scene * 1.25f;
+            out.erase(std::remove_if(out.begin(), out.end(),
+                                     [&](const ChoiceItem& c) {
+                                         if (_stricmp(c.value.c_str(), "auto") == 0) return false;
+                                         const float v = static_cast<float>(atof(c.value.c_str()));
+                                         return v > 0.0f && v + 0.5f < floorNits;
+                                     }),
+                      out.end());
+        }
+    }
     return out;
 }
 
@@ -1282,6 +1318,25 @@ std::string displayValue(const MenuRowDef& d, const std::string& v) {
             // menu_schema.h: "+0.15 m", "0 ms (exact)", "30%", or the plain number.
             return menuFormatNumber(d, atof(v.c_str()));
         case MenuKind::Choice: {
+            // The HDR whites' and peak's Auto shows the value it gives (choicesOf labels it, 2026-11-29); unset reads as Auto.
+            if (isHdrWhiteRow(d) && strcmp(d.key, "hdr_rolloff") != 0 && strcmp(d.key, "hdr_calibration") != 0) {
+                if (v.empty() || _stricmp(v.c_str(), "auto") == 0) {
+                    for (const ChoiceItem& c : choicesOf(d))
+                        if (_stricmp(c.value.c_str(), "auto") == 0) return c.label;
+                }
+                // A peak below 1.25 x scene white runs as that floor: the row shows the floor alone ("254"). Worked out from scene
+                // white, not by comparing with the peak in use, which lags the menu's own write by a frame and flashed "(old in use)".
+                float scene = 0.0f, ui = 0.0f, peak = 0.0f;
+                if (strcmp(d.key, "hdr_peak_nits") == 0 && hdrOutputLiveNits(&scene, &ui, &peak)) {
+                    const float asked = static_cast<float>(atof(v.c_str()));
+                    const float floorNits = scene * 1.25f;
+                    if (asked > 0.0f && asked + 0.5f < floorNits) {
+                        char text[48];
+                        snprintf(text, sizeof text, "%.0f nits", floorNits);
+                        return text;
+                    }
+                }
+            }
             if (isFpsOverlayRow(d)) {
                 const char* word = fpsOverlayWord(parseFpsOverlay(v.c_str()));
                 for (const ChoiceItem& c : choicesOf(d)) {
@@ -5246,6 +5301,8 @@ void menuProfileSwitch() {
 }
 
 bool menuIsConfigured() { return g_s.configured; }
+
+bool menuIsOpen() { return g_s.open; }
 
 sgb::Bloom menuStarGlowBloom() { return g_s.starGlowBloom.state(); }
 

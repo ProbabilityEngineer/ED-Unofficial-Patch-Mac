@@ -18,6 +18,7 @@
 #include <string>
 #include <string.h>   // _stricmp
 
+#include "menu.h"   // menuIsOpen: the calibration patterns show only while F8 is open
 #include "../common/config.h"
 #include "../common/iniedit.h"   // writeFileAtomic, for the learned tone-target shapes
 #include "../common/log.h"
@@ -92,6 +93,7 @@ struct State {
     float cfgScene = 0.0f, cfgUi = 0.0f, cfgPeak = 0.0f;
     bool srgbDecode = true;      // advanced.hdr_gamma: srgb (default) | 2.2
     bool huePreserve = true;     // advanced.hdr_highlights: hue (default since 2026-11-16) | channel
+    bool knee = true;            // advanced.hdr_rolloff: knee (default since 2026-11-29) | renodx
     bool grading = true;         // advanced.hdr_grading: game (default) | off
     hdrrules::WidenMode widenMode = hdrrules::WidenMode::Auto;  // advanced.hdr_widen
     unsigned long long widenMask = 0;
@@ -110,6 +112,12 @@ struct State {
     // The transform, in place.
     ID3D11ComputeShader* encodeCs = nullptr;
     ID3D11UnorderedAccessView* backUav = nullptr;
+    // advanced.hdr_calibration (2026-11-29): 0 off, 1 peak, 2 whites, 3 near black; drawn after the encode (drawCalibration).
+    int calibMode = 0;
+    ID3D11ComputeShader* calibCs = nullptr;
+    ID3D11Buffer* calibCb = nullptr;
+    bool calibFailed = false;
+    bool calibNoUavNoted = false;
 
     // The transform, out of place: the fallback for a backbuffer that will not
     // take a UAV.
@@ -132,8 +140,15 @@ struct State {
     unsigned inexactViews = 0;   // view formats mapped without an exact match
     unsigned passes = 0;
 
-    // advanced.hdr_scene_nits / hdr_ui_nits = auto (2026-11-16): the white follows macOS's SDR white (hdrrules::applyAutoWhite).
-    bool autoScene = false, autoUi = false;
+    // advanced.hdr_scene_nits / hdr_ui_nits = auto (2026-11-16): the white follows macOS's SDR white; hdr_peak_nits = auto
+    // (2026-11-29): the peak follows the panel's potential headroom (hdrrules::applyAutoNits), of the display the window is on.
+    bool autoScene = false, autoUi = false, autoPeak = false;
+    int edrScreenNoted = 0;
+    // A new EDR reading takes effect once it has held for kEdrSettleMs (2026-11-29): while macOS ramps the brightness it reports passing
+    // values (the F8 peak row flashed "1400 (... in use)" as the auto white jumped and the 1.25 x floor with it).
+    hdrrules::EdrReading edrPending;
+    ULONGLONG edrPendingSinceMs = 0;
+    uint64_t edrSettleHeld = 0;
     hdrrules::HdrNits baseNits = hdrrules::resolveNits(0.0f, 0.0f, 0.0f, 0.0f);   // resolveNits' result, before auto
     // The nits the shaders read live, at PS/CS b13 for EDVR's own draws (hdrOutputNitsBind); nits is what was last uploaded.
     ID3D11Buffer* nitsCb = nullptr;
@@ -151,7 +166,14 @@ State g;
 // without them reads the values compiled in at attach. 30 s windows, so a route that never binds (copy 0 with AA on) shows in a log.
 // copyByContext: output copies the binding shadow missed but the context's own PS showed to be ours (the AA route's copy, item 28);
 // copyOther: output copies whose bound PS is not EDVR's copy replacement at all, so no scene-to-UI scale can reach them.
-struct NitsBindCounts { uint64_t tone = 0, toneNoBloom = 0, copy = 0, copyByContext = 0, copyOther = 0; uint64_t sinceMs = 0; } g_nitsBinds;
+// copyIdentity (2026-11-29): draws of EDVR's copy replacement that are not the frame's output copy. The game uses the copied shader for
+// other passes too (a bloom step among them), and scaling those by scene/UI made UI white change the scene and the bloom (owner's
+// flight of a1007a09: about three copy draws a frame in the concourse, one tone). They get no nits now, and unbound the copy is the
+// identity (copyMacros).
+// copyByTarget (2026-11-29): output copies recognised by their target, the swapchain's backbuffer, where the flat runtime did not name
+// the draw (stood down, as at a window size that does not fit, or paused): without it those frames showed the scene unscaled at UI
+// white between the runtime's probe frames, and the picture flashed.
+struct NitsBindCounts { uint64_t tone = 0, toneNoBloom = 0, copy = 0, copyByContext = 0, copyOther = 0, copyIdentity = 0, copyByTarget = 0; uint64_t sinceMs = 0; } g_nitsBinds;
 
 // ---- macOS EDR, from DXMT's winemetal.dll ---------------------------------
 // The read costs ~0.9 ms (flight 2026-11-16: DXMT builds a ColorSync profile per call), so it runs on its own thread every 50 ms
@@ -169,21 +191,46 @@ struct WmtDisplayDescription {
 using PfnWmtPrimaryDisplay = uint32_t(__cdecl*)();
 using PfnWmtDisplayDescription = void(__cdecl*)(uint32_t, WmtDisplayDescription*);
 
+// The game's window (the swapchain's OutputWindow, taken at the first Present), for the EDR reader's choice of display.
+std::atomic<HWND> g_gameWindow{nullptr};
+// Which macOS display the last reading was of: 0 not yet, 1 the primary (CGMainDisplayID), 2 the secondary (winemetal's first online
+// display that is not the main one or a mirror), 3 the primary because the secondary was asked for and there is none.
+std::atomic<int> g_edrScreen{0};
+
 // false when this is not DXMT (Windows, or a DXMT without the exports). Called from the EDR thread, and once at attach before it.
+// The display (2026-11-29): the one the game's window is on. Wine's primary monitor is macOS's main display, so a window on a
+// monitor that is not the primary reads winemetal's secondary display; with three or more displays that is the first one that is
+// not the main one, which may not be the window's (said once in the log). Before the first Present, the primary.
 bool readEdr(hdrrules::EdrReading* out) {
     static PfnWmtPrimaryDisplay primary = nullptr;
+    static PfnWmtPrimaryDisplay secondary = nullptr;
     static PfnWmtDisplayDescription describe = nullptr;
     static bool looked = false;
     if (!looked) {
         looked = true;
         if (HMODULE wm = GetModuleHandleW(L"winemetal.dll")) {
             primary = reinterpret_cast<PfnWmtPrimaryDisplay>(GetProcAddress(wm, "WMTGetPrimaryDisplayId"));
+            secondary = reinterpret_cast<PfnWmtPrimaryDisplay>(GetProcAddress(wm, "WMTGetSecondaryDisplayId"));
             describe = reinterpret_cast<PfnWmtDisplayDescription>(GetProcAddress(wm, "WMTGetDisplayDescription"));
         }
     }
     if (!primary || !describe) return false;
+    bool onPrimary = true;
+    if (HWND w = g_gameWindow.load(std::memory_order_acquire)) {
+        MONITORINFO mi = {};
+        mi.cbSize = sizeof(mi);
+        if (GetMonitorInfoW(MonitorFromWindow(w, MONITOR_DEFAULTTONEAREST), &mi)) onPrimary = (mi.dwFlags & MONITORINFOF_PRIMARY) != 0;
+    }
+    uint32_t id = 0;
+    int screen = 1;
+    if (!onPrimary && secondary) {
+        id = secondary();
+        screen = id != 0 ? 2 : 3;
+    }
+    if (id == 0) id = primary();
+    g_edrScreen.store(screen, std::memory_order_relaxed);
     WmtDisplayDescription d = {};
-    describe(primary(), &d);
+    describe(id, &d);
     out->current = d.maximumEdr;
     out->potential = d.maximumPotentialEdr;
     out->reference = d.maximumReferenceEdr;
@@ -482,8 +529,12 @@ NitsMacros nitsMacros() {
     return m;
 }
 
-// edvrNits.w: 1 + 2 x hue-preserving highlights + 4 x the game's grading (hdr_output_shaders.h; 0 would mean "as compiled").
-float liveFlags() { return 1.0f + (g.huePreserve ? 2.0f : 0.0f) + (g.grading ? 4.0f : 0.0f); }
+// edvrNits.w: 1 + 2 x hue-preserving highlights + 4 x the game's grading + 8 x the knee roll-off (hdr_output_shaders.h; 0 would
+// mean "as compiled").
+float liveFlags() { return 1.0f + (g.huePreserve ? 2.0f : 0.0f) + (g.grading ? 4.0f : 0.0f) + (g.knee ? 8.0f : 0.0f); }
+
+// advanced.hdr_rolloff: knee unless it says renodx.
+bool rolloffKnee(const Config& cfg) { return _stricmp(cfg.getString("advanced.hdr_rolloff", "knee").c_str(), "renodx") != 0; }
 
 // Upload g.nits and the switches to the live buffer (a no-op before it exists).
 void uploadNits(ID3D11DeviceContext* context) {
@@ -506,6 +557,113 @@ float configuredPeakNits(const Config& cfg) {
     return cfg.getFloat("advanced.hdr_peak_nits", 0.0f);
 }
 
+// advanced.hdr_calibration: off | peak | sdr (anything else reads as off).
+int calibrationModeOf(const Config& cfg) {
+    const std::string v = cfg.getString("advanced.hdr_calibration", "off");
+    if (_stricmp(v.c_str(), "peak") == 0) return 1;
+    if (_stricmp(v.c_str(), "sdr") == 0) return 2;
+    return 0;
+}
+
+void noteCalibration() {
+    static const char* const kWhat[3] = {
+        "off",
+        "peak: twelve boxes at the F8 peak values, 250 to 2000 nits, each in a ring at 10000; the brightest box still told apart "
+        "from its ring is the display's real peak (the box at the peak in effect is marked under its label)",
+        "SDR comparison: the left half of the screen as the game would look in SDR (light relative to scene white, clipped, at "
+        "macOS's SDR white), the right half HDR, each labelled"};
+    Log::get().note("hdr: calibration patterns %s (advanced.hdr_calibration; drawn after the output transform, right of the F8 card, "
+                    "at absolute brightness whatever the whites and the peak say)", kWhat[g.calibMode]);
+}
+
+// The calibration shader and its constants, built at first use; a failure is said once and the patterns stay off.
+bool ensureCalibration() {
+    if (g.calibCs && g.calibCb) return true;
+    if (g.calibFailed || !g.device) return false;
+    g.calibFailed = true;
+    ID3DBlob* cs = compileHlsl(kHdrCalibrationCs, "calibration_cs", "cs_5_0", "m", nullptr);
+    if (!cs) {
+        Log::get().note("hdr: calibration patterns: the shader would not compile; they stay off");
+        return false;
+    }
+    const HRESULT hr = g.device->CreateComputeShader(cs->GetBufferPointer(), cs->GetBufferSize(), nullptr, &g.calibCs);
+    cs->Release();
+    D3D11_BUFFER_DESC bd = {};
+    bd.ByteWidth = 48;
+    bd.Usage = D3D11_USAGE_DEFAULT;
+    bd.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+    if (FAILED(hr) || FAILED(g.device->CreateBuffer(&bd, nullptr, &g.calibCb))) {
+        if (g.calibCs) { g.calibCs->Release(); g.calibCs = nullptr; }
+        Log::get().note("hdr: calibration patterns: the compute shader or its constants could not be created; they stay off");
+        return false;
+    }
+    g.calibFailed = false;
+    return true;
+}
+
+// The patterns, over the encoded backbuffer through the in-place path's view. Right of the F8 card (upper left, at most about a
+// third of the width), so the menu stays usable while they show.
+void drawCalibration(ID3D11DeviceContext* context) {
+    if (!g.calibMode || !context) return;
+    if (!g.backUav) {
+        if (!g.calibNoUavNoted) {
+            g.calibNoUavNoted = true;
+            Log::get().note("hdr: calibration patterns need the in-place output path (a backbuffer view for compute), which this "
+                            "session does not have; they are not drawn");
+        }
+        return;
+    }
+    if (!menuIsOpen()) return;   // the patterns go with the menu
+    if (!ensureCalibration()) return;
+    // The patterns right of the F8 card; the SDR comparison over the whole screen (it maps the left half and labels both).
+    const bool split = g.calibMode == 2;
+    const float x0 = split ? 0.0f : std::floor(0.56f * g.backWidth), y0 = split ? 0.0f : std::floor(0.08f * g.backHeight);
+    const float w = split ? float(g.backWidth) : std::floor(0.40f * g.backWidth);
+    const float h = split ? float(g.backHeight) : std::floor(0.84f * g.backHeight);
+    float sdrWhite = g.nits.scene;   // no reading: SDR white taken as scene white
+    if (g_edrState.load(std::memory_order_acquire) == 1) {
+        hdrrules::EdrReading r;
+        r.current = g_edrCurrent.load(std::memory_order_relaxed);
+        r.potential = g_edrPotential.load(std::memory_order_relaxed);
+        if (hdrrules::edrUsable(r)) sdrWhite = hdrrules::edrSdrWhiteNits(r);
+    }
+    const float v[12] = {float(g.calibMode), g.nits.scene, g.nits.ui, sdrWhite, g.effectivePq ? 1.0f : 0.0f, g.nits.peak, 0.0f, 0.0f,
+                         x0, y0, w, h};
+    context->UpdateSubresource(g.calibCb, 0, nullptr, v, 0, 0);
+
+    ID3D11RenderTargetView* oldRtv[D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT] = {};
+    ID3D11DepthStencilView* oldDsv = nullptr;
+    ID3D11ComputeShader* oldCs = nullptr;
+    ID3D11UnorderedAccessView* oldUav = nullptr;
+    ID3D11Buffer* oldCb = nullptr;
+    ID3D11Predicate* oldPredicate = nullptr;
+    BOOL oldPredicateValue = FALSE;
+    context->OMGetRenderTargets(D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT, oldRtv, &oldDsv);
+    context->CSGetShader(&oldCs, nullptr, nullptr);
+    context->CSGetUnorderedAccessViews(0, 1, &oldUav);
+    context->CSGetConstantBuffers(0, 1, &oldCb);
+    context->GetPredication(&oldPredicate, &oldPredicateValue);
+    if (oldPredicate) context->SetPredication(nullptr, FALSE);
+    context->OMSetRenderTargets(0, nullptr, nullptr);
+    ID3D11UnorderedAccessView* uav = g.backUav;
+    context->CSSetUnorderedAccessViews(0, 1, &uav, nullptr);
+    context->CSSetShader(g.calibCs, nullptr, 0);
+    ID3D11Buffer* cb = g.calibCb;
+    context->CSSetConstantBuffers(0, 1, &cb);
+    context->Dispatch((unsigned(w) + 7) / 8, (unsigned(h) + 7) / 8, 1);
+    context->CSSetConstantBuffers(0, 1, &oldCb);
+    context->CSSetShader(oldCs, nullptr, 0);
+    context->CSSetUnorderedAccessViews(0, 1, &oldUav, nullptr);
+    context->OMSetRenderTargets(D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT, oldRtv, oldDsv);
+    if (oldPredicate) context->SetPredication(oldPredicate, oldPredicateValue);
+    for (auto* rtv : oldRtv) if (rtv) rtv->Release();
+    if (oldDsv) oldDsv->Release();
+    if (oldCs) oldCs->Release();
+    if (oldUav) oldUav->Release();
+    if (oldCb) oldCb->Release();
+    if (oldPredicate) oldPredicate->Release();
+}
+
 // The live settings (2026-11-16): advanced.hdr_scene_nits, hdr_ui_nits, hdr_peak_nits, hdr_highlights and hdr_grading are read
 // again whenever the config changes (the ini is re-read when its file changes), so an A/B comparison needs no restart. fix.hdr,
 // hdr_encode, hdr_gamma and hdr_widen still take a restart (the swapchain, the transform's domain and the textures are settled early).
@@ -514,6 +672,13 @@ void refreshSettings(ID3D11DeviceContext* context) {
     const uint32_t gen = cfg.generation();
     if (gen == g.cfgGeneration) return;
     g.cfgGeneration = gen;
+    const int calib = calibrationModeOf(cfg);
+    if (calib != g.calibMode) {
+        g.calibMode = calib;
+        noteCalibration();
+        hdrrules::EdrReading probe;
+        if (calib && readEdr(&probe)) startEdrThread();   // the macOS SDR white patch
+    }
     const bool autoScene = sceneNitsAuto(cfg);
     const bool autoUi = _stricmp(cfg.getString("advanced.hdr_ui_nits", "").c_str(), "auto") == 0;
     const float scene = autoScene ? 0.0f : cfg.getFloat("advanced.hdr_scene_nits", 0.0f);
@@ -521,9 +686,11 @@ void refreshSettings(ID3D11DeviceContext* context) {
     const float peak = configuredPeakNits(cfg);
     const bool hue = _stricmp(cfg.getString("advanced.hdr_highlights", "hue").c_str(), "channel") != 0;
     const bool grading = _stricmp(cfg.getString("advanced.hdr_grading", "game").c_str(), "off") != 0;
+    const bool knee = rolloffKnee(cfg);
     if (autoScene == g.autoScene && autoUi == g.autoUi && scene == g.cfgScene && ui == g.cfgUi && peak == g.cfgPeak &&
-        hue == g.huePreserve && grading == g.grading)
+        hue == g.huePreserve && grading == g.grading && knee == g.knee)
         return;
+    g.autoPeak = peak <= 0.0f;
     g.autoScene = autoScene;
     g.autoUi = autoUi;
     g.cfgScene = scene;
@@ -531,25 +698,27 @@ void refreshSettings(ID3D11DeviceContext* context) {
     g.cfgPeak = peak;
     g.huePreserve = hue;
     g.grading = grading;
+    g.knee = knee;
     g.baseNits = hdrrules::resolveNits(scene, ui, peak, g.displayPeak);
-    g.nits = hdrrules::applyAutoWhite(g.baseNits, autoScene, autoUi, g.edr);
-    if (autoScene || autoUi) {
+    g.nits = hdrrules::applyAutoNits(g.baseNits, autoScene, autoUi, g.autoPeak, g.edr);
+    if (autoScene || autoUi || g.autoPeak) {
         hdrrules::EdrReading probe;
         if (readEdr(&probe)) startEdrThread();
     }
     g.notedScene = g.nits.scene;
     g.notedUi = g.nits.ui;
     uploadNits(context);
-    Log::get().note("hdr: settings changed (live): scene white %.1f%s, UI white %.1f%s, peak %.0f nits; highlights rolled off %s; "
+    Log::get().note("hdr: settings changed (live): scene white %.1f%s, UI white %.1f%s, peak %.0f nits; highlights rolled off %s, %s; "
                     "the game's display grading %s",
                     g.nits.scene, autoScene ? " (auto)" : "", g.nits.ui, autoUi ? " (auto)" : "", g.nits.peak,
+                    knee ? "from a knee at 75% of the peak" : "on RenoDX's shoulder from mid grey",
                     hue ? "preserving hue" : "per channel", grading ? "applied" : "off");
 }
 
 // The auto whites, from the EDR thread's latest reading, checked every frame. Logs a change of 1% or more, at most every 2 s, and says once
 // why auto cannot follow (no DXMT, no usable reading yet).
 void refreshAutoWhite(ID3D11DeviceContext* context) {
-    if (!g.autoScene && !g.autoUi) return;
+    if (!g.autoScene && !g.autoUi && !g.autoPeak) return;
     const int state = g_edrState.load(std::memory_order_acquire);
     if (state == 0) return;
     const ULONGLONG now = GetTickCount64();
@@ -558,6 +727,16 @@ void refreshAutoWhite(ID3D11DeviceContext* context) {
     r.potential = g_edrPotential.load(std::memory_order_relaxed);
     r.reference = g_edrReference.load(std::memory_order_relaxed);
     if (r.current == g.edr.current && r.potential == g.edr.potential && state == 1) return;
+    if (state == 1) {
+        constexpr ULONGLONG kEdrSettleMs = 300;
+        if (r.current != g.edrPending.current || r.potential != g.edrPending.potential) {
+            g.edrPending = r;
+            g.edrPendingSinceMs = now;
+            ++g.edrSettleHeld;
+            return;
+        }
+        if (now - g.edrPendingSinceMs < kEdrSettleMs) return;
+    }
     const bool read = state == 1;
     if (!read) {
         if (!g.edrAbsentNoted) {
@@ -578,19 +757,30 @@ void refreshAutoWhite(ID3D11DeviceContext* context) {
         return;
     }
     g.edrEverUsable = true;
-    const hdrrules::HdrNits next = hdrrules::applyAutoWhite(g.baseNits, g.autoScene, g.autoUi, r);
+    const int screen = g_edrScreen.load(std::memory_order_relaxed);
+    if (screen != g.edrScreenNoted) {
+        g.edrScreenNoted = screen;
+        Log::get().note("hdr: auto: reading macOS's %s (the game's window is on %s)",
+                        screen == 2 ? "secondary display" : "main display",
+                        screen == 2 ? "a monitor that is not the primary; with three or more displays, the first that is not the main one"
+                        : screen == 3 ? "a monitor that is not the primary, but winemetal names no secondary display"
+                                      : "the primary monitor");
+    }
+    const hdrrules::HdrNits next = hdrrules::applyAutoNits(g.baseNits, g.autoScene, g.autoUi, g.autoPeak, r);
     if (next.scene == g.nits.scene && next.ui == g.nits.ui && next.peak == g.nits.peak) return;
+    const bool peakMoved = std::fabs(next.peak - g.nits.peak) > 0.01f * g.nits.peak;
     g.nits = next;
     uploadNits(context);
-    const bool big = std::fabs(next.scene - g.notedScene) > 0.01f * g.notedScene || std::fabs(next.ui - g.notedUi) > 0.01f * g.notedUi;
+    const bool big = std::fabs(next.scene - g.notedScene) > 0.01f * g.notedScene || std::fabs(next.ui - g.notedUi) > 0.01f * g.notedUi ||
+                     peakMoved;
     if (big && now >= g.nextNitsNote) {
         g.nextNitsNote = now + 2000;
         g.notedScene = next.scene;
         g.notedUi = next.ui;
         Log::get().note("hdr: auto white: macOS EDR headroom %.3f now of %.3f potential (reference %.3f) -> SDR white %.1f nits; "
-                        "scene white %.1f%s, UI white %.1f%s, peak %.0f nits",
+                        "scene white %.1f%s, UI white %.1f%s, peak %.0f nits%s",
                         r.current, r.potential, r.reference, hdrrules::edrSdrWhiteNits(r), g.nits.scene, g.autoScene ? " (auto)" : "",
-                        g.nits.ui, g.autoUi ? " (auto)" : "", g.nits.peak);
+                        g.nits.ui, g.autoUi ? " (auto)" : "", g.nits.peak, g.autoPeak ? " (auto: 100 x potential)" : "");
     }
 }
 
@@ -1004,6 +1194,8 @@ void hdrOutputStartup() {
     g.cfgScene = g.autoScene ? 0.0f : cfg.getFloat("advanced.hdr_scene_nits", 0.0f);
     g.cfgUi = g.autoUi ? 0.0f : cfg.getFloat("advanced.hdr_ui_nits", 0.0f);
     g.cfgPeak = configuredPeakNits(cfg);
+    g.autoPeak = g.cfgPeak <= 0.0f;
+    g.calibMode = calibrationModeOf(cfg);
     const std::string gamma = cfg.getString("advanced.hdr_gamma", "srgb");
     g.srgbDecode = _stricmp(gamma.c_str(), "2.2") != 0;
     const std::string widen = cfg.getString("advanced.hdr_widen", "auto");
@@ -1032,6 +1224,10 @@ void hdrOutputStartup() {
                         "(game, off)", grading.c_str());
     // hue is the default since 2026-11-16: scaling red, green and blue together keeps a lit surface's colour; channel (RenoDX's
     // shoulder) shifts hue and saturation with brightness.
+    const std::string rolloff = cfg.getString("advanced.hdr_rolloff", "knee");
+    g.knee = _stricmp(rolloff.c_str(), "renodx") != 0;
+    if (g.on && g.knee && _stricmp(rolloff.c_str(), "knee") != 0)
+        Log::get().note("hdr: advanced.hdr_rolloff \"%s\" is not a value this reads; using knee (knee, renodx)", rolloff.c_str());
     const std::string highlights = cfg.getString("advanced.hdr_highlights", "hue");
     g.huePreserve = _stricmp(highlights.c_str(), "channel") != 0;
     if (g.on && g.huePreserve && _stricmp(highlights.c_str(), "hue") != 0)
@@ -1055,6 +1251,29 @@ void hdrOutputStartup() {
 }
 
 bool hdrOutputOn() { return g.on; }
+
+bool hdrOutputAutoNits(float* white, float* peak) {
+    if (!g.on || g_edrState.load(std::memory_order_acquire) != 1) return false;
+    // The settled reading the auto values use (refreshAutoWhite), so a brightness ramp does not flash through F8; the reader's latest
+    // only while nothing has settled yet (no row on Auto).
+    hdrrules::EdrReading r = g.edr;
+    if (!hdrrules::edrUsable(r)) {
+        r.current = g_edrCurrent.load(std::memory_order_relaxed);
+        r.potential = g_edrPotential.load(std::memory_order_relaxed);
+    }
+    if (!hdrrules::edrUsable(r)) return false;
+    if (white) *white = hdrrules::clampNits(hdrrules::edrSdrWhiteNits(r), hdrrules::kMinWhiteNits, hdrrules::kMaxWhiteNits);
+    if (peak) *peak = hdrrules::edrPeakNits(r);
+    return true;
+}
+
+bool hdrOutputLiveNits(float* scene, float* ui, float* peak) {
+    if (!g.on || !g.device) return false;
+    if (scene) *scene = g.nits.scene;
+    if (ui) *ui = g.nits.ui;
+    if (peak) *peak = g.nits.peak;
+    return true;
+}
 
 bool hdrOutputSwapChainDesc(const DXGI_SWAP_CHAIN_DESC& asked, DXGI_SWAP_CHAIN_DESC* out) {
     if (!g.on || !out) return false;
@@ -1193,20 +1412,31 @@ void hdrOutputAttach(ID3D11Device* device) {
     g.cfgGeneration = Config::get().generation();
     g.baseNits = hdrrules::resolveNits(g.cfgScene, g.cfgUi, g.cfgPeak, displayPeak);
     g.nits = g.baseNits;
-    if (g.autoScene || g.autoUi) {
+    if (g.autoScene || g.autoUi || g.autoPeak) {
         hdrrules::EdrReading r;
         const bool dxmt = readEdr(&r);
-        Log::get().note("hdr: auto white (%s = auto): the white follows macOS's SDR white live, 100 x potential / "
-                        "current EDR headroom in the game's nits (DXMT presents PQ scaled by current/potential). At attach: %s",
-                        g.autoScene && g.autoUi ? "advanced.hdr_scene_nits and advanced.hdr_ui_nits"
-                        : g.autoScene ? "advanced.hdr_scene_nits" : "advanced.hdr_ui_nits",
+        char autoKeys[96] = {};
+        std::snprintf(autoKeys, sizeof autoKeys, "%s%s%s%s%s", g.autoScene ? "hdr_scene_nits" : "",
+                      g.autoScene && (g.autoUi || g.autoPeak) ? ", " : "", g.autoUi ? "hdr_ui_nits" : "",
+                      g.autoUi && g.autoPeak ? ", " : "", g.autoPeak ? "hdr_peak_nits" : "");
+        Log::get().note("hdr: auto (advanced.%s = auto): a white follows macOS's SDR white live, 100 x potential / current EDR "
+                        "headroom in the game's nits (DXMT presents PQ scaled by current/potential); the peak follows 100 x potential. "
+                        "Of the display the game's window is on, once its first Present names the window. At attach: %s",
+                        autoKeys,
                         !dxmt ? "no DXMT reading (winemetal.dll's WMTGetDisplayDescription); the defaults hold"
                               : "followed from the first frame (a reader thread, every 50 ms)");
-        if (dxmt) g.nits = hdrrules::applyAutoWhite(g.baseNits, g.autoScene, g.autoUi, r);
+        if (dxmt) g.nits = hdrrules::applyAutoNits(g.baseNits, g.autoScene, g.autoUi, g.autoPeak, r);
         if (dxmt) startEdrThread();
         if (dxmt)
             Log::get().note("hdr: macOS EDR headroom at attach: %.3f now, %.3f potential, %.3f reference", r.current, r.potential,
                             r.reference);
+    }
+    if (g.calibMode) noteCalibration();
+    {
+        // The EDR reader runs whenever DXMT is here (2026-11-29): F8 shows what Auto would give on the whites and the peak, and
+        // places Auto among the values by it, whether or not a row is on Auto; the SDR comparison reads macOS's SDR white from it.
+        hdrrules::EdrReading probe;
+        if (readEdr(&probe)) startEdrThread();
     }
     {
         D3D11_BUFFER_DESC bd = {};
@@ -1236,11 +1466,13 @@ void hdrOutputAttach(ID3D11Device* device) {
     const NitsMacros n = nitsMacros();
     const char* hue = g.huePreserve ? "1" : "0";
     const char* grade = g.grading ? "1" : "0";
+    const char* kneeMacro = g.knee ? "1" : "0";
     const D3D_SHADER_MACRO bloom[] = {{"EDVR_LIVE_NITS", "1"},
                                       {"PEAK_WHITE_NITS", n.peak},
                                       {"DIFFUSE_WHITE_NITS", n.scene},
                                       {"HDR_TONE_HUE_PRESERVE", hue},
                                       {"HDR_TONE_GRADING", grade},
+                                      {"HDR_TONE_KNEE", kneeMacro},
                                       {nullptr, nullptr}};
     const D3D_SHADER_MACRO noBloom[] = {{"EDVR_LIVE_NITS", "1"},
                                         {"HDR_TONE_NO_BLOOM", "1"},
@@ -1248,10 +1480,13 @@ void hdrOutputAttach(ID3D11Device* device) {
                                         {"DIFFUSE_WHITE_NITS", n.scene},
                                         {"HDR_TONE_HUE_PRESERVE", hue},
                                         {"HDR_TONE_GRADING", grade},
+                                        {"HDR_TONE_KNEE", kneeMacro},
                                         {nullptr, nullptr}};
+    // The copy's scale is scene/UI only where the nits are bound (the output copy, hdrOutputNitsBind); unbound both read 1 and the
+    // copy is the identity, as the game's own copy shader was for its other passes (2026-11-29).
     const D3D_SHADER_MACRO copyMacros[] = {{"EDVR_LIVE_NITS", "1"},
-                                           {"DIFFUSE_WHITE_NITS", n.scene},
-                                           {"GRAPHICS_WHITE_NITS", n.ui},
+                                           {"DIFFUSE_WHITE_NITS", "(edvrNits.x > 0.0 ? edvrNits.x : 1.0)"},
+                                           {"GRAPHICS_WHITE_NITS", "(edvrNits.y > 0.0 ? edvrNits.y : 1.0)"},
                                            {"OUTDECODE_SRGB", g.srgbDecode ? "1" : "0"},
                                            {nullptr, nullptr}};
     ID3DBlob* tone = compileHlsl(kHdrToneReplacementPs, "tone_hdr_ps", "ps_5_0", "m", bloom);
@@ -1456,6 +1691,27 @@ bool hdrOutputNitsBind(ID3D11DeviceContext* ctx, ID3D11Buffer** saved, bool outp
         }
     }
     if (!ps || (ps != g.tonePs && ps != g.toneNoBloomPs && ps != g.copyPs)) return false;
+    if (ps == g.copyPs && !outputCopy && g.backBuffer) {
+        // Not named by the flat runtime: the output copy all the same when it draws into the swapchain's backbuffer.
+        ID3D11RenderTargetView* rtv = nullptr;
+        ctx->OMGetRenderTargets(1, &rtv, nullptr);
+        if (rtv) {
+            ID3D11Resource* res = nullptr;
+            rtv->GetResource(&res);
+            if (res) {
+                if (res == g.backBuffer) {
+                    outputCopy = true;
+                    ++g_nitsBinds.copyByTarget;
+                }
+                res->Release();
+            }
+            rtv->Release();
+        }
+    }
+    if (ps == g.copyPs && !outputCopy) {
+        ++g_nitsBinds.copyIdentity;   // not the output copy: left unbound, so the replacement copies as the game's shader did
+        return false;
+    }
     ++(ps == g.copyPs ? g_nitsBinds.copy : ps == g.tonePs ? g_nitsBinds.tone : g_nitsBinds.toneNoBloom);
     ctx->PSGetConstantBuffers(kNitsSlot, 1, saved);
     ID3D11Buffer* nits = g.nitsCb;
@@ -1470,6 +1726,10 @@ void hdrOutputNitsRestore(ID3D11DeviceContext* ctx, ID3D11Buffer* saved) {
 
 void hdrOutputBeforePresent(IDXGISwapChain* swapChain, ID3D11DeviceContext* context) {
     if (g.on) reportWideTextures();
+    if (g.on && swapChain && !g_gameWindow.load(std::memory_order_relaxed)) {
+        DXGI_SWAP_CHAIN_DESC d = {};
+        if (SUCCEEDED(swapChain->GetDesc(&d)) && d.OutputWindow) g_gameWindow.store(d.OutputWindow, std::memory_order_release);
+    }
     if (!g.on || g.encodeFailed || g.shadersFailed || !swapChain || !context) return;
     prepareDomain(swapChain);
     if (!ensureBackBuffer(swapChain) || !g.backWidth || !g.backHeight) return;
@@ -1487,15 +1747,19 @@ void hdrOutputBeforePresent(IDXGISwapChain* swapChain, ID3D11DeviceContext* cont
         if (now - g_nitsBinds.sinceMs >= 30000) {
             Log::get().note("hdr: live nits over %.0f s: bound for %llu tone, %llu tone (no bloom) and %llu final-copy draws (%llu of them "
                             "found by the bound shader where the binding shadow missed; %llu output copies drew a shader that is not EDVR's "
-                            "copy). A replacement drawn without them uses the values compiled at attach; final-copy 0 while the game draws "
-                            "means its scene-to-UI scale (hdr_scene_nits / hdr_ui_nits) is not applied.",
+                            "copy; %llu other draws of the copy replacement left unscaled; %llu output copies known by their target, the "
+                            "backbuffer). A tone replacement drawn without them uses the "
+                            "values compiled at attach; final-copy 0 while the game draws means its scene-to-UI scale (hdr_scene_nits / "
+                            "hdr_ui_nits) is not applied.",
                             double(now - g_nitsBinds.sinceMs) / 1000.0, (unsigned long long)g_nitsBinds.tone,
                             (unsigned long long)g_nitsBinds.toneNoBloom, (unsigned long long)g_nitsBinds.copy,
-                            (unsigned long long)g_nitsBinds.copyByContext, (unsigned long long)g_nitsBinds.copyOther);
+                            (unsigned long long)g_nitsBinds.copyByContext, (unsigned long long)g_nitsBinds.copyOther,
+                            (unsigned long long)g_nitsBinds.copyIdentity, (unsigned long long)g_nitsBinds.copyByTarget);
             g_nitsBinds = NitsBindCounts{};
             g_nitsBinds.sinceMs = now;
         }
     }
+    if (inPlace) drawCalibration(context);
     if (!encoded) {
         g.encodeFailed = true;
         Log::get().note("hdr: neither output path could run (%ux%u); the frame is presented "
@@ -1519,6 +1783,8 @@ void hdrOutputShutdown() {
     if (g.copyPs) { g.copyPs->Release(); g.copyPs = nullptr; }
     if (g.nitsCb) { g.nitsCb->Release(); g.nitsCb = nullptr; }
     g_edrStop.store(true, std::memory_order_relaxed);
+    if (g.calibCs) { g.calibCs->Release(); g.calibCs = nullptr; }
+    if (g.calibCb) { g.calibCb->Release(); g.calibCb = nullptr; }
     if (g.encodeCs) { g.encodeCs->Release(); g.encodeCs = nullptr; }
     if (g.drawVs) { g.drawVs->Release(); g.drawVs = nullptr; }
     if (g.drawPs) { g.drawPs->Release(); g.drawPs = nullptr; }

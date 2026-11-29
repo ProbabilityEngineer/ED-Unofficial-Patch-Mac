@@ -9,6 +9,7 @@
 #include "hdr_shader_tests.h"
 #endif
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -283,6 +284,28 @@ void theAutoWhite() {
     glare.current = 1.05f;   // SDR white 1524: the peak keeps room above it
     const auto bright = rules::applyAutoWhite(base, true, true, glare);
     check(bright.peak >= bright.scene * rules::kMinPeakOverScene, "a white near the peak keeps the shoulder's room");
+
+    // advanced.hdr_peak_nits = auto (2026-11-29): 100 x potential, of the display the window is on.
+    rules::EdrReading monitor;   // the owner's DisplayHDR 400 monitor, 2026-11-29: current 1.81, potential 4.18
+    monitor.current = 1.81f;
+    monitor.potential = 4.18f;
+    const auto autoPeak = rules::applyAutoNits(base, false, false, true, monitor);
+    check(std::fabs(autoPeak.peak - 418.0f) < 0.01f && autoPeak.peakFromDisplay && autoPeak.scene == base.scene,
+          "auto peak is 100 x potential (418 for the DisplayHDR 400 monitor); the whites stay");
+    const auto allAuto = rules::applyAutoNits(base, true, true, true, monitor);
+    check(std::fabs(allAuto.scene - 100.0f * 4.18f / 1.81f) < 0.01f && allAuto.peak >= allAuto.scene * rules::kMinPeakOverScene,
+          "auto white and auto peak together keep the room above white");
+    const auto idlePeak = rules::applyAutoNits(base, false, false, true, idle);
+    check(idlePeak.peak == base.peak, "an unusable reading keeps the peak resolveNits gave");
+    rules::EdrReading lowPotential;   // potential 2: 200 nits, below the peak's floor
+    lowPotential.current = 1.5f;
+    lowPotential.potential = 2.0f;
+    check(rules::edrPeakNits(lowPotential) == rules::kMinPeakNits, "auto peak is clamped to the peak's range");
+    check(rules::applyAutoNits(base, false, false, true, lowPotential).peak ==
+              std::max(rules::kMinPeakNits, base.scene * rules::kMinPeakOverScene),
+          "a clamped auto peak still keeps 1.25 x scene white");
+    const auto same2 = rules::applyAutoNits(base, true, true, false, full);
+    check(same2.scene == both.scene && same2.ui == both.ui && same2.peak == both.peak, "applyAutoWhite is applyAutoNits without the peak");
 }
 
 // advanced.hdr_widen: "all" or a candidate list. A list that parses to

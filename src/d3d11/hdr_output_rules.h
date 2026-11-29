@@ -299,7 +299,7 @@ constexpr float kDefaultUiNits = 500.0f;      // RenoDX Elite preset's graphics 
 constexpr float kFallbackPeakNits = 1000.0f;  // no usable display report, no ini value
 constexpr float kMinWhiteNits = 80.0f;
 constexpr float kMaxWhiteNits = 2000.0f;
-constexpr float kMinPeakNits = 400.0f;
+constexpr float kMinPeakNits = 250.0f;   // 400 until 2026-11-29: a DisplayHDR 400 monitor that macOS clips near 418 needs room below it
 constexpr float kMaxPeakNits = 10000.0f;
 // The shoulder needs room above diffuse white; below this ratio it is a clip.
 constexpr float kMinPeakOverScene = 1.25f;
@@ -352,15 +352,29 @@ inline bool edrUsable(const EdrReading& r) {
 // the game's nits, and the brightest the panel shows is 100 x potential, at every brightness.
 inline float edrSdrWhiteNits(const EdrReading& r) { return 100.0f * r.potential / r.current; }
 
-// The configured nits with auto whites put in. base is resolveNits' result (its scene/ui are the fallbacks while no usable reading
-// exists); the peak keeps resolveNits' room-above-white rule.
-inline HdrNits applyAutoWhite(HdrNits base, bool autoScene, bool autoUi, const EdrReading& r) {
-    if ((!autoScene && !autoUi) || !edrUsable(r)) return base;
+// The brightest the panel shows, in the game's nits: 100 x potential EDR headroom (edrSdrWhiteNits above; DXMT reports the same as
+// DXGI's MaxLuminance), clamped to the peak's range.
+inline float edrPeakNits(const EdrReading& r) { return clampNits(100.0f * r.potential, kMinPeakNits, kMaxPeakNits); }
+
+// The configured nits with the auto values put in (ED-UP for Mac, 2026-11-29: autoPeak, advanced.hdr_peak_nits = auto, follows the
+// panel the reading is of). base is resolveNits' result (its values are the fallbacks while no usable reading exists); the peak
+// keeps resolveNits' room-above-white rule.
+inline HdrNits applyAutoNits(HdrNits base, bool autoScene, bool autoUi, bool autoPeak, const EdrReading& r) {
+    if ((!autoScene && !autoUi && !autoPeak) || !edrUsable(r)) return base;
     const float white = clampNits(edrSdrWhiteNits(r), kMinWhiteNits, kMaxWhiteNits);
     if (autoScene) base.scene = white;
     if (autoUi) base.ui = white;
+    if (autoPeak) {
+        base.peak = edrPeakNits(r);
+        base.peakFromDisplay = true;
+    }
     if (base.peak < base.scene * kMinPeakOverScene) base.peak = base.scene * kMinPeakOverScene;
     return base;
+}
+
+// The auto whites alone (the peak as resolveNits left it).
+inline HdrNits applyAutoWhite(HdrNits base, bool autoScene, bool autoUi, const EdrReading& r) {
+    return applyAutoNits(base, autoScene, autoUi, false, r);
 }
 
 }  // namespace hdrrules

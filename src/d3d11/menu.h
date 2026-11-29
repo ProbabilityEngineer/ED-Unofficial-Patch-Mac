@@ -64,6 +64,8 @@ void menuFlatResize();
 void menuProfileSwitch();
 // Whether the menu has run its configure block for the profile now active (tools\profile_switch_test reads it).
 bool menuIsConfigured();
+// Whether the menu (F8) is open now. Render thread (hdr_output.cpp: the HDR calibration patterns show only while it is).
+bool menuIsOpen();
 // Elite's Bloom option as the Star glow hint's reader (sgb::Watch, star_glow_bloom_reader.h) last found it: unknown until the setting has been above 100 and the
 // files were read. The headset's star glow (vr_star_glow.h) pauses on the same answer the hint is shown for. Frame thread, after menuTick has refreshed it.
 sgb::Bloom menuStarGlowBloom();

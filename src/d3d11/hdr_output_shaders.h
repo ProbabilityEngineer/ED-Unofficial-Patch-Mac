@@ -149,6 +149,14 @@ SamplerState      s1 : register(s1);
 #ifndef HDR_TONE_NO_BLOOM
 #define HDR_TONE_NO_BLOOM 0
 #endif
+// 1 (ED-UP for Mac, 2026-11-29): the highlights roll off from a knee at KNEE_FRACTION of the peak; below it the scene is drawn
+// as it is, so scene white and the peak no longer move each other. 0: RenoDX's anchored shoulder, which starts compressing at
+// mid grey (ANCHOR, 16% of scene white) and nears its peak only far above it: with a 450-nit peak a highlight at twice scene
+// white (406 nits at 203) came out at 276. advanced.hdr_rolloff (knee | renodx).
+#ifndef HDR_TONE_KNEE
+#define HDR_TONE_KNEE 1
+#endif
+#define KNEE_FRACTION 0.75
 // 1: run the game's own display grading after the tone curve, in the game's
 // order (RenoDX tonemap_*.ps_5_0.hlsl): the gamma setting (cb2[9].z), the
 // colour LUT (t0/s0, strength cb2[11].x, texel cb2[0].x), contrast and black
@@ -282,6 +290,17 @@ float3 anchoredShoulder(float3 color, float peak, float anchor, float strength) 
     return mad(shoulder_range, dist / denom, color - dist);
 }
 
+// The knee roll-off (advanced.hdr_rolloff = knee). Scene units (1.0 = scene white). The identity up to k = KNEE_FRACTION x peak;
+// above it k + r d / (d + r), with r = peak - k and d = x - k: slope 1 at the knee (no visible kink), rising monotonically and
+// approaching the peak, which no input reaches. A peak at or below the knee's input leaves k at the peak's 75%, so the floor of
+// resolveNits (peak >= 1.25 x scene white) keeps scene white just under the knee.
+float3 kneeRolloff(float3 x, float peak) {
+    const float k = KNEE_FRACTION * peak;
+    const float r = peak - k;
+    float3 d = max(x - k, 0.0);
+    return min(x, k) + r * d / (d + r);
+}
+
 #if HDR_TONE_GRADING || defined(EDVR_LIVE_NITS)
 float3 signPow(float3 x, float e) { return sign(x) * pow(abs(x), e); }
 
@@ -338,14 +357,16 @@ float4 m(float3 v0 : TEXCOORD1) : SV_Target {
     // ---- RenoDX display transform, keeping its gamma encode ----
     float3 y = vanillaPlus(sceneLin);
 #ifdef EDVR_LIVE_NITS
-    // edvrNits.w (2026-11-16): 0 (unbound) = the switches compiled in; otherwise 1 + 2 x hue + 4 x grading, from
-    // advanced.hdr_highlights and advanced.hdr_grading, live. Uniform across the draw, so the branches cost nothing per pixel.
+    // edvrNits.w (2026-11-16): 0 (unbound) = the switches compiled in; otherwise 1 + 2 x hue + 4 x grading + 8 x knee, from
+    // advanced.hdr_highlights, hdr_grading and hdr_rolloff, live. Uniform across the draw, so the branches cost nothing per pixel.
     const uint liveFlags = (uint)(edvrNits.w + 0.5);
     const bool doGrading = liveFlags != 0 ? (liveFlags & 4) != 0 : HDR_TONE_GRADING != 0;
     const bool doHue = liveFlags != 0 ? (liveFlags & 2) != 0 : HDR_TONE_HUE_PRESERVE != 0;
+    const bool doKnee = liveFlags != 0 ? (liveFlags & 8) != 0 : HDR_TONE_KNEE != 0;
 #else
     const bool doGrading = HDR_TONE_GRADING != 0;
     const bool doHue = HDR_TONE_HUE_PRESERVE != 0;
+    const bool doKnee = HDR_TONE_KNEE != 0;
 #endif
 #if HDR_TONE_GRADING || defined(EDVR_LIVE_NITS)
     if (doGrading)
@@ -354,11 +375,16 @@ float4 m(float3 v0 : TEXCOORD1) : SV_Target {
     if (doHue) {
         // Below ANCHOR the shoulder is the identity, so only highlights change.
         float peakChannel = max(max(y.r, y.g), y.b);
-        float shoulderedPeak = anchoredShoulder(peakChannel.xxx, PEAK_RATIO, ANCHOR,
-                                                SHOULDER_COMPRESSION).x;
-        y *= (peakChannel > ANCHOR) ? shoulderedPeak / peakChannel : 1.0;
+        if (doKnee) {
+            float rolledPeak = kneeRolloff(peakChannel.xxx, PEAK_RATIO).x;
+            y *= (peakChannel > KNEE_FRACTION * PEAK_RATIO) ? rolledPeak / peakChannel : 1.0;
+        } else {
+            float shoulderedPeak = anchoredShoulder(peakChannel.xxx, PEAK_RATIO, ANCHOR,
+                                                    SHOULDER_COMPRESSION).x;
+            y *= (peakChannel > ANCHOR) ? shoulderedPeak / peakChannel : 1.0;
+        }
     } else {
-        y = anchoredShoulder(y, PEAK_RATIO, ANCHOR, SHOULDER_COMPRESSION);
+        y = doKnee ? kneeRolloff(y, PEAK_RATIO) : anchoredShoulder(y, PEAK_RATIO, ANCHOR, SHOULDER_COMPRESSION);
     }
 
     y *= cb2[10].x;                                      // token 712, output scale
@@ -604,6 +630,132 @@ static const float2 kFullscreen[3] = {
 
 float4 m(uint vid : SV_VertexID) : SV_Position {
     return float4(kFullscreen[vid], 0.0, 1.0);
+}
+)HLSL";
+
+
+// HDR calibration patterns (ED-UP for Mac, 2026-11-29; advanced.hdr_calibration). Drawn into the backbuffer after the output
+// transform, so every patch is an absolute brightness whatever scene white, UI white and the peak say: PQ (ST 2084) code values,
+// or linear scRGB (1.0 = 80 nits) when the swapchain is linear. Only the rectangle c2 names is written; the rest of the frame (the
+// game, and the F8 card at the upper left) is left as it is. c0 = mode (1 peak, 2 SDR comparison), scene white, UI
+// white, macOS's SDR white (scene white when there is no reading); c1 = PQ (1) or linear (0), the peak in effect, 0, 0; c2 = the
+// rectangle x, y, w, h.
+//   peak:  twelve boxes at the F8 peak row's values (250..2000 nits), each inside a ring at 10000 (the most PQ can say). A box the
+//          display shows brighter than anything it can show is lost in its ring; the brightest box still told apart from its ring
+//          is the display's real peak. The box nearest the peak in effect has a marker under its label.
+//   sdr:   the rectangle is the whole screen: its left half shown as the game would look in SDR (each pixel's light relative to
+//          scene white, clipped at 1, at macOS's SDR white), the right half left HDR; a line marks the split and each half is
+//          labelled SDR or HDR at the top. Scene white matches SDR where the midtones match.
+inline constexpr char kHdrCalibrationCs[] = R"HLSL(
+RWTexture2D<float4> target : register(u0);
+cbuffer calib : register(b0) { float4 c0; float4 c1; float4 c2; };
+
+float pqEncode(float nits) {
+    float y = saturate(nits / 10000.0);
+    float ym = pow(y, 0.1593017578125);
+    return pow((0.8359375 + 18.8515625 * ym) / (1.0 + 18.6875 * ym), 78.84375);
+}
+float4 enc(float nits) { float v = c1.x > 0.5 ? pqEncode(nits) : nits / 80.0; return float4(v, v, v, 1.0); }
+float3 pqDecodeNits(float3 e) {
+    float3 ep = pow(saturate(e), 1.0 / 78.84375);
+    return 10000.0 * pow(max(ep - 0.8359375, 0.0) / (18.8515625 - 18.6875 * ep), 1.0 / 0.1593017578125);
+}
+float3 pqEncode3(float3 nits) {
+    float3 y = saturate(nits / 10000.0);
+    float3 ym = pow(y, 0.1593017578125);
+    return pow((0.8359375 + 18.8515625 * ym) / (1.0 + 18.6875 * ym), 78.84375);
+}
+
+// A 5 x 7 font: 0-9, the point, then S, D, R and H; seven rows of five bits a glyph, the top row first, bit 4 the left column.
+static const uint kFont[105] = {0x0E, 0x11, 0x13, 0x15, 0x19, 0x11, 0x0E, 0x04, 0x0C, 0x04, 0x04, 0x04, 0x04, 0x0E, 0x0E, 0x11, 0x01, 0x02, 0x04, 0x08, 0x1F, 0x1E, 0x01, 0x01, 0x0E, 0x01, 0x01, 0x1E, 0x02, 0x06, 0x0A, 0x12, 0x1F, 0x02, 0x02, 0x1F, 0x10, 0x1E, 0x01, 0x01, 0x11, 0x0E, 0x06, 0x08, 0x10, 0x1E, 0x11, 0x11, 0x0E, 0x1F, 0x01, 0x02, 0x04, 0x08, 0x08, 0x08, 0x0E, 0x11, 0x11, 0x0E, 0x11, 0x11, 0x0E, 0x0E, 0x11, 0x11, 0x0F, 0x01, 0x02, 0x0C, 0x00, 0x00, 0x00, 0x00, 0x00, 0x0C, 0x0C, 0x0F, 0x10, 0x10, 0x0E, 0x01, 0x01, 0x1E, 0x1E, 0x11, 0x11, 0x11, 0x11, 0x11, 0x1E, 0x1E, 0x11, 0x11, 0x1E, 0x14, 0x12, 0x11, 0x11, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x11};
+bool glyphLit(uint glyph, int2 cell) {
+    if (cell.x < 0 || cell.x > 4 || cell.y < 0 || cell.y > 6) return false;
+    return ((kFont[glyph * 7 + cell.y] >> (4 - cell.x)) & 1) != 0;
+}
+// The number `value` with `decimals` decimals, centred at `centre`, each glyph 5 x 7 cells of `scale` pixels and a cell apart.
+bool numberLit(float2 p, float2 centre, float scale, float value, int decimals) {
+    uint digits[8];
+    int n = 0;
+    uint whole = (uint)(value * (decimals == 2 ? 100.0 : decimals == 1 ? 10.0 : 1.0) + 0.5);
+    int minDigits = decimals + 1;
+    [loop] for (int i = 0; i < 6 && (whole > 0 || i < minDigits); ++i) { digits[n++] = whole % 10; whole /= 10; }
+    int glyphs = n + (decimals > 0 ? 1 : 0);
+    float width = (glyphs * 6 - 1) * scale;
+    float2 o = p - float2(centre.x - 0.5 * width, centre.y - 3.5 * scale);
+    if (o.y < 0 || o.y >= 7 * scale || o.x < 0 || o.x >= width) return false;
+    int slot = (int)(o.x / (6 * scale));
+    int2 cell = int2((int)((o.x - slot * 6 * scale) / scale), (int)(o.y / scale));
+    // slot 0 is the leftmost glyph: the most significant digit; the point sits before the last `decimals` digits.
+    int fromRight = glyphs - 1 - slot;
+    uint glyph;
+    if (decimals > 0 && fromRight == decimals) glyph = 10;
+    else {
+        int digit = (decimals > 0 && fromRight > decimals) ? fromRight - 1 : fromRight;
+        glyph = digits[digit];
+    }
+    return glyphLit(glyph, cell);
+}
+// Three letters (glyphs a, b, c) centred at `centre`, cells of `scale` pixels.
+bool wordLit(float2 p, float2 centre, float scale, uint a, uint b, uint c) {
+    const float width = 17.0 * scale;
+    float2 o = p - float2(centre.x - 0.5 * width, centre.y - 3.5 * scale);
+    if (o.y < 0 || o.y >= 7 * scale || o.x < 0 || o.x >= width) return false;
+    int slot = (int)(o.x / (6 * scale));
+    int2 cell = int2((int)((o.x - slot * 6 * scale) / scale), (int)(o.y / scale));
+    return glyphLit(slot == 0 ? a : slot == 1 ? b : c, cell);
+}
+
+[numthreads(8, 8, 1)]
+void m(uint3 id : SV_DispatchThreadID) {
+    const float2 size = c2.zw;
+    if (id.x >= (uint)size.x || id.y >= (uint)size.y) return;
+    const uint2 px = uint2(c2.xy) + id.xy;
+    const float2 p = float2(id.xy) + 0.5;
+    const int mode = (int)(c0.x + 0.5);
+    const float labelNits = c0.z;
+    float4 colour = enc(0.0);
+    if (mode == 1) {
+        static const float kBox[12] = {250, 300, 350, 400, 450, 500, 600, 800, 1000, 1400, 1600, 2000};
+        const float2 cell = size / float2(4, 3);
+        const int2 ci = min(int2(p / cell), int2(3, 2));
+        const int i = ci.y * 4 + ci.x;
+        const float2 local = p - ci * cell;
+        const float side = min(cell.x, cell.y * 0.6) * 0.8;
+        const float2 boxCentre = float2(0.5 * cell.x, 0.36 * cell.y);
+        const float2 d = abs(local - boxCentre);
+        const float m = max(d.x, d.y);
+        const float scale = max(2.0, floor(min(cell.x / 30.0, cell.y * 0.022)));
+        const float labelY = boxCentre.y + 0.5 * side + 6.0 * scale;
+        // The box nearest the peak in effect is marked: the peak is kept at least 1.25 x scene white, so a value below that runs as it.
+        int nearest = 0;
+        [unroll] for (int k = 1; k < 12; ++k) if (abs(kBox[k] - c1.y) < abs(kBox[nearest] - c1.y)) nearest = k;
+        if (m < 0.25 * side) colour = enc(kBox[i]);
+        else if (m < 0.5 * side) colour = enc(10000.0);
+        else if (numberLit(local, float2(boxCentre.x, labelY), scale, kBox[i], 0)) colour = enc(labelNits);
+        else if (i == nearest && abs(local.y - (labelY + 5.5 * scale)) < 0.5 * scale && abs(local.x - boxCentre.x) < 12.0 * scale)
+            colour = enc(labelNits);
+    } else if (mode == 2) {
+        // The game's own picture, as SDR would show it, left of the middle: the HDR light relative to scene white, clipped at SDR
+        // white, at macOS's SDR white. Two columns at the middle are the split line; each half is labelled at the top. The right
+        // half is otherwise left as it is.
+        const float half = floor(0.5 * size.x);
+        const float scale = max(3.0, floor(size.y * 0.008));
+        const float labelY = 8.0 * scale;
+        const bool left = p.x < half - 1.0;
+        if (abs(p.x - half) <= 1.0) {
+            colour = enc(c0.w);
+        } else if (wordLit(p, float2(left ? 0.5 * half : 1.5 * half, labelY), scale, left ? 11 : 14, 12, 13)) {
+            colour = enc(c0.w);
+        } else if (!left) {
+            return;
+        } else {
+            const float4 hdr = target[px];
+            const float3 nits = c1.x > 0.5 ? pqDecodeNits(hdr.rgb) : max(hdr.rgb, 0.0) * 80.0;
+            const float3 sdr = min(nits / max(c0.y, 1.0), 1.0) * c0.w;
+            colour = float4(c1.x > 0.5 ? pqEncode3(sdr) : sdr / 80.0, hdr.a);
+        }
+    }
+    target[px] = colour;
 }
 )HLSL";
 
