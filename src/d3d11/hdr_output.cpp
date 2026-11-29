@@ -18,6 +18,7 @@
 #include <string>
 #include <string.h>   // _stricmp
 
+#include "menu.h"   // menuIsOpen: the calibration patterns show only while F8 is open
 #include "../common/config.h"
 #include "../common/iniedit.h"   // writeFileAtomic, for the learned tone-target shapes
 #include "../common/log.h"
@@ -544,11 +545,11 @@ float configuredPeakNits(const Config& cfg) {
     return cfg.getFloat("advanced.hdr_peak_nits", 0.0f);
 }
 
-// advanced.hdr_calibration: off | peak | white | black (anything else reads as off).
+// advanced.hdr_calibration: off | peak | sdr | black (anything else reads as off).
 int calibrationModeOf(const Config& cfg) {
     const std::string v = cfg.getString("advanced.hdr_calibration", "off");
     if (_stricmp(v.c_str(), "peak") == 0) return 1;
-    if (_stricmp(v.c_str(), "white") == 0) return 2;
+    if (_stricmp(v.c_str(), "sdr") == 0) return 2;
     if (_stricmp(v.c_str(), "black") == 0) return 3;
     return 0;
 }
@@ -556,10 +557,10 @@ int calibrationModeOf(const Config& cfg) {
 void noteCalibration() {
     static const char* const kWhat[4] = {
         "off",
-        "peak: nine boxes at 300 to 2000 nits, each in a ring at 10000; the brightest box still told apart from its ring is the "
-        "display's real peak (the box at the peak in effect is marked under its label)",
-        "whites: scene white, UI white and macOS's SDR white (when there is a reading), left to right; in a window, the third should "
-        "match a white macOS window beside it",
+        "peak: nine boxes at the F8 peak values, 400 to 2000 nits, each in a ring at 10000; the brightest box still told apart from "
+        "its ring is the display's real peak (the box at the peak in effect is marked under its label)",
+        "SDR comparison: the left half of the screen as the game would look in SDR (light relative to scene white, clipped, at "
+        "macOS's SDR white), the right half HDR",
         "near black: 0, 0.05, 0.1, 0.25, 0.5, 1, 2 and 5 nits on black"};
     Log::get().note("hdr: calibration patterns %s (advanced.hdr_calibration; drawn after the output transform, right of the F8 card, "
                     "at absolute brightness whatever the whites and the peak say)", kWhat[g.calibMode]);
@@ -602,10 +603,14 @@ void drawCalibration(ID3D11DeviceContext* context) {
         }
         return;
     }
+    if (!menuIsOpen()) return;   // the patterns go with the menu
     if (!ensureCalibration()) return;
-    const float x0 = std::floor(0.56f * g.backWidth), y0 = std::floor(0.08f * g.backHeight);
-    const float w = std::floor(0.40f * g.backWidth), h = std::floor(0.84f * g.backHeight);
-    float sdrWhite = 0.0f;
+    // The patterns right of the F8 card; the SDR comparison over the left half of the screen (the card included, which is UI).
+    const bool split = g.calibMode == 2;
+    const float x0 = split ? 0.0f : std::floor(0.56f * g.backWidth), y0 = split ? 0.0f : std::floor(0.08f * g.backHeight);
+    const float w = split ? std::floor(0.5f * g.backWidth) : std::floor(0.40f * g.backWidth);
+    const float h = split ? float(g.backHeight) : std::floor(0.84f * g.backHeight);
+    float sdrWhite = g.nits.scene;   // no reading: SDR white taken as scene white
     if (g_edrState.load(std::memory_order_acquire) == 1) {
         hdrrules::EdrReading r;
         r.current = g_edrCurrent.load(std::memory_order_relaxed);

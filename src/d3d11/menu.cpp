@@ -5248,6 +5248,8 @@ void menuProfileSwitch() {
 
 bool menuIsConfigured() { return g_s.configured; }
 
+bool menuIsOpen() { return g_s.open; }
+
 sgb::Bloom menuStarGlowBloom() { return g_s.starGlowBloom.state(); }
 
 bool menuFlatPadOwnsHotkey(uint16_t buttons, uint8_t trigger) {
