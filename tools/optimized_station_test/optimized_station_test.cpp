@@ -4574,11 +4574,11 @@ int main(int argc, char** argv) {
             bool rearm = false;
             for (int i = 0; i < 10; ++i) rearm = rearm || to.step(rd(0.9f, 1.49f, 1.37f), false, armedAt + cc::kLiftMaxOnMs + 100 + 33u * i);
             check(!rearm, "lift gate: after a timeout the doors must be seen open again before it re-arms");
-            // The bake waits for the lift: in the cabin with the doors opening it may not start; fully open, or out of the cabin, it may.
-            check(!cc::liftLetsBake(rd(0.9f, 2.20f, 1.49f)) && !cc::liftLetsBake(rd(0.9f, 2.84f, 2.32f)) && !cc::liftLetsBake(rd(0.9f, 1.49f, 1.37f)),
-                  "lift bake: not while the doors are shut or still opening (gaps of the stuck rides)");
-            check(cc::liftLetsBake(rd(0.9f, 2.91f, 2.47f)) && cc::liftLetsBake(rd(0.9f, 2.91f, 2.45f)) && cc::liftLetsBake(rd(2.4f, 1.49f, 1.37f)),
-                  "lift bake: fully open, or the camera out of the cabin");
+            // The bake waits for the player to leave the cabin, whatever the doors read.
+            check(!cc::liftLetsBakeSeen(rd(0.9f, 2.20f, 1.49f)) && !cc::liftLetsBakeSeen(rd(0.9f, 2.91f, 2.47f)) && !cc::liftLetsBakeSeen(rd(0.9f, 1.49f, 1.37f)),
+                  "lift bake: not in the cabin, the doors shut, opening or reading fully open");
+            check(cc::liftLetsBakeSeen(rd(2.4f, 1.49f, 1.37f)) && cc::liftLetsBakeSeen(rd(1.4f, 2.91f, 2.47f)),
+                  "lift bake: the camera out of the cabin");
             LiftReading noCabin;
             check(!cc::liftDoorsDone(noCabin) && !cc::liftDoorsDone(rd(0.9f, 2.20f, 1.49f)) && cc::liftDoorsDone(rd(0.9f, 2.91f, 2.47f)) && cc::liftDoorsDone(rd(2.4f, 1.49f, 1.37f)),
                   "lift doors done: not on a tick with no cabin seen, nor while opening; fully open or outside the cabin");

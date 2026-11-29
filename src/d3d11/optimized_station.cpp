@@ -3651,6 +3651,7 @@ bool g_liftHoldSettingSeen = false;
 constexpr uint64_t kLiftHoldNoCutMs = 10000;
 uint64_t g_liftHoldSinceMs = 0;           // 0: no hold
 uint64_t g_liftHoldCutMs = 0;             // the cut seen during the hold, or 0
+uint64_t g_liftCabinSeenMs = 0;           // the last tick the lift's cabin was in view (the bake's wait)
 bool g_liftHoldUp = false;                // the hold is a ride up (it began in the hangar): it ends g_liftUpHoldMs after the doors read open (cc::liftDoorsDone)
 uint64_t g_liftHoldDoorsMs = 0;           // the tick the doors first read open after the cut, or 0
 // The doors' reading is where they are going, not where they are drawn: it reads fully open on the tick the player arrives, and a hold ending there still caught
@@ -5818,10 +5819,13 @@ void concourseTick(uint64_t now, uint32_t frame) {
                     camArmedWhy = noRide == cc::BakeNoRide::kFirst ? "no ride, the room in view with no bake" : "no ride, the render size has risen since the bake";
                 }
             }
-            const bool rideBakes = !(realSky && camMode == cc::kCamTestModeBake);   // a real-sky room: a ride up arms no bake
-            // The window waits for the lift to let the player go (cc::liftLetsBake): a ride up arms it, the anchor is seen as the doors open, and the bake starts once
-            // they are fully open or the player is out of the cabin.
-            if (g_camTimer.step(camMode, liftOn && !bakeWaits && rideBakes, anchor && cc::liftLetsBake(liftRead), now, &camEnd)) {
+            // A real-sky room: a ride up arms no bake. Nor does a ride when this stay's bake is kept and no sharper one is possible (the no-ride rule): every ride up
+            // used to bake again, and its held picture froze the doors as they opened (2026-11-29).
+            const bool rideBakes = !(realSky && camMode == cc::kCamTestModeBake) && (!concoursePaneBakeDone() || bakeSharper);
+            // The bake waits until the player is out of the lift's cabin (cc::liftLetsBakeSeen), or the cabin has been out of view for a second.
+            if (liftRead.cabin) g_liftCabinSeenMs = now;
+            const bool liftLetsBake = liftRead.cabin ? cc::liftLetsBakeSeen(liftRead) : now - g_liftCabinSeenMs >= 1000;
+            if (g_camTimer.step(camMode, liftOn && !bakeWaits && rideBakes, anchor && liftLetsBake, now, &camEnd)) {
                 liftOn = false;
                 g_liftGate.stop();
             }
