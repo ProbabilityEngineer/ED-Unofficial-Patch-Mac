@@ -347,6 +347,8 @@ static std::vector<Variant> fixedVariants(const std::string& core) {
     variants.insert(variants.end(), hudAaFxaa.begin(), hudAaFxaa.end());
     const auto hudMerge = hudMergeVariants();
     variants.insert(variants.end(), hudMerge.begin(), hudMerge.end());
+    const auto hdrAlpha = compositeHdrAlphaVariants();
+    variants.insert(variants.end(), hdrAlpha.begin(), hdrAlpha.end());
     return variants;
 }
 
@@ -615,8 +617,8 @@ static void selfTest() {
     coreLegacy.insert(coreLegacy.end(), originalCore.begin(), originalCore.end());
     coreLegacy.insert(coreLegacy.end(), originalExtra.begin(), originalExtra.end());
     auto coreFixed = fixedVariants(extractCore(edvr::kTemporalCsHlsl));
-    check(originalCore.size() == 28 && originalExtra.size() == 12 && coreFixed.size() == 104 && coreLegacy.size() + 57 == coreFixed.size(),
-          "all original fixed shader contracts, three bounded diagnostics, six flat foreground shaders, the supercruise bars' geometry shader, the foreground map's four sibling-pass compute shaders (donor, fit and the shadow's two), the sky ring's compute shader, the UI layer's in-place composite, the explosion billboards' five facing transcriptions the sharp weapons' two source-pass shaders, the shield ripple's door pass, the HUD bloom feed pass, the star light pass, the visor's axis-centred vertex shader, the desktop window's two draw shaders, the scope lens's three compute passes, the SRV turret HUD's eleven geometry shaders, the VR maps' twelve (five transcribed vertex shaders, the probe's vertex and pixel shader, the sprites' depth issue's two pixel shaders, the System Map's marker vertex shader and the cut-out's vertex and pixel shader) the legacy cockpit glass's three pixel shaders (intact, ice overlay, condensation overlay), the HUD layer's FXAA and the HUD merge pass are registered");
+    check(originalCore.size() == 28 && originalExtra.size() == 12 && coreFixed.size() == 106 && coreLegacy.size() + 59 == coreFixed.size(),
+          "all original fixed shader contracts, three bounded diagnostics, six flat foreground shaders, the supercruise bars' geometry shader, the foreground map's four sibling-pass compute shaders (donor, fit and the shadow's two), the sky ring's compute shader, the UI layer's in-place composite, the explosion billboards' five facing transcriptions the sharp weapons' two source-pass shaders, the shield ripple's door pass, the HUD bloom feed pass, the star light pass, the visor's axis-centred vertex shader, the desktop window's two draw shaders, the scope lens's three compute passes, the SRV turret HUD's eleven geometry shaders, the VR maps' twelve (five transcribed vertex shaders, the probe's vertex and pixel shader, the sprites' depth issue's two pixel shaders, the System Map's marker vertex shader and the cut-out's vertex and pixel shader) the legacy cockpit glass's three pixel shaders (intact, ice overlay, condensation overlay), the HUD layer's FXAA, the HUD merge pass and the composites' two HDR-alpha twins are registered");
     for(size_t i=0;i<coreFixed.size();++i)for(size_t j=0;j<i;++j)
         check(std::strcmp(coreFixed[i].symbol,coreFixed[j].symbol)!=0,"generated shader symbols do not collide");
     using ReflectFn = HRESULT(WINAPI*)(LPCVOID, SIZE_T, REFIID, void**);
@@ -1002,10 +1004,10 @@ static void selfTest() {
 
     // The HUD merge pass (src/d3d11/fixed_shader_source.h kUiHudMergePsHlsl; 2026-11-22): new, held to its own contract like the bloom feed it
     // follows -- the symbol, source name, entry, profile and flags, the text it compiles, and the pixel stage ui_layer.cpp binds it with: the HUD
-    // layer at t0, the scene at t1 and (since 2026-11-23) the weapons fire's layer at t2, no constant buffer and no sampler. Registered last
-    // (hudMergeVariants), so it is the final variant.
+    // layer at t0, the scene at t1 and (since 2026-11-23) the weapons fire's layer at t2, no constant buffer and no sampler. Registered just
+    // before the composites' two HDR-alpha twins (hudMergeVariants, then compositeHdrAlphaVariants).
     {
-        auto& shader = coreFixed.back();
+        auto& shader = coreFixed[coreFixed.size() - 3];
         check(!std::strcmp(shader.symbol, "kUiHudMergePsBytecode") && !std::strcmp(shader.sourceName, "ui_hud_merge_ps") &&
               !std::strcmp(shader.entry, "main") && !std::strcmp(shader.profile, "ps_5_0") && shader.alternate == edvr::kUiHudMergePsHlsl &&
               shader.macros == nullptr && !shader.flags1 && !shader.flags2,
@@ -1025,6 +1027,39 @@ static void selfTest() {
                  SUCCEEDED(reflection->GetResourceBindingDescByName("Scene", &scene)) && scene.Type == D3D_SIT_TEXTURE && scene.BindPoint == 1 &&
                  SUCCEEDED(reflection->GetResourceBindingDescByName("Weapons", &weapons)) && weapons.Type == D3D_SIT_TEXTURE && weapons.BindPoint == 2;
             check(ok, "the HUD merge pass: the pixel shader reads the HUD layer at t0, the scene at t1 and the weapons layer at t2, with no constant buffer or sampler");
+        }
+    }
+
+    // The UI layer composites' HDR-alpha twins (fixed_shader_source.h; ui_layer.cpp, a deferred coverage pass): registered last. Each is held to its
+    // contract -- symbol, source name, entry, profile, flags and text -- and to its bindings: the out-of-place one reads the frame at t0, the in-place
+    // one writes it at u0 and has no t0 (a frame bound for read and write at once is the hazard the in-place shader must never have); both read the
+    // layer at t1, the multiply at t2, the HDR layer's alpha at t3 and the parameters at b0.
+    for (unsigned k = 0; k < 2; ++k) {
+        auto& shader = coreFixed[coreFixed.size() - 2 + k];
+        const char* symbol = k ? "kUiLayerCompositeInPlaceHdrAlphaBytecode" : "kUiLayerCompositeHdrAlphaBytecode";
+        const char* source = k ? "ui_layer_composite_inplace_hdr_alpha_cs" : "ui_layer_composite_hdr_alpha_cs";
+        const char* text = k ? edvr::kUiLayerCompositeInPlaceHdrAlphaHlsl : edvr::kUiLayerCompositeHdrAlphaHlsl;
+        check(!std::strcmp(shader.symbol, symbol) && !std::strcmp(shader.sourceName, source) && !std::strcmp(shader.entry, "main") &&
+              !std::strcmp(shader.profile, "cs_5_0") && shader.alternate == text && shader.macros == nullptr && !shader.flags1 && !shader.flags2,
+              "a composite HDR-alpha twin has its distinct symbol and exact source/stage contract");
+        check(compile(compiler.fn, shader.alternate, shader, true) && shader.bytes.size() > 4 && !std::memcmp(shader.bytes.data(), "DXBC", 4),
+              "a composite HDR-alpha twin compiles to fixed DXBC");
+        if (reflect && !shader.bytes.empty()) {
+            ComPtr<ID3D11ShaderReflection> reflection;
+            D3D11_SHADER_DESC desc{};
+            const HRESULT hr = reflect(shader.bytes.data(), shader.bytes.size(), __uuidof(ID3D11ShaderReflection),
+                                       reinterpret_cast<void**>(reflection.GetAddressOf()));
+            bool ok = SUCCEEDED(hr) && reflection && SUCCEEDED(reflection->GetDesc(&desc)) &&
+                      D3D11_SHVER_GET_TYPE(desc.Version) == D3D11_SHVER_COMPUTE_SHADER && desc.ConstantBuffers == 1;
+            D3D11_SHADER_INPUT_BIND_DESC frame{}, layer{}, mult{}, hdr{};
+            ok = ok && SUCCEEDED(reflection->GetResourceBindingDescByName("Frame", &frame)) &&
+                 (k ? frame.Type == D3D_SIT_UAV_RWTYPED && frame.BindPoint == 0 : frame.Type == D3D_SIT_TEXTURE && frame.BindPoint == 0) &&
+                 SUCCEEDED(reflection->GetResourceBindingDescByName("Layer", &layer)) && layer.Type == D3D_SIT_TEXTURE && layer.BindPoint == 1 &&
+                 SUCCEEDED(reflection->GetResourceBindingDescByName("Mult", &mult)) && mult.Type == D3D_SIT_TEXTURE && mult.BindPoint == 2 &&
+                 SUCCEEDED(reflection->GetResourceBindingDescByName("HdrAlpha", &hdr)) && hdr.Type == D3D_SIT_TEXTURE && hdr.BindPoint == 3;
+            UINT x = 0, y = 0, z = 0;
+            if (ok) reflection->GetThreadGroupSize(&x, &y, &z);
+            check(ok && x == 32 && y == 8 && z == 1, "a composite HDR-alpha twin: its bindings (frame, layer t1, multiply t2, HDR alpha t3, b0) and the 32x8 group");
         }
     }
 

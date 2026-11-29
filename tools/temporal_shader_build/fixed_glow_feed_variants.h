@@ -18,3 +18,9 @@ static std::vector<Variant> hudAaFxaaVariants() { return {
 static std::vector<Variant> hudMergeVariants() { return {
     {"kUiHudMergePsBytecode","ui_hud_merge_ps","main",nullptr,{},false,edvr::kUiHudMergePsHlsl,"ps_5_0"},
 }; }
+// The UI layer composites' HDR-alpha twins (fixed_shader_source.h; upstream 81881493): read when crispToneEnd deferred the coverage pass.
+// Appended last so no earlier index moves.
+static std::vector<Variant> compositeHdrAlphaVariants() { return {
+    {"kUiLayerCompositeHdrAlphaBytecode","ui_layer_composite_hdr_alpha_cs","main",nullptr,{},false,edvr::kUiLayerCompositeHdrAlphaHlsl,"cs_5_0"},
+    {"kUiLayerCompositeInPlaceHdrAlphaBytecode","ui_layer_composite_inplace_hdr_alpha_cs","main",nullptr,{},false,edvr::kUiLayerCompositeInPlaceHdrAlphaHlsl,"cs_5_0"},
+}; }
