@@ -133,8 +133,10 @@ struct State {
     unsigned inexactViews = 0;   // view formats mapped without an exact match
     unsigned passes = 0;
 
-    // advanced.hdr_scene_nits / hdr_ui_nits = auto (2026-11-16): the white follows macOS's SDR white (hdrrules::applyAutoWhite).
-    bool autoScene = false, autoUi = false;
+    // advanced.hdr_scene_nits / hdr_ui_nits = auto (2026-11-16): the white follows macOS's SDR white; hdr_peak_nits = auto
+    // (2026-11-29): the peak follows the panel's potential headroom (hdrrules::applyAutoNits), of the display the window is on.
+    bool autoScene = false, autoUi = false, autoPeak = false;
+    int edrScreenNoted = 0;
     hdrrules::HdrNits baseNits = hdrrules::resolveNits(0.0f, 0.0f, 0.0f, 0.0f);   // resolveNits' result, before auto
     // The nits the shaders read live, at PS/CS b13 for EDVR's own draws (hdrOutputNitsBind); nits is what was last uploaded.
     ID3D11Buffer* nitsCb = nullptr;
@@ -170,21 +172,46 @@ struct WmtDisplayDescription {
 using PfnWmtPrimaryDisplay = uint32_t(__cdecl*)();
 using PfnWmtDisplayDescription = void(__cdecl*)(uint32_t, WmtDisplayDescription*);
 
+// The game's window (the swapchain's OutputWindow, taken at the first Present), for the EDR reader's choice of display.
+std::atomic<HWND> g_gameWindow{nullptr};
+// Which macOS display the last reading was of: 0 not yet, 1 the primary (CGMainDisplayID), 2 the secondary (winemetal's first online
+// display that is not the main one or a mirror), 3 the primary because the secondary was asked for and there is none.
+std::atomic<int> g_edrScreen{0};
+
 // false when this is not DXMT (Windows, or a DXMT without the exports). Called from the EDR thread, and once at attach before it.
+// The display (2026-11-29): the one the game's window is on. Wine's primary monitor is macOS's main display, so a window on a
+// monitor that is not the primary reads winemetal's secondary display; with three or more displays that is the first one that is
+// not the main one, which may not be the window's (said once in the log). Before the first Present, the primary.
 bool readEdr(hdrrules::EdrReading* out) {
     static PfnWmtPrimaryDisplay primary = nullptr;
+    static PfnWmtPrimaryDisplay secondary = nullptr;
     static PfnWmtDisplayDescription describe = nullptr;
     static bool looked = false;
     if (!looked) {
         looked = true;
         if (HMODULE wm = GetModuleHandleW(L"winemetal.dll")) {
             primary = reinterpret_cast<PfnWmtPrimaryDisplay>(GetProcAddress(wm, "WMTGetPrimaryDisplayId"));
+            secondary = reinterpret_cast<PfnWmtPrimaryDisplay>(GetProcAddress(wm, "WMTGetSecondaryDisplayId"));
             describe = reinterpret_cast<PfnWmtDisplayDescription>(GetProcAddress(wm, "WMTGetDisplayDescription"));
         }
     }
     if (!primary || !describe) return false;
+    bool onPrimary = true;
+    if (HWND w = g_gameWindow.load(std::memory_order_acquire)) {
+        MONITORINFO mi = {};
+        mi.cbSize = sizeof(mi);
+        if (GetMonitorInfoW(MonitorFromWindow(w, MONITOR_DEFAULTTONEAREST), &mi)) onPrimary = (mi.dwFlags & MONITORINFOF_PRIMARY) != 0;
+    }
+    uint32_t id = 0;
+    int screen = 1;
+    if (!onPrimary && secondary) {
+        id = secondary();
+        screen = id != 0 ? 2 : 3;
+    }
+    if (id == 0) id = primary();
+    g_edrScreen.store(screen, std::memory_order_relaxed);
     WmtDisplayDescription d = {};
-    describe(primary(), &d);
+    describe(id, &d);
     out->current = d.maximumEdr;
     out->potential = d.maximumPotentialEdr;
     out->reference = d.maximumReferenceEdr;
@@ -530,6 +557,7 @@ void refreshSettings(ID3D11DeviceContext* context) {
     if (autoScene == g.autoScene && autoUi == g.autoUi && scene == g.cfgScene && ui == g.cfgUi && peak == g.cfgPeak &&
         hue == g.huePreserve && grading == g.grading && knee == g.knee)
         return;
+    g.autoPeak = peak <= 0.0f;
     g.autoScene = autoScene;
     g.autoUi = autoUi;
     g.cfgScene = scene;
@@ -539,8 +567,8 @@ void refreshSettings(ID3D11DeviceContext* context) {
     g.grading = grading;
     g.knee = knee;
     g.baseNits = hdrrules::resolveNits(scene, ui, peak, g.displayPeak);
-    g.nits = hdrrules::applyAutoWhite(g.baseNits, autoScene, autoUi, g.edr);
-    if (autoScene || autoUi) {
+    g.nits = hdrrules::applyAutoNits(g.baseNits, autoScene, autoUi, g.autoPeak, g.edr);
+    if (autoScene || autoUi || g.autoPeak) {
         hdrrules::EdrReading probe;
         if (readEdr(&probe)) startEdrThread();
     }
@@ -557,7 +585,7 @@ void refreshSettings(ID3D11DeviceContext* context) {
 // The auto whites, from the EDR thread's latest reading, checked every frame. Logs a change of 1% or more, at most every 2 s, and says once
 // why auto cannot follow (no DXMT, no usable reading yet).
 void refreshAutoWhite(ID3D11DeviceContext* context) {
-    if (!g.autoScene && !g.autoUi) return;
+    if (!g.autoScene && !g.autoUi && !g.autoPeak) return;
     const int state = g_edrState.load(std::memory_order_acquire);
     if (state == 0) return;
     const ULONGLONG now = GetTickCount64();
@@ -586,19 +614,30 @@ void refreshAutoWhite(ID3D11DeviceContext* context) {
         return;
     }
     g.edrEverUsable = true;
-    const hdrrules::HdrNits next = hdrrules::applyAutoWhite(g.baseNits, g.autoScene, g.autoUi, r);
+    const int screen = g_edrScreen.load(std::memory_order_relaxed);
+    if (screen != g.edrScreenNoted) {
+        g.edrScreenNoted = screen;
+        Log::get().note("hdr: auto: reading macOS's %s (the game's window is on %s)",
+                        screen == 2 ? "secondary display" : "main display",
+                        screen == 2 ? "a monitor that is not the primary; with three or more displays, the first that is not the main one"
+                        : screen == 3 ? "a monitor that is not the primary, but winemetal names no secondary display"
+                                      : "the primary monitor");
+    }
+    const hdrrules::HdrNits next = hdrrules::applyAutoNits(g.baseNits, g.autoScene, g.autoUi, g.autoPeak, r);
     if (next.scene == g.nits.scene && next.ui == g.nits.ui && next.peak == g.nits.peak) return;
+    const bool peakMoved = std::fabs(next.peak - g.nits.peak) > 0.01f * g.nits.peak;
     g.nits = next;
     uploadNits(context);
-    const bool big = std::fabs(next.scene - g.notedScene) > 0.01f * g.notedScene || std::fabs(next.ui - g.notedUi) > 0.01f * g.notedUi;
+    const bool big = std::fabs(next.scene - g.notedScene) > 0.01f * g.notedScene || std::fabs(next.ui - g.notedUi) > 0.01f * g.notedUi ||
+                     peakMoved;
     if (big && now >= g.nextNitsNote) {
         g.nextNitsNote = now + 2000;
         g.notedScene = next.scene;
         g.notedUi = next.ui;
         Log::get().note("hdr: auto white: macOS EDR headroom %.3f now of %.3f potential (reference %.3f) -> SDR white %.1f nits; "
-                        "scene white %.1f%s, UI white %.1f%s, peak %.0f nits",
+                        "scene white %.1f%s, UI white %.1f%s, peak %.0f nits%s",
                         r.current, r.potential, r.reference, hdrrules::edrSdrWhiteNits(r), g.nits.scene, g.autoScene ? " (auto)" : "",
-                        g.nits.ui, g.autoUi ? " (auto)" : "", g.nits.peak);
+                        g.nits.ui, g.autoUi ? " (auto)" : "", g.nits.peak, g.autoPeak ? " (auto: 100 x potential)" : "");
     }
 }
 
@@ -1012,6 +1051,7 @@ void hdrOutputStartup() {
     g.cfgScene = g.autoScene ? 0.0f : cfg.getFloat("advanced.hdr_scene_nits", 0.0f);
     g.cfgUi = g.autoUi ? 0.0f : cfg.getFloat("advanced.hdr_ui_nits", 0.0f);
     g.cfgPeak = configuredPeakNits(cfg);
+    g.autoPeak = g.cfgPeak <= 0.0f;
     const std::string gamma = cfg.getString("advanced.hdr_gamma", "srgb");
     g.srgbDecode = _stricmp(gamma.c_str(), "2.2") != 0;
     const std::string widen = cfg.getString("advanced.hdr_widen", "auto");
@@ -1205,16 +1245,20 @@ void hdrOutputAttach(ID3D11Device* device) {
     g.cfgGeneration = Config::get().generation();
     g.baseNits = hdrrules::resolveNits(g.cfgScene, g.cfgUi, g.cfgPeak, displayPeak);
     g.nits = g.baseNits;
-    if (g.autoScene || g.autoUi) {
+    if (g.autoScene || g.autoUi || g.autoPeak) {
         hdrrules::EdrReading r;
         const bool dxmt = readEdr(&r);
-        Log::get().note("hdr: auto white (%s = auto): the white follows macOS's SDR white live, 100 x potential / "
-                        "current EDR headroom in the game's nits (DXMT presents PQ scaled by current/potential). At attach: %s",
-                        g.autoScene && g.autoUi ? "advanced.hdr_scene_nits and advanced.hdr_ui_nits"
-                        : g.autoScene ? "advanced.hdr_scene_nits" : "advanced.hdr_ui_nits",
+        char autoKeys[96] = {};
+        std::snprintf(autoKeys, sizeof autoKeys, "%s%s%s%s%s", g.autoScene ? "hdr_scene_nits" : "",
+                      g.autoScene && (g.autoUi || g.autoPeak) ? ", " : "", g.autoUi ? "hdr_ui_nits" : "",
+                      g.autoUi && g.autoPeak ? ", " : "", g.autoPeak ? "hdr_peak_nits" : "");
+        Log::get().note("hdr: auto (advanced.%s = auto): a white follows macOS's SDR white live, 100 x potential / current EDR "
+                        "headroom in the game's nits (DXMT presents PQ scaled by current/potential); the peak follows 100 x potential. "
+                        "Of the display the game's window is on, once its first Present names the window. At attach: %s",
+                        autoKeys,
                         !dxmt ? "no DXMT reading (winemetal.dll's WMTGetDisplayDescription); the defaults hold"
                               : "followed from the first frame (a reader thread, every 50 ms)");
-        if (dxmt) g.nits = hdrrules::applyAutoWhite(g.baseNits, g.autoScene, g.autoUi, r);
+        if (dxmt) g.nits = hdrrules::applyAutoNits(g.baseNits, g.autoScene, g.autoUi, g.autoPeak, r);
         if (dxmt) startEdrThread();
         if (dxmt)
             Log::get().note("hdr: macOS EDR headroom at attach: %.3f now, %.3f potential, %.3f reference", r.current, r.potential,
@@ -1485,6 +1529,10 @@ void hdrOutputNitsRestore(ID3D11DeviceContext* ctx, ID3D11Buffer* saved) {
 
 void hdrOutputBeforePresent(IDXGISwapChain* swapChain, ID3D11DeviceContext* context) {
     if (g.on) reportWideTextures();
+    if (g.on && swapChain && !g_gameWindow.load(std::memory_order_relaxed)) {
+        DXGI_SWAP_CHAIN_DESC d = {};
+        if (SUCCEEDED(swapChain->GetDesc(&d)) && d.OutputWindow) g_gameWindow.store(d.OutputWindow, std::memory_order_release);
+    }
     if (!g.on || g.encodeFailed || g.shadersFailed || !swapChain || !context) return;
     prepareDomain(swapChain);
     if (!ensureBackBuffer(swapChain) || !g.backWidth || !g.backHeight) return;
