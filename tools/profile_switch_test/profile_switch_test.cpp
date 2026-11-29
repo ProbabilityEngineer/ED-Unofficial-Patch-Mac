@@ -447,8 +447,8 @@ int runMain(const std::wstring& dllArg) {
         std::filesystem::create_directories(graphics, ec) &&
         CreateDirectoryW((biasRoot + L"\\OptionDefaults").c_str(), nullptr) &&
         CopyFileW(self, biasExe.c_str(), TRUE) &&
-        writeFile(biasRoot + L"\\edup.ini", "[advanced]\r\ntexture_lod_bias = auto\r\n") &&
-        writeFile(biasRoot + L"\\edup-flat.ini", "[advanced]\r\ntexture_lod_bias = auto\r\n") &&
+        writeFile(biasRoot + L"\\edvr.ini", "[advanced]\r\ntexture_lod_bias = auto\r\n") &&
+        writeFile(biasRoot + L"\\edvr-flat.ini", "[advanced]\r\ntexture_lod_bias = auto\r\n") &&
         writeFile(graphics + L"\\Settings.xml", "<PresetName>High</PresetName><StereoscopicMode>0</StereoscopicMode>") &&
         writeFile(graphics + L"\\Custom.4.4.fxcfg",
                   "<HMDRenderTargetMultiplier>0.5</HMDRenderTargetMultiplier><SSAAMultiplier>0.25</SSAAMultiplier>") &&
@@ -464,7 +464,7 @@ int runMain(const std::wstring& dllArg) {
     const std::wstring vrOnlyGraphics = edvr::eliteGraphicsFolderUnder(vrOnlyRoot);
     const bool vrOnlyReady = prepare(vrOnlyRoot, dll, "vr") &&
         std::filesystem::create_directories(vrOnlyGraphics, ec) &&
-        writeFile(vrOnlyRoot + L"\\edup.ini", "[advanced]\r\ntexture_lod_bias = auto\r\n") &&
+        writeFile(vrOnlyRoot + L"\\edvr.ini", "[advanced]\r\ntexture_lod_bias = auto\r\n") &&
         writeFile(vrOnlyGraphics + L"\\Settings.xml", "<StereoscopicMode>2</StereoscopicMode>") &&
         writeFile(vrOnlyGraphics + L"\\Custom.4.4.fxcfg", "<HMDRenderTargetMultiplier>0.5</HMDRenderTargetMultiplier>");
     report(vrOnlyReady, "passthrough texture bias fixture has VR-only scope and HMD Quality 0.5");

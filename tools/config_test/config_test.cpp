@@ -3303,7 +3303,7 @@ int main(int argc, char** argv) {
             Config::get().init(flatDir);
             if (!runtimeFlatProfile()) fail("flat sharpening reload", "the descriptor did not select flat");
             expectBool("diag.flat_origin_capture", true, "flat profile permits explicit F1 diagnostic opt-in");
-            expectStr("advanced.texture_lod_bias", "-0.75", "edup-flat.ini overrides advanced.texture_lod_bias");
+            expectStr("advanced.texture_lod_bias", "-0.75", "edvr-flat.ini overrides advanced.texture_lod_bias");
             expectFloat("fix.render_sharpness", 0.4f,
                         "the flat file is read first: its 0.4, not edvr.ini's 0.9");
             if (!rewriteIni(flatDir, "[fix]\r\nrender_sharpness = 0\r\n", flatLeaf) ||
