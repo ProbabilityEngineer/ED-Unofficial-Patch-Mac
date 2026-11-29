@@ -568,6 +568,10 @@ struct LiftReading {
     bool doors = false;        // all four door records were read
     float gap1 = 0.0f, gap2 = 0.0f;
 };
+// Whether a bake may start as far as the lift is concerned, on a tick that sees the cabin: the camera is outside it. The bake holds the picture for about half a
+// second while its camera is away, and in the cabin that froze the opening doors on screen (2026-11-29: the pause moved with the bake, not with the cull). The doors'
+// gaps are no guide: they read fully open on the tick the player arrives, before the doors are drawn open. (A tick that does not see the cabin: the caller decides.)
+inline bool liftLetsBakeSeen(const LiftReading& r) noexcept { return r.cabin && !(r.cabinDistM <= kLiftInsideM); }
 enum class LiftEnd : uint8_t { kNone, kDoorsMoved, kCut, kLeftCabin, kTimedOut, kGateOff };
 inline const char* liftEndName(LiftEnd e) noexcept {
     switch (e) {

@@ -4574,6 +4574,11 @@ int main(int argc, char** argv) {
             bool rearm = false;
             for (int i = 0; i < 10; ++i) rearm = rearm || to.step(rd(0.9f, 1.49f, 1.37f), false, armedAt + cc::kLiftMaxOnMs + 100 + 33u * i);
             check(!rearm, "lift gate: after a timeout the doors must be seen open again before it re-arms");
+            // The bake waits for the player to leave the cabin, whatever the doors read.
+            check(!cc::liftLetsBakeSeen(rd(0.9f, 2.20f, 1.49f)) && !cc::liftLetsBakeSeen(rd(0.9f, 2.91f, 2.47f)) && !cc::liftLetsBakeSeen(rd(0.9f, 1.49f, 1.37f)),
+                  "lift bake: not in the cabin, the doors shut, opening or reading fully open");
+            check(cc::liftLetsBakeSeen(rd(2.4f, 1.49f, 1.37f)) && cc::liftLetsBakeSeen(rd(1.4f, 2.91f, 2.47f)),
+                  "lift bake: the camera out of the cabin");
             to.stop();
             check(!to.on(), "lift gate: stop is off");
 

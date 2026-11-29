@@ -3643,6 +3643,15 @@ cc::LiftGate g_liftGate;                  // the lift gate (concourse_cull_core.
 bool g_liftWasOn = false;                 // the gate's state at the last tick
 uint64_t g_liftStartMs = 0;               // the tick the gate came on
 uint64_t g_liftEndMs = 0;                 // the tick it went off (the cull resuming just after is not a new arrival)
+// The arrival hold (2026-11-29), on a ride out of the concourse only: from the lift gate's release before arrival, the whole cull stays off (the outside as well as the room) until g_liftArrivalHoldMs
+// (diag.concourse_lift_hold) after the camera cut. With the cull still on at the cut, the first frames in the hangar were drawn with the concourse's culling (a flash as the doors opened).
+// kLiftHoldNoCutMs ends a hold that sees no cut (no ride after all). A ride up has none: its doors' pause was the bake's held picture, now once per stay and outside the cabin.
+uint64_t g_liftArrivalHoldMs = 1000;      // diag.concourse_lift_hold, live
+bool g_liftHoldSettingSeen = false;
+constexpr uint64_t kLiftHoldNoCutMs = 10000;
+uint64_t g_liftHoldSinceMs = 0;           // 0: no hold
+uint64_t g_liftHoldCutMs = 0;             // the cut seen during the hold, or 0
+uint64_t g_liftCabinSeenMs = 0;           // the last tick the lift's cabin was in view (the bake's wait)
 uint64_t g_liftTicks = 0;                 // the ticks from then, the first included, while it stayed on
 uint64_t g_liftTot0[6] = {};              // g_concWin.tot when it came on
 bool g_concWasCull = false;               // the cull's own part of `active` at the last tick (wantCull and the clearing machine), apart from the lift
@@ -3928,6 +3937,15 @@ void concoursePoll(uint64_t now) {
         Log::get().note("concourse cull: a window clears at %.1f percent of the view (fix.station_window_distance, or diag.concourse_clear_share; 0 never clears)", static_cast<double>(clearPct));
         g_concEnterSeen = true;
         g_concEnterShare = clearPct / 100.0f;
+    }
+    // diag.concourse_lift_hold: how long after a lift's camera cut the whole cull stays off (the arrival hold), in milliseconds.
+    {
+        const uint64_t holdMs = static_cast<uint64_t>(cfg.getIntInRange("diag.concourse_lift_hold", 1000, 0, 8000));
+        if (!g_liftHoldSettingSeen || holdMs != g_liftArrivalHoldMs) {
+            Log::get().note("concourse cull: lift: the arrival hold is %llu ms after the camera cut (diag.concourse_lift_hold)", static_cast<unsigned long long>(holdMs));
+            g_liftHoldSettingSeen = true;
+            g_liftArrivalHoldMs = holdMs;
+        }
     }
     // fix.skip_rooms_behind_doors: the door rule, its own switch under Optimized stations (anything but "off" is on). Off, the rule stands down whatever its hotkey says.
     {
@@ -5786,8 +5804,13 @@ void concourseTick(uint64_t now, uint32_t frame) {
                     camArmedWhy = noRide == cc::BakeNoRide::kFirst ? "no ride, the room in view with no bake" : "no ride, the render size has risen since the bake";
                 }
             }
-            const bool rideBakes = !(realSky && camMode == cc::kCamTestModeBake);   // a real-sky room: a ride up arms no bake
-            if (g_camTimer.step(camMode, liftOn && !bakeWaits && rideBakes, anchor, now, &camEnd)) {
+            // A real-sky room: a ride up arms no bake. Nor does a ride when this stay's bake is kept and no sharper one is possible (the no-ride rule): every ride up
+            // used to bake again, and its held picture froze the doors as they opened (2026-11-29).
+            const bool rideBakes = !(realSky && camMode == cc::kCamTestModeBake) && (!concoursePaneBakeDone() || bakeSharper);
+            // The bake waits until the player is out of the lift's cabin (cc::liftLetsBakeSeen), or the cabin has been out of view for a second.
+            if (liftRead.cabin) g_liftCabinSeenMs = now;
+            const bool liftLetsBake = liftRead.cabin ? cc::liftLetsBakeSeen(liftRead) : now - g_liftCabinSeenMs >= 1000;
+            if (g_camTimer.step(camMode, liftOn && !bakeWaits && rideBakes, anchor && liftLetsBake, now, &camEnd)) {
                 liftOn = false;
                 g_liftGate.stop();
             }
@@ -5934,6 +5957,25 @@ void concourseTick(uint64_t now, uint32_t frame) {
     }
     const bool liftEnded = g_liftWasOn && !liftOn;
     if (liftEnded) g_liftEndMs = now;
+    // Only on a ride down, out of the concourse (Status says not in the hangar): the flash was the hangar's first frames drawn with the concourse's culling. A ride
+    // up needs none: the doors' pause there was the bake's held picture (2026-11-29), now taken once per stay and outside the cabin.
+    if (liftEnded && g_liftGate.lastEnd() == cc::LiftEnd::kTimedOut && !inHangar) {
+        g_liftHoldSinceMs = now;
+        g_liftHoldCutMs = 0;
+        Log::get().note("concourse cull: lift: the whole cull is held off until %llu ms after the camera cut", static_cast<unsigned long long>(g_liftArrivalHoldMs));
+    }
+    if (g_liftHoldSinceMs != 0) {
+        if (cutNow && g_liftHoldCutMs == 0) g_liftHoldCutMs = now;
+        const bool arrived = g_liftHoldCutMs != 0 && now - g_liftHoldCutMs >= g_liftArrivalHoldMs;
+        const bool noRide = g_liftHoldCutMs == 0 && now - g_liftHoldSinceMs >= kLiftHoldNoCutMs;
+        if (arrived || noRide || !effective || liftOn) {
+            Log::get().note("concourse cull: lift: the hold ends after %llu ms (%s)", static_cast<unsigned long long>(now - g_liftHoldSinceMs),
+                            arrived ? "arrived, the doors open" : noRide ? "no camera cut: no ride" : !effective ? "the key is off" : "the lift gate is on again");
+            g_liftHoldSinceMs = 0;
+            g_liftHoldCutMs = 0;
+        }
+    }
+    const bool liftHold = g_liftHoldSinceMs != 0;
     // The room's rigs were judged by the lift's rule: a verdict that outlives it would hold them back up to kRigRefreshN calls as the doors open. A new epoch starts them
     // empty, and a rig with no bound forwards. It matters when the cull stays on (the doors reopen in the concourse with no cut); an `active` that falls bumps it anyway.
     if (liftEnded) bumpRigEpoch();
@@ -5997,9 +6039,9 @@ void concourseTick(uint64_t now, uint32_t frame) {
         g_backdropSummaryMs = 0;
     }
     const bool backdropLift = concourseBackdropStep(now, wantCull);
-    const bool cullPart = cullPartRaw && !backdropLift;
+    const bool cullPart = cullPartRaw && !backdropLift && !liftHold;
     const bool cullActive = cullPart || liftOn || lookOn;
-    const bool roomOnlyOn = roomNow.room && roomNow.only && !liftOn && !lookOn;   // the live room: the door rule alone
+    const bool roomOnlyOn = roomNow.room && roomNow.only && !liftOn && !lookOn && !liftHold;   // the live room: the door rule alone
     const bool active = cullActive || roomOnlyOn;
     ConcoursePaneFeed feed;   // the look wants the game's own picture: no pane treatment, nothing withheld; nor does the live room's slab
     feed.measure = gateWanted && !lookOn && !bakeHolds;
@@ -6054,6 +6096,7 @@ void concourseTick(uint64_t now, uint32_t frame) {
             char liftWhy[96] = {};
             if (liftEnded && !g_concWasCull) std::snprintf(liftWhy, sizeof(liftWhy), "the lift: %s", cc::liftEndName(g_liftGate.lastEnd()));
             const char* why = liftWhy[0] != '\0' ? liftWhy
+                              : liftHold ? "the lift's arrival hold"
                               : backdropLift ? "the backdrop capture lifts it for a moment (hotkey.concourse_view_test)"
                               : !effective ? "the key or its override is off"
                               : sealedNow ? "the hangar seal engaged"
