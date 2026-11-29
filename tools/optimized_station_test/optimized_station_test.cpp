@@ -4579,8 +4579,8 @@ int main(int argc, char** argv) {
                   "lift bake: not while the doors are shut or still opening (gaps of the stuck rides)");
             check(cc::liftLetsBake(rd(0.9f, 2.91f, 2.47f)) && cc::liftLetsBake(rd(0.9f, 2.91f, 2.45f)) && cc::liftLetsBake(rd(2.4f, 1.49f, 1.37f)),
                   "lift bake: fully open, or the camera out of the cabin");
-            LiftReading none;
-            check(!cc::liftDoorsDone(none) && !cc::liftDoorsDone(rd(0.9f, 2.20f, 1.49f)) && cc::liftDoorsDone(rd(0.9f, 2.91f, 2.47f)) && cc::liftDoorsDone(rd(2.4f, 1.49f, 1.37f)),
+            LiftReading noCabin;
+            check(!cc::liftDoorsDone(noCabin) && !cc::liftDoorsDone(rd(0.9f, 2.20f, 1.49f)) && cc::liftDoorsDone(rd(0.9f, 2.91f, 2.47f)) && cc::liftDoorsDone(rd(2.4f, 1.49f, 1.37f)),
                   "lift doors done: not on a tick with no cabin seen, nor while opening; fully open or outside the cabin");
             to.stop();
             check(!to.on(), "lift gate: stop is off");
