@@ -48,6 +48,7 @@
 namespace edvr {
 namespace detail {
 std::atomic<bool> g_sunOff{false};   // the sun skip is on; optimized_station.h reads it inline
+std::atomic<bool> g_mapAside{false};   // a map is open: nothing is culled and the sun is not skipped (ED-UP for Mac, 2026-11-29); optimized_station.h reads it inline
 std::atomic<bool> g_vrProbeToneArmed{false};   // TEMPORARY (the concourse VR probe): the camera probe's tone-draw lines are wanted; optimized_station.h reads it inline
 }  // namespace detail
 namespace {
@@ -2324,6 +2325,7 @@ bool concourseProducerVeto(uintptr_t rec) noexcept {
 
 bool producerVetoBody(uintptr_t rec, uintptr_t owner) noexcept {
     (void)owner;
+    if (detail::g_mapAside.load(std::memory_order_acquire)) return false;   // a map is open: every record is drawn (mapAsideTick)
     if (!g_sealedFlag.load(std::memory_order_acquire)) {
         if (!g_concActive.load(std::memory_order_acquire) || g_concSurveyArmed.load(std::memory_order_relaxed)) return false;
         return concourseProducerVeto(rec);
@@ -2350,6 +2352,7 @@ bool producerVetoHook(uintptr_t rec, uintptr_t owner) noexcept {
 }
 
 bool rigVetoBody(uintptr_t rig) noexcept {
+    if (detail::g_mapAside.load(std::memory_order_acquire)) return false;   // a map is open: every rig is drawn (mapAsideTick)
     if (!g_sealedFlag.load(std::memory_order_acquire)) {
         // Built 2026-11-05: the concourse cull's rig veto, from the same publication; forwards while the names survey runs.
         if (!g_concActive.load(std::memory_order_acquire) || g_concSurveyArmed.load(std::memory_order_relaxed)) return false;
@@ -3193,7 +3196,8 @@ void afterStoreJudge(uintptr_t bucket, uintptr_t record, bool judge) noexcept {
     latchCandNote(w, record, node, centre, s, ni.flags);   // built v14.12: gathered only while a latch is pending
     hangarNameNote(w, record, node, centre, radius, s, ni.flags);   // built v14.13: only while the names are wanted
     if (!judge) return;   // gathering only: the judgement is sealed-only
-    if (lost) {
+    // A map is open (mapAsideTick): the record is kept. The gathering above goes on, so the seal is held as it is and culls again when the map closes.
+    if (lost || detail::g_mapAside.load(std::memory_order_acquire)) {
         ++tc.kept;
         return;
     }
@@ -3307,7 +3311,8 @@ void afterStoreConcourse(uintptr_t bucket, uintptr_t record) noexcept {
         ++tc.noCamera;
         return;
     }
-    if (s.lost || w.lostSinceDrain() != 0) {   // a loss keeps every record (fail-safe)
+    // A loss keeps every record (fail-safe); so does an open map (mapAsideTick).
+    if (s.lost || w.lostSinceDrain() != 0 || detail::g_mapAside.load(std::memory_order_acquire)) {
         ++tc.kept;
         return;
     }
@@ -3443,6 +3448,40 @@ GameNow g_game;
 
 // The own pad from the game, once per tick (built v14.23). The own pad changes only when r0 is called on another object (logged once); it is reset at
 // undock and hangar change (GameTrack). Reads the probe; takes no lock of the station.
+// ED-UP for Mac, 2026-11-29: while the Galaxy Map (GuiFocus 6), the System Map (7) or the Orrery (8) is open, the station's culling stands aside: the vetoes
+// and the store's judgements keep every record and the sun is not skipped. The maps draw their bodies as records of their own, which the seal judged as
+// outside the hangar: docked, the System Map showed empty spaces where the planets are. The seal itself is kept (its gathering goes on), so it culls again
+// from the first frame after the map closes. GuiFocus comes from Status.json, so the first frames of an open map can still be culled.
+constexpr bool mapFocus(uint32_t focus) noexcept { return focus == 6 || focus == 7 || focus == 8; }
+const char* mapName(uint32_t focus) noexcept { return focus == 6 ? "Galaxy Map" : focus == 7 ? "System Map" : "Orrery"; }
+uint32_t g_mapAsideFocus = 0;     // the map that stood the culling aside (0: none)
+uint32_t g_mapAsideFrames = 0;    // its frames, for the closing line
+bool g_mapAsideLogged = false;    // its opening was logged (only when a cull could have run: docked, sealed or the concourse cull active)
+void mapAsideTick(uint32_t frame) noexcept {
+    uint32_t focus = 0;
+    const bool open = journalFlatGuiFocus(&focus) && mapFocus(focus);
+    const bool was = detail::g_mapAside.load(std::memory_order_relaxed);
+    if (open) ++g_mapAsideFrames;
+    if (open == was && (!open || focus == g_mapAsideFocus)) return;
+    detail::g_mapAside.store(open, std::memory_order_release);
+    if (open) {
+        const bool cullCould = g_heldValid || g_dockedNow.load(std::memory_order_acquire) || g_concActive.load(std::memory_order_acquire);
+        if (!was) g_mapAsideFrames = 1;
+        if (cullCould || g_mapAsideLogged)
+            Log::get().note("optimized station: the %s is open (GuiFocus %u, frame %u): nothing is culled and the sun is not skipped while it is open; the seal is %s",
+                            mapName(focus), focus, frame, g_heldValid ? "held and culls again when it closes" : "not held");
+        g_mapAsideLogged = g_mapAsideLogged || cullCould;
+        g_mapAsideFocus = focus;
+        return;
+    }
+    if (g_mapAsideLogged)
+        Log::get().note("optimized station: the %s closed after %u frames (frame %u): the culling is back (seal %s)", mapName(g_mapAsideFocus), g_mapAsideFrames,
+                        frame, g_heldValid ? "held" : "not held");
+    g_mapAsideFocus = 0;
+    g_mapAsideFrames = 0;
+    g_mapAsideLogged = false;
+}
+
 void gameStateTick() noexcept {
     PadObjState latest;
     padStateLatestR0(&latest);
@@ -6212,6 +6251,7 @@ void optimizedStationFrameBody(uint32_t frame) {
     g_aboardNow = g_statusKnownNow && journalStatusSeated();
     g_statusFlagsNow = journalStatusFlags();
     g_statusFlags2Now = journalStatusFlags2();
+    mapAsideTick(frame);
     {   // The flag-change instrument: every change of the two words (known or not) is one line, so one flight shows when each bit moves against the lift's own events.
         const bool changed = !g_flagLogSet || g_flagLogKnown != g_statusKnownNow || g_flagLogFlags != g_statusFlagsNow || g_flagLogFlags2 != g_statusFlags2Now;
         if (changed && g_flagLogN < 400 && (g_dockedNow.load(std::memory_order_acquire) || g_heldValid || g_flagLogSet)) {
