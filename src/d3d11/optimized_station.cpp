@@ -2005,10 +2005,6 @@ cc::Judge concourseJudgeHere(const PadSnapshot& s, bool nameReadable, const Node
         j = cc::Judge::kCull;
         *slabbed = true;
     }
-    // The bake's look keeps the lift (its cabin and doors, kNodeLiftPart): the look runs as a ride up arrives, the doors opening, and a door it culled stopped
-    // where it was and stayed part-open (2026-11-29, gaps 2.2 to 2.8 at the look's start, the game then fading the player out of the cabin). The bake writes
-    // nothing nearer than the room's cut, so the lift drawn in the look is not in the capture.
-    if (s.look && (ni.flags & sealed::kNodeLiftPart) != 0) j = cc::Judge::kKeepName;
     return j;
 }
 
