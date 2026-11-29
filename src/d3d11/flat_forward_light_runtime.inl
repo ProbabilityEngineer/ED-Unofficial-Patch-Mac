@@ -56,6 +56,7 @@ void forwardReset(State& s,uint64_t frame=0,bool captureLifecycle=true) {
     auto& f=s.forwardLight;forwardRevoke(s,0,forward_light::Reason::Ownership);f.ledger.reset(frame);
     f.dsvDescription.clear();f.depthDescription.clear();f.blendDescription.clear();f.omCb1Cache.clear();
     f.writesKey={};f.depthKey={};f.writeCount=0;f.depthView.Reset();f.depthState.Reset();
+    f.depthProofKey={};f.depthProofView.Reset();f.depthProofWrites=true;
     for(auto& observed:f.phaseObservedDonor)observed={};
     for(auto& a:f.authority)a={};for(auto& h:f.authorityHdr)h.Reset();
     f.liveAuthorities=0;f.lastDrawScannedRtvs=false;
@@ -121,7 +122,8 @@ bool forwardDsvActual(State& s,const FlatContractObservation& k,forward_light::S
     flatcpu::CopyCounter counts;
     Ptr<ID3D11DepthStencilState> state;
     forwardOmDepth(s,dsv,state,counts);
-    return forward_light::observeCurrentDsv(dsv,[](auto&) {},[&](const auto&) {
+    bool proofMade=false;
+    const bool matches=forward_light::observeCurrentDsv(dsv,[](auto&) {},[&](const auto&) {
     auto& cache=s.forwardLight.dsvDescription;
     ForwardDsvDescription fresh{};
     bool dsvHit=false;
@@ -152,8 +154,15 @@ bool forwardDsvActual(State& s,const FlatContractObservation& k,forward_light::S
         z.DepthEnable!=FALSE,z.DepthWriteMask==D3D11_DEPTH_WRITE_MASK_ALL,(v.Flags&D3D11_DSV_READ_ONLY_DEPTH)!=0};
     const forward_light::DsvRequirement expected{reinterpret_cast<uintptr_t>(k.depth),k.depthWidth,k.depthHeight,
         D3D11_DSV_DIMENSION_TEXTURE2D,DXGI_FORMAT_R32G8X24_TYPELESS,DXGI_FORMAT_D32_FLOAT_S8X24_UINT};
+    proofMade=true;
     return forward_light::dsvObservationMatches(actualProof,expected,writes);
     });
+    // The write proof depends on the view and the depth-stencil state alone, so it holds for the binding: kept under the
+    // output-merger key, which every setter moves, EDVR's internal binds included (flat_om_generation.h).
+    auto& f=s.forwardLight;
+    if(proofMade&&flatOmSetTracked()){f.depthProofKey=forwardOmKey(s);f.depthProofView=dsv;f.depthProofWrites=writes;}
+    else{f.depthProofKey={};f.depthProofView.Reset();f.depthProofWrites=true;}
+    return matches;
 }
 bool forwardDsv(State& s,const FlatContractObservation& k,forward_light::Surface& out,
                 Ptr<ID3D11DepthStencilView>& dsv,Ptr<ID3D11Resource>& resource,bool& writes) {
@@ -302,15 +311,17 @@ forward_light::Issue forwardObserveDomain(State& s,const FlatRuntimeDraw& d,int 
             flatIssueEpochCountObserveReuse();
             return issue;
         }
-    } else if(earlyRole==Role::Unknown) {
-        const uint64_t omDepthEpoch=flatOmDepthEpochLoad();
-        const auto& omDsv=f.omDepthCache;
-        if(omDsv.valid&&omDsv.epoch==omDepthEpoch&&!flatIssueEpochFrozen()&&
-           !foreignWork.load(std::memory_order_acquire)&&!s.prefix.uncertain&&
-           omDsv.dsv.Get()==k.dsv) {
-            const bool cachedWrites=omDsv.proof.depthEnabled&&omDsv.proof.writeAll&&!omDsv.proof.readOnlyDepth;
-            if(!cachedWrites)return issue;
-        }
+    }
+    // A draw of shaders the domain does not know, under a depth that cannot be written: the full path below learns only
+    // that and returns with nothing changed. Upstream (4c88cf64) answers it from its omDepthCache, which this port does
+    // not fill; here the proof forwardDsvActual made for this output-merger binding answers it, and one frame in 64 the
+    // full path runs as well and is compared (flat_query_cut.h): a disagreement asks again for the session.
+    bool proofSampled=false;
+    if(earlyRole==Role::Unknown&&flatOmSetTracked()&&!flatIssueEpochFrozen()&&!foreignWork.load(std::memory_order_acquire)&&
+       !s.prefix.uncertain&&!f.depthProofWrites&&f.depthProofView.Get()==k.dsv&&f.depthProofKey==forwardOmKey(s)) {
+        const FlatQueryPlan plan=flatQueryCut().plan(FlatQuery::ForwardDepthProof);
+        if(plan==FlatQueryPlan::Shortcut)return issue;
+        proofSampled=plan==FlatQueryPlan::Sample;
     }
     flatcpu::Scope domainCost(flatcpu::kCopyDomain);
     // Pool and supported producers skip the shader Gets. Reuse their depth and
@@ -318,7 +329,10 @@ forward_light::Issue forwardObserveDomain(State& s,const FlatRuntimeDraw& d,int 
     if((d.supported||d.poolFamilyVs)&&forwardObserveFromCert(s,d,issue)){flatIssueEpochCountObserveReuse();return issue;}
     flatIssueEpochCountObserveFresh();
     FlatComputeInternalScope internal;Surface raw;Ptr<ID3D11DepthStencilView> dsv;Ptr<ID3D11Resource> resource;bool writes=false;
-    if(!forwardDsv(s,k,raw,dsv,resource,writes)) {
+    const bool dsvMatches=forwardDsv(s,k,raw,dsv,resource,writes);
+    if(proofSampled&&flatQueryCut().compared(FlatQuery::ForwardDepthProof,!writes))
+        forwardShortcutWrong(FlatQuery::ForwardDepthProof,"the depth it held as unwritable could be written");
+    if(!dsvMatches) {
         if(writes||earlyRole!=Role::Unknown){f.ledger.overflow=true;certObserveMemo().valid=false;forwardRevoke(s,0,Reason::Lineage);}
         return issue;
     }

@@ -35,6 +35,7 @@ enum class FlatQuery : uint8_t {
     TargetsKept,         // the read-back that says the runtime took the set with MRT6 in it
     ForwardTargets,      // the forward-light watch's written targets: render targets, OM UAVs and blend (flat_om_generation.h)
     ForwardDepth,        // the forward-light domain's depth view and depth-stencil state
+    ForwardDepthProof,   // that the bound depth cannot be written, for a draw whose shaders the forward-light domain does not know
     Count
 };
 constexpr unsigned kFlatQueryCount = static_cast<unsigned>(FlatQuery::Count);
@@ -49,6 +50,7 @@ inline const char* flatQueryName(FlatQuery q) {
     case FlatQuery::TargetsKept: return "MRT6 read-back";
     case FlatQuery::ForwardTargets: return "forward-light targets";
     case FlatQuery::ForwardDepth: return "forward-light depth";
+    case FlatQuery::ForwardDepthProof: return "forward-light no-write depth";
     default: return "?";
     }
 }

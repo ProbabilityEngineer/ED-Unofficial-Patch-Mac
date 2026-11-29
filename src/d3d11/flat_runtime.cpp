@@ -317,6 +317,9 @@ struct ForwardRuntime {
     ForwardOmKey writesKey,depthKey;
     ForwardOmWrite writes[kForwardOmWrites];unsigned writeCount=0;
     Ptr<ID3D11DepthStencilView> depthView;Ptr<ID3D11DepthStencilState> depthState;
+    // Whether the bound depth can be written (forwardDsvActual's proof) for the binding depthProofKey names, so
+    // forwardObserveDomain can pass over a non-writing draw of shaders it does not know without the full depth path.
+    ForwardOmKey depthProofKey;Ptr<ID3D11DepthStencilView> depthProofView;bool depthProofWrites=true;
 };
 // The last continued producer draw this frame. The next draw with the same
 // bindings, camera and arguments reuses it instead of rebuilding the record.

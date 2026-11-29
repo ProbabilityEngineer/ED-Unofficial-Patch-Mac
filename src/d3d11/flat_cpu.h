@@ -911,7 +911,7 @@ private:
 // (kFlatLogLineBudget, 1000), no longer the truncation limit less a margin: a line near the cut
 // loses its tail when a figure grows a digit.
 constexpr size_t kLineLimit = 1000;
-constexpr int kMaxLines = 5;
+constexpr int kMaxLines = 6;   // 6 since the forward-light no-write depth query (its worst window needs a sixth)
 constexpr int kMaxTokens = 64;
 struct Lines {
     char line[kMaxLines][1400];
