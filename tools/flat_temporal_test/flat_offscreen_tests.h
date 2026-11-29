@@ -73,11 +73,11 @@ inline bool sameDrawRecord(const FlatRuntimeDraw& a, const FlatRuntimeDraw& b) {
     // The members' bytes only: a memcmp of the whole struct also compared its padding, which no copy is bound to carry (it flipped this
     // check when unrelated code changed, 2026-11-12: byte 479 of 480, after the last bool). Two runs of members, then nothing but padding.
     constexpr size_t headEnd = offsetof(FlatRuntimeDraw, effectiveStencilWrite) + sizeof(bool);
-    constexpr size_t tailBegin = offsetof(FlatRuntimeDraw, firstPersonCohort), tailEnd = offsetof(FlatRuntimeDraw, poolFamilyVs) + sizeof(bool);
+    constexpr size_t tailBegin = offsetof(FlatRuntimeDraw, firstPersonCohort), tailEnd = offsetof(FlatRuntimeDraw, knownNotB1Unread) + sizeof(bool);
     static_assert(offsetof(FlatRuntimeDraw, instances) >= headEnd && offsetof(FlatRuntimeDraw, instances) - headEnd < alignof(uint32_t),
                   "only padding between the head's last member and instances");
     static_assert(tailBegin == offsetof(FlatRuntimeDraw, instances) + sizeof(uint32_t), "the tail starts right after instances");
-    static_assert(sizeof(FlatRuntimeDraw) - tailEnd < alignof(FlatRuntimeDraw), "nothing but padding after poolFamilyVs: a new member must be compared here");
+    static_assert(sizeof(FlatRuntimeDraw) - tailEnd < alignof(FlatRuntimeDraw), "nothing but padding after knownNotB1Unread: a new member must be compared here");
     const unsigned char* px = reinterpret_cast<const unsigned char*>(&x);
     const unsigned char* py = reinterpret_cast<const unsigned char*>(&y);
     return std::memcmp(px, py, headEnd) == 0 && x.instances == y.instances && std::memcmp(px + tailBegin, py + tailBegin, tailEnd - tailBegin) == 0;
