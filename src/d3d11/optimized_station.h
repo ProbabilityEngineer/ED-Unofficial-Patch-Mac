@@ -17,13 +17,10 @@ bool optimizedStationGathers() noexcept;
 bool optimizedStationSealed() noexcept;
 namespace detail {
 extern std::atomic<bool> g_sunOff;   // the sun skip is on (optimized_station.cpp writes it with release)
-extern std::atomic<bool> g_mapAside;   // a map is open: the sun is not skipped (ED-UP for Mac, 2026-11-29; optimized_station.cpp's mapAsideTick)
 }
 // The sun skip's own first test, inline for the draw path: optimizedStationSkipsDraw returns false at once while it is false, so a caller tests this before
-// building the call's two hash arguments. The same acquire load; false while a map is open.
-inline bool optimizedStationSunOff() noexcept {
-    return detail::g_sunOff.load(std::memory_order_acquire) && !detail::g_mapAside.load(std::memory_order_acquire);
-}
+// building the call's two hash arguments. The same acquire load.
+inline bool optimizedStationSunOff() noexcept { return detail::g_sunOff.load(std::memory_order_acquire); }
 // The draw path asks: true skips the draw (the sun pair, while the sun skip is on).
 bool optimizedStationSkipsDraw(uint64_t vs, uint64_t ps) noexcept;
 // Built 2026-10-21: how the flat draw path carried out a skipped sun draw (the VR path never issues it and does not report). kNotIssued: the real draw call was

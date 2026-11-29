@@ -226,9 +226,9 @@ void threeToggles() {
 void unknownLaunch() {
     const ModeRead launch = unknownRead();
     Watch w(launch.mode, launch.mode);
-    check(w.committed() == GameMode::Vr, "unknown launch file counts as Vr");
-    check(outcomeIs(afterWrite(w, 0, readValue(3)), Outcome::Same) && !w.pending(),
-        "unknown launch, then a read of 3: same");
+    check(w.committed() == GameMode::Flat, "unknown launch file counts as Flat (ED-UP for Mac, #223)");
+    check(outcomeIs(afterWrite(w, 0, readValue(1)), Outcome::Same) && !w.pending(),
+        "unknown launch, then a read of 1: same");
 }
 
 // A /vr launch over a file at 0 (EDLaunch /Steam /VR with Settings.xml at 0): the launch runs Vr from the start, so the file's unchanged 0
