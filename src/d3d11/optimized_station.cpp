@@ -3643,7 +3643,7 @@ cc::LiftGate g_liftGate;                  // the lift gate (concourse_cull_core.
 bool g_liftWasOn = false;                 // the gate's state at the last tick
 uint64_t g_liftStartMs = 0;               // the tick the gate came on
 uint64_t g_liftEndMs = 0;                 // the tick it went off (the cull resuming just after is not a new arrival)
-// The arrival hold (2026-11-29): from the lift gate's release before arrival, the whole cull stays off (the outside as well as the room) until g_liftArrivalHoldMs
+// The arrival hold (2026-11-29), on a ride out of the concourse only: from the lift gate's release before arrival, the whole cull stays off (the outside as well as the room) until g_liftArrivalHoldMs
 // (diag.concourse_lift_hold) after the camera cut. With the cull still on at the cut, the first frames in the hangar were drawn with the concourse's culling (a flash as the doors opened),
 // and in the concourse the people the cull had held came into view as the doors opened. kLiftHoldNoCutMs ends a hold that sees no cut (no ride after all).
 uint64_t g_liftArrivalHoldMs = 1000;      // diag.concourse_lift_hold: 4000 was too choppy arriving in the concourse (2026-11-29); live while it is tuned
@@ -5951,7 +5951,9 @@ void concourseTick(uint64_t now, uint32_t frame) {
     }
     const bool liftEnded = g_liftWasOn && !liftOn;
     if (liftEnded) g_liftEndMs = now;
-    if (liftEnded && g_liftGate.lastEnd() == cc::LiftEnd::kTimedOut) {
+    // Only on the way down, out of the concourse (Status says not in the hangar): the flash was the hangar's first frames. On the way up the hold left the doors
+    // stuck part-open when the cull came back while they moved (2026-11-29, at every hold from 0 to 1500 ms; 4000 was too choppy), and main's ride up had neither.
+    if (liftEnded && g_liftGate.lastEnd() == cc::LiftEnd::kTimedOut && !inHangar) {
         g_liftHoldSinceMs = now;
         g_liftHoldCutMs = 0;
         Log::get().note("concourse cull: lift: the whole cull is held off until %llu ms after the camera cut", static_cast<unsigned long long>(g_liftArrivalHoldMs));
