@@ -6036,6 +6036,11 @@ void concourseTick(uint64_t now, uint32_t frame) {
     feed.effects = (cullActive || backdropLift) && !lookOn;
     feed.bayOpacity = clr.bayOpacity;
     feed.sealed = g_sealedFlag.load(std::memory_order_acquire);   // the hangar is sealed: what can only be outside is not issued, with no diag key
+    if (detail::g_mapAside.load(std::memory_order_acquire)) {
+        // A map is open (mapAsideTick): nothing is withheld by shader either. The sealed hangar's withheld families include the planet's own shaders, which the
+        // System Map's bodies draw with; and no pane treatment, so the backdrop's wash withholds nothing. The next tick after the map closes feeds them again.
+        feed.treat = feed.withhold = feed.effects = feed.sealed = false;
+    }
     feed.bayN = g_concLayout->bayN;
     feed.backdropRadiusM = g_concLayout->backdropRadiusM;
     {
