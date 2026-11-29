@@ -82,6 +82,8 @@ inline constexpr FlatPageRow kFlatVisualRows[] = {
     {"advanced", "hdr_ui_nits", FlatRowRead::Allowlist},
     // HDR peak (2026-11-24): advanced.hdr_peak_nits, auto (the display's answer) or a display's peak in nits; live, dimmed like the whites.
     {"advanced", "hdr_peak_nits", FlatRowRead::Allowlist},
+    // HDR highlight curve (2026-11-29): advanced.hdr_rolloff, knee or renodx; live, dimmed like the whites.
+    {"advanced", "hdr_rolloff", FlatRowRead::Allowlist},
 };
 inline constexpr size_t kFlatVisualRowCount = sizeof(kFlatVisualRows) / sizeof(kFlatVisualRows[0]);
 

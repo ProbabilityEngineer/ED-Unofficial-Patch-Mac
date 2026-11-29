@@ -92,6 +92,7 @@ struct State {
     float cfgScene = 0.0f, cfgUi = 0.0f, cfgPeak = 0.0f;
     bool srgbDecode = true;      // advanced.hdr_gamma: srgb (default) | 2.2
     bool huePreserve = true;     // advanced.hdr_highlights: hue (default since 2026-11-16) | channel
+    bool knee = true;            // advanced.hdr_rolloff: knee (default since 2026-11-29) | renodx
     bool grading = true;         // advanced.hdr_grading: game (default) | off
     hdrrules::WidenMode widenMode = hdrrules::WidenMode::Auto;  // advanced.hdr_widen
     unsigned long long widenMask = 0;
@@ -482,8 +483,12 @@ NitsMacros nitsMacros() {
     return m;
 }
 
-// edvrNits.w: 1 + 2 x hue-preserving highlights + 4 x the game's grading (hdr_output_shaders.h; 0 would mean "as compiled").
-float liveFlags() { return 1.0f + (g.huePreserve ? 2.0f : 0.0f) + (g.grading ? 4.0f : 0.0f); }
+// edvrNits.w: 1 + 2 x hue-preserving highlights + 4 x the game's grading + 8 x the knee roll-off (hdr_output_shaders.h; 0 would
+// mean "as compiled").
+float liveFlags() { return 1.0f + (g.huePreserve ? 2.0f : 0.0f) + (g.grading ? 4.0f : 0.0f) + (g.knee ? 8.0f : 0.0f); }
+
+// advanced.hdr_rolloff: knee unless it says renodx.
+bool rolloffKnee(const Config& cfg) { return _stricmp(cfg.getString("advanced.hdr_rolloff", "knee").c_str(), "renodx") != 0; }
 
 // Upload g.nits and the switches to the live buffer (a no-op before it exists).
 void uploadNits(ID3D11DeviceContext* context) {
@@ -521,8 +526,9 @@ void refreshSettings(ID3D11DeviceContext* context) {
     const float peak = configuredPeakNits(cfg);
     const bool hue = _stricmp(cfg.getString("advanced.hdr_highlights", "hue").c_str(), "channel") != 0;
     const bool grading = _stricmp(cfg.getString("advanced.hdr_grading", "game").c_str(), "off") != 0;
+    const bool knee = rolloffKnee(cfg);
     if (autoScene == g.autoScene && autoUi == g.autoUi && scene == g.cfgScene && ui == g.cfgUi && peak == g.cfgPeak &&
-        hue == g.huePreserve && grading == g.grading)
+        hue == g.huePreserve && grading == g.grading && knee == g.knee)
         return;
     g.autoScene = autoScene;
     g.autoUi = autoUi;
@@ -531,6 +537,7 @@ void refreshSettings(ID3D11DeviceContext* context) {
     g.cfgPeak = peak;
     g.huePreserve = hue;
     g.grading = grading;
+    g.knee = knee;
     g.baseNits = hdrrules::resolveNits(scene, ui, peak, g.displayPeak);
     g.nits = hdrrules::applyAutoWhite(g.baseNits, autoScene, autoUi, g.edr);
     if (autoScene || autoUi) {
@@ -540,9 +547,10 @@ void refreshSettings(ID3D11DeviceContext* context) {
     g.notedScene = g.nits.scene;
     g.notedUi = g.nits.ui;
     uploadNits(context);
-    Log::get().note("hdr: settings changed (live): scene white %.1f%s, UI white %.1f%s, peak %.0f nits; highlights rolled off %s; "
+    Log::get().note("hdr: settings changed (live): scene white %.1f%s, UI white %.1f%s, peak %.0f nits; highlights rolled off %s, %s; "
                     "the game's display grading %s",
                     g.nits.scene, autoScene ? " (auto)" : "", g.nits.ui, autoUi ? " (auto)" : "", g.nits.peak,
+                    knee ? "from a knee at 75% of the peak" : "on RenoDX's shoulder from mid grey",
                     hue ? "preserving hue" : "per channel", grading ? "applied" : "off");
 }
 
@@ -1032,6 +1040,10 @@ void hdrOutputStartup() {
                         "(game, off)", grading.c_str());
     // hue is the default since 2026-11-16: scaling red, green and blue together keeps a lit surface's colour; channel (RenoDX's
     // shoulder) shifts hue and saturation with brightness.
+    const std::string rolloff = cfg.getString("advanced.hdr_rolloff", "knee");
+    g.knee = _stricmp(rolloff.c_str(), "renodx") != 0;
+    if (g.on && g.knee && _stricmp(rolloff.c_str(), "knee") != 0)
+        Log::get().note("hdr: advanced.hdr_rolloff \"%s\" is not a value this reads; using knee (knee, renodx)", rolloff.c_str());
     const std::string highlights = cfg.getString("advanced.hdr_highlights", "hue");
     g.huePreserve = _stricmp(highlights.c_str(), "channel") != 0;
     if (g.on && g.huePreserve && _stricmp(highlights.c_str(), "hue") != 0)
@@ -1236,11 +1248,13 @@ void hdrOutputAttach(ID3D11Device* device) {
     const NitsMacros n = nitsMacros();
     const char* hue = g.huePreserve ? "1" : "0";
     const char* grade = g.grading ? "1" : "0";
+    const char* kneeMacro = g.knee ? "1" : "0";
     const D3D_SHADER_MACRO bloom[] = {{"EDVR_LIVE_NITS", "1"},
                                       {"PEAK_WHITE_NITS", n.peak},
                                       {"DIFFUSE_WHITE_NITS", n.scene},
                                       {"HDR_TONE_HUE_PRESERVE", hue},
                                       {"HDR_TONE_GRADING", grade},
+                                      {"HDR_TONE_KNEE", kneeMacro},
                                       {nullptr, nullptr}};
     const D3D_SHADER_MACRO noBloom[] = {{"EDVR_LIVE_NITS", "1"},
                                         {"HDR_TONE_NO_BLOOM", "1"},
@@ -1248,6 +1262,7 @@ void hdrOutputAttach(ID3D11Device* device) {
                                         {"DIFFUSE_WHITE_NITS", n.scene},
                                         {"HDR_TONE_HUE_PRESERVE", hue},
                                         {"HDR_TONE_GRADING", grade},
+                                        {"HDR_TONE_KNEE", kneeMacro},
                                         {nullptr, nullptr}};
     const D3D_SHADER_MACRO copyMacros[] = {{"EDVR_LIVE_NITS", "1"},
                                            {"DIFFUSE_WHITE_NITS", n.scene},

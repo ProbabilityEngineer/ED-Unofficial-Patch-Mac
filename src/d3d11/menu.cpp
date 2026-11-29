@@ -698,7 +698,8 @@ const char* stationWindowDistanceRefusal() { return "Window 3D distance is inact
 // build) leaves them dimmed too. The hint says which of the three it is.
 bool isHdrWhiteRow(const MenuRowDef& d) {
     return strcmp(d.section, "advanced") == 0 &&
-           (strcmp(d.key, "hdr_scene_nits") == 0 || strcmp(d.key, "hdr_ui_nits") == 0 || strcmp(d.key, "hdr_peak_nits") == 0);
+           (strcmp(d.key, "hdr_scene_nits") == 0 || strcmp(d.key, "hdr_ui_nits") == 0 || strcmp(d.key, "hdr_peak_nits") == 0 ||
+            strcmp(d.key, "hdr_rolloff") == 0);
 }
 
 bool hdrWhiteRowDisabled() { return !hdrOutputOn(); }

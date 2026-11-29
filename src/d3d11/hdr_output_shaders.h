@@ -149,6 +149,14 @@ SamplerState      s1 : register(s1);
 #ifndef HDR_TONE_NO_BLOOM
 #define HDR_TONE_NO_BLOOM 0
 #endif
+// 1 (ED-UP for Mac, 2026-11-29): the highlights roll off from a knee at KNEE_FRACTION of the peak; below it the scene is drawn
+// as it is, so scene white and the peak no longer move each other. 0: RenoDX's anchored shoulder, which starts compressing at
+// mid grey (ANCHOR, 16% of scene white) and nears its peak only far above it: with a 450-nit peak a highlight at twice scene
+// white (406 nits at 203) came out at 276. advanced.hdr_rolloff (knee | renodx).
+#ifndef HDR_TONE_KNEE
+#define HDR_TONE_KNEE 1
+#endif
+#define KNEE_FRACTION 0.75
 // 1: run the game's own display grading after the tone curve, in the game's
 // order (RenoDX tonemap_*.ps_5_0.hlsl): the gamma setting (cb2[9].z), the
 // colour LUT (t0/s0, strength cb2[11].x, texel cb2[0].x), contrast and black
@@ -282,6 +290,17 @@ float3 anchoredShoulder(float3 color, float peak, float anchor, float strength) 
     return mad(shoulder_range, dist / denom, color - dist);
 }
 
+// The knee roll-off (advanced.hdr_rolloff = knee). Scene units (1.0 = scene white). The identity up to k = KNEE_FRACTION x peak;
+// above it k + r d / (d + r), with r = peak - k and d = x - k: slope 1 at the knee (no visible kink), rising monotonically and
+// approaching the peak, which no input reaches. A peak at or below the knee's input leaves k at the peak's 75%, so the floor of
+// resolveNits (peak >= 1.25 x scene white) keeps scene white just under the knee.
+float3 kneeRolloff(float3 x, float peak) {
+    const float k = KNEE_FRACTION * peak;
+    const float r = peak - k;
+    float3 d = max(x - k, 0.0);
+    return min(x, k) + r * d / (d + r);
+}
+
 #if HDR_TONE_GRADING || defined(EDVR_LIVE_NITS)
 float3 signPow(float3 x, float e) { return sign(x) * pow(abs(x), e); }
 
@@ -338,14 +357,16 @@ float4 m(float3 v0 : TEXCOORD1) : SV_Target {
     // ---- RenoDX display transform, keeping its gamma encode ----
     float3 y = vanillaPlus(sceneLin);
 #ifdef EDVR_LIVE_NITS
-    // edvrNits.w (2026-11-16): 0 (unbound) = the switches compiled in; otherwise 1 + 2 x hue + 4 x grading, from
-    // advanced.hdr_highlights and advanced.hdr_grading, live. Uniform across the draw, so the branches cost nothing per pixel.
+    // edvrNits.w (2026-11-16): 0 (unbound) = the switches compiled in; otherwise 1 + 2 x hue + 4 x grading + 8 x knee, from
+    // advanced.hdr_highlights, hdr_grading and hdr_rolloff, live. Uniform across the draw, so the branches cost nothing per pixel.
     const uint liveFlags = (uint)(edvrNits.w + 0.5);
     const bool doGrading = liveFlags != 0 ? (liveFlags & 4) != 0 : HDR_TONE_GRADING != 0;
     const bool doHue = liveFlags != 0 ? (liveFlags & 2) != 0 : HDR_TONE_HUE_PRESERVE != 0;
+    const bool doKnee = liveFlags != 0 ? (liveFlags & 8) != 0 : HDR_TONE_KNEE != 0;
 #else
     const bool doGrading = HDR_TONE_GRADING != 0;
     const bool doHue = HDR_TONE_HUE_PRESERVE != 0;
+    const bool doKnee = HDR_TONE_KNEE != 0;
 #endif
 #if HDR_TONE_GRADING || defined(EDVR_LIVE_NITS)
     if (doGrading)
@@ -354,11 +375,16 @@ float4 m(float3 v0 : TEXCOORD1) : SV_Target {
     if (doHue) {
         // Below ANCHOR the shoulder is the identity, so only highlights change.
         float peakChannel = max(max(y.r, y.g), y.b);
-        float shoulderedPeak = anchoredShoulder(peakChannel.xxx, PEAK_RATIO, ANCHOR,
-                                                SHOULDER_COMPRESSION).x;
-        y *= (peakChannel > ANCHOR) ? shoulderedPeak / peakChannel : 1.0;
+        if (doKnee) {
+            float rolledPeak = kneeRolloff(peakChannel.xxx, PEAK_RATIO).x;
+            y *= (peakChannel > KNEE_FRACTION * PEAK_RATIO) ? rolledPeak / peakChannel : 1.0;
+        } else {
+            float shoulderedPeak = anchoredShoulder(peakChannel.xxx, PEAK_RATIO, ANCHOR,
+                                                    SHOULDER_COMPRESSION).x;
+            y *= (peakChannel > ANCHOR) ? shoulderedPeak / peakChannel : 1.0;
+        }
     } else {
-        y = anchoredShoulder(y, PEAK_RATIO, ANCHOR, SHOULDER_COMPRESSION);
+        y = doKnee ? kneeRolloff(y, PEAK_RATIO) : anchoredShoulder(y, PEAK_RATIO, ANCHOR, SHOULDER_COMPRESSION);
     }
 
     y *= cb2[10].x;                                      // token 712, output scale
