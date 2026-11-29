@@ -9,6 +9,7 @@
 #include "hdr_shader_tests.h"
 #endif
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -299,7 +300,10 @@ void theAutoWhite() {
     rules::EdrReading lowPotential;   // potential 2: 200 nits, below the peak's floor
     lowPotential.current = 1.5f;
     lowPotential.potential = 2.0f;
-    check(rules::applyAutoNits(base, false, false, true, lowPotential).peak == rules::kMinPeakNits, "auto peak is clamped to the peak's range");
+    check(rules::edrPeakNits(lowPotential) == rules::kMinPeakNits, "auto peak is clamped to the peak's range");
+    check(rules::applyAutoNits(base, false, false, true, lowPotential).peak ==
+              std::max(rules::kMinPeakNits, base.scene * rules::kMinPeakOverScene),
+          "a clamped auto peak still keeps 1.25 x scene white");
     const auto same2 = rules::applyAutoNits(base, true, true, false, full);
     check(same2.scene == both.scene && same2.ui == both.ui && same2.peak == both.peak, "applyAutoWhite is applyAutoNits without the peak");
 }
