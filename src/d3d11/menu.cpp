@@ -1236,6 +1236,28 @@ std::vector<ChoiceItem> choicesOf(const MenuRowDef& d) {
         }
         pos = bar + 1;
     }
+    // The HDR scene white, UI white and peak rows (2026-11-29): Auto carries the value it gives now ("Auto (283)") and sits among the
+    // numbers where that value falls, so stepping the row passes through it in order. Where there is no EDR reading it stays first.
+    if (strcmp(d.section, "advanced") == 0 &&
+        (strcmp(d.key, "hdr_scene_nits") == 0 || strcmp(d.key, "hdr_ui_nits") == 0 || strcmp(d.key, "hdr_peak_nits") == 0)) {
+        float white = 0.0f, peak = 0.0f;
+        size_t autoAt = out.size();
+        for (size_t i = 0; i < out.size(); ++i)
+            if (_stricmp(out[i].value.c_str(), "auto") == 0) autoAt = i;
+        if (autoAt < out.size() && hdrOutputAutoNits(&white, &peak)) {
+            const float a = strcmp(d.key, "hdr_peak_nits") == 0 ? peak : white;
+            ChoiceItem item = out[autoAt];
+            char text[48];
+            snprintf(text, sizeof text, "Auto (%.0f)", a);
+            item.label = text;
+            out.erase(out.begin() + static_cast<std::ptrdiff_t>(autoAt));
+            size_t at = out.size();
+            for (size_t i = 0; i < out.size(); ++i) {
+                if (atof(out[i].value.c_str()) > a) { at = i; break; }
+            }
+            out.insert(out.begin() + static_cast<std::ptrdiff_t>(at), item);
+        }
+    }
     return out;
 }
 
@@ -1283,15 +1305,21 @@ std::string displayValue(const MenuRowDef& d, const std::string& v) {
             // menu_schema.h: "+0.15 m", "0 ms (exact)", "30%", or the plain number.
             return menuFormatNumber(d, atof(v.c_str()));
         case MenuKind::Choice: {
-            // The HDR whites' and peak's Auto shows the value in use (2026-11-29): "Auto (283)".
-            if (isHdrWhiteRow(d) && strcmp(d.key, "hdr_rolloff") != 0 && strcmp(d.key, "hdr_calibration") != 0 &&
-                (v.empty() || _stricmp(v.c_str(), "auto") == 0)) {
+            // The HDR whites' and peak's Auto shows the value it gives (choicesOf labels it, 2026-11-29); unset reads as Auto.
+            if (isHdrWhiteRow(d) && strcmp(d.key, "hdr_rolloff") != 0 && strcmp(d.key, "hdr_calibration") != 0) {
+                if (v.empty() || _stricmp(v.c_str(), "auto") == 0) {
+                    for (const ChoiceItem& c : choicesOf(d))
+                        if (_stricmp(c.value.c_str(), "auto") == 0) return c.label;
+                }
+                // A peak below 1.25 x scene white runs as that: say so ("300 (354 in use)").
                 float scene = 0.0f, ui = 0.0f, peak = 0.0f;
-                if (hdrOutputLiveNits(&scene, &ui, &peak)) {
-                    const float n = strcmp(d.key, "hdr_scene_nits") == 0 ? scene : strcmp(d.key, "hdr_ui_nits") == 0 ? ui : peak;
-                    char text[48];
-                    snprintf(text, sizeof text, "Auto (%.0f)", n);
-                    return text;
+                if (strcmp(d.key, "hdr_peak_nits") == 0 && hdrOutputLiveNits(&scene, &ui, &peak)) {
+                    const float asked = static_cast<float>(atof(v.c_str()));
+                    if (asked > 0.0f && std::fabs(asked - peak) > 1.0f) {
+                        char text[48];
+                        snprintf(text, sizeof text, "%.0f (%.0f in use)", asked, peak);
+                        return text;
+                    }
                 }
             }
             if (isFpsOverlayRow(d)) {

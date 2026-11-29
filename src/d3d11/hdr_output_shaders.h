@@ -642,7 +642,7 @@ float4 m(uint vid : SV_VertexID) : SV_Position {
 // rectangle x, y, w, h.
 //   peak:  twelve boxes at the F8 peak row's values (250..2000 nits), each inside a ring at 10000 (the most PQ can say). A box the
 //          display shows brighter than anything it can show is lost in its ring; the brightest box still told apart from its ring
-//          is the display's real peak. A box at the peak in effect has a marker under its label.
+//          is the display's real peak. The box nearest the peak in effect has a marker under its label.
 //   sdr:   the rectangle is the whole screen: its left half shown as the game would look in SDR (each pixel's light relative to
 //          scene white, clipped at 1, at macOS's SDR white), the right half left HDR; a line marks the split and each half is
 //          labelled SDR or HDR at the top. Scene white matches SDR where the midtones match.
@@ -666,14 +666,13 @@ float3 pqEncode3(float3 nits) {
     return pow((0.8359375 + 18.8515625 * ym) / (1.0 + 18.6875 * ym), 78.84375);
 }
 
-// 0-9, the point, then S (as 5), D, R and H.
-static const uint kGlyph[15] = {0x7B6F, 0x2C97, 0x73E7, 0x73CF, 0x5BC9, 0x79CF, 0x79EF, 0x7292, 0x7BEF, 0x7BCF, 0x0002,
-                                0x79CF, 0x6B6E, 0x6BAD, 0x5BED};
+// A 5 x 7 font: 0-9, the point, then S, D, R and H; seven rows of five bits a glyph, the top row first, bit 4 the left column.
+static const uint kFont[105] = {0x0E, 0x11, 0x13, 0x15, 0x19, 0x11, 0x0E, 0x04, 0x0C, 0x04, 0x04, 0x04, 0x04, 0x0E, 0x0E, 0x11, 0x01, 0x02, 0x04, 0x08, 0x1F, 0x1E, 0x01, 0x01, 0x0E, 0x01, 0x01, 0x1E, 0x02, 0x06, 0x0A, 0x12, 0x1F, 0x02, 0x02, 0x1F, 0x10, 0x1E, 0x01, 0x01, 0x11, 0x0E, 0x06, 0x08, 0x10, 0x1E, 0x11, 0x11, 0x0E, 0x1F, 0x01, 0x02, 0x04, 0x08, 0x08, 0x08, 0x0E, 0x11, 0x11, 0x0E, 0x11, 0x11, 0x0E, 0x0E, 0x11, 0x11, 0x0F, 0x01, 0x02, 0x0C, 0x00, 0x00, 0x00, 0x00, 0x00, 0x0C, 0x0C, 0x0F, 0x10, 0x10, 0x0E, 0x01, 0x01, 0x1E, 0x1E, 0x11, 0x11, 0x11, 0x11, 0x11, 0x1E, 0x1E, 0x11, 0x11, 0x1E, 0x14, 0x12, 0x11, 0x11, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x11};
 bool glyphLit(uint glyph, int2 cell) {
-    if (cell.x < 0 || cell.x > 2 || cell.y < 0 || cell.y > 4) return false;
-    return ((kGlyph[glyph] >> (14 - (cell.y * 3 + cell.x))) & 1) != 0;
+    if (cell.x < 0 || cell.x > 4 || cell.y < 0 || cell.y > 6) return false;
+    return ((kFont[glyph * 7 + cell.y] >> (4 - cell.x)) & 1) != 0;
 }
-// The number `value` with `decimals` decimals, centred at `centre`, each glyph 3 x 5 cells of `scale` pixels and a cell apart.
+// The number `value` with `decimals` decimals, centred at `centre`, each glyph 5 x 7 cells of `scale` pixels and a cell apart.
 bool numberLit(float2 p, float2 centre, float scale, float value, int decimals) {
     uint digits[8];
     int n = 0;
@@ -681,11 +680,11 @@ bool numberLit(float2 p, float2 centre, float scale, float value, int decimals) 
     int minDigits = decimals + 1;
     [loop] for (int i = 0; i < 6 && (whole > 0 || i < minDigits); ++i) { digits[n++] = whole % 10; whole /= 10; }
     int glyphs = n + (decimals > 0 ? 1 : 0);
-    float width = (glyphs * 4 - 1) * scale;
-    float2 o = p - float2(centre.x - 0.5 * width, centre.y - 2.5 * scale);
-    if (o.y < 0 || o.y >= 5 * scale || o.x < 0 || o.x >= width) return false;
-    int slot = (int)(o.x / (4 * scale));
-    int2 cell = int2((int)((o.x - slot * 4 * scale) / scale), (int)(o.y / scale));
+    float width = (glyphs * 6 - 1) * scale;
+    float2 o = p - float2(centre.x - 0.5 * width, centre.y - 3.5 * scale);
+    if (o.y < 0 || o.y >= 7 * scale || o.x < 0 || o.x >= width) return false;
+    int slot = (int)(o.x / (6 * scale));
+    int2 cell = int2((int)((o.x - slot * 6 * scale) / scale), (int)(o.y / scale));
     // slot 0 is the leftmost glyph: the most significant digit; the point sits before the last `decimals` digits.
     int fromRight = glyphs - 1 - slot;
     uint glyph;
@@ -696,14 +695,13 @@ bool numberLit(float2 p, float2 centre, float scale, float value, int decimals) 
     }
     return glyphLit(glyph, cell);
 }
-
 // Three letters (glyphs a, b, c) centred at `centre`, cells of `scale` pixels.
 bool wordLit(float2 p, float2 centre, float scale, uint a, uint b, uint c) {
-    const float width = 11.0 * scale;
-    float2 o = p - float2(centre.x - 0.5 * width, centre.y - 2.5 * scale);
-    if (o.y < 0 || o.y >= 5 * scale || o.x < 0 || o.x >= width) return false;
-    int slot = (int)(o.x / (4 * scale));
-    int2 cell = int2((int)((o.x - slot * 4 * scale) / scale), (int)(o.y / scale));
+    const float width = 17.0 * scale;
+    float2 o = p - float2(centre.x - 0.5 * width, centre.y - 3.5 * scale);
+    if (o.y < 0 || o.y >= 7 * scale || o.x < 0 || o.x >= width) return false;
+    int slot = (int)(o.x / (6 * scale));
+    int2 cell = int2((int)((o.x - slot * 6 * scale) / scale), (int)(o.y / scale));
     return glyphLit(slot == 0 ? a : slot == 1 ? b : c, cell);
 }
 
@@ -726,19 +724,22 @@ void m(uint3 id : SV_DispatchThreadID) {
         const float2 boxCentre = float2(0.5 * cell.x, 0.36 * cell.y);
         const float2 d = abs(local - boxCentre);
         const float m = max(d.x, d.y);
-        const float scale = max(2.0, floor(min(cell.x / 20.0, cell.y * 0.035)));
-        const float labelY = boxCentre.y + 0.5 * side + 5.0 * scale;
+        const float scale = max(2.0, floor(min(cell.x / 30.0, cell.y * 0.022)));
+        const float labelY = boxCentre.y + 0.5 * side + 6.0 * scale;
+        // The box nearest the peak in effect is marked: the peak is kept at least 1.25 x scene white, so a value below that runs as it.
+        int nearest = 0;
+        [unroll] for (int k = 1; k < 12; ++k) if (abs(kBox[k] - c1.y) < abs(kBox[nearest] - c1.y)) nearest = k;
         if (m < 0.25 * side) colour = enc(kBox[i]);
         else if (m < 0.5 * side) colour = enc(10000.0);
         else if (numberLit(local, float2(boxCentre.x, labelY), scale, kBox[i], 0)) colour = enc(labelNits);
-        else if (abs(kBox[i] - c1.y) < 1.0 && abs(local.y - (labelY + 4.0 * scale)) < 0.5 * scale && abs(local.x - boxCentre.x) < 6.0 * scale)
+        else if (i == nearest && abs(local.y - (labelY + 5.5 * scale)) < 0.5 * scale && abs(local.x - boxCentre.x) < 12.0 * scale)
             colour = enc(labelNits);
     } else if (mode == 2) {
         // The game's own picture, as SDR would show it, left of the middle: the HDR light relative to scene white, clipped at SDR
         // white, at macOS's SDR white. Two columns at the middle are the split line; each half is labelled at the top. The right
         // half is otherwise left as it is.
         const float half = floor(0.5 * size.x);
-        const float scale = max(3.0, floor(size.y * 0.012));
+        const float scale = max(3.0, floor(size.y * 0.008));
         const float labelY = 8.0 * scale;
         const bool left = p.x < half - 1.0;
         if (abs(p.x - half) <= 1.0) {

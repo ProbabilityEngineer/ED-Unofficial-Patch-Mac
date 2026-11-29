@@ -88,6 +88,9 @@ void hdrOutputStartup();
 bool hdrOutputOn();
 // The scene white, UI white and peak HDR output uses now (auto values resolved), for F8's Auto labels. False while HDR is not running.
 bool hdrOutputLiveNits(float* scene, float* ui, float* peak);
+// What Auto gives now (macOS's SDR white for the whites, 100 x potential headroom for the peak), whether or not a row is on Auto. False
+// while there is no usable EDR reading (no DXMT, or none read yet).
+bool hdrOutputAutoNits(float* white, float* peak);
 
 // The swapchain the game asked for, widened. Returns true when `out` was
 // filled with a desc to use instead of the game's: FP16 format, and

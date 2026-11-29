@@ -161,7 +161,11 @@ State g;
 // without them reads the values compiled in at attach. 30 s windows, so a route that never binds (copy 0 with AA on) shows in a log.
 // copyByContext: output copies the binding shadow missed but the context's own PS showed to be ours (the AA route's copy, item 28);
 // copyOther: output copies whose bound PS is not EDVR's copy replacement at all, so no scene-to-UI scale can reach them.
-struct NitsBindCounts { uint64_t tone = 0, toneNoBloom = 0, copy = 0, copyByContext = 0, copyOther = 0; uint64_t sinceMs = 0; } g_nitsBinds;
+// copyIdentity (2026-11-29): draws of EDVR's copy replacement that are not the frame's output copy. The game uses the copied shader for
+// other passes too (a bloom step among them), and scaling those by scene/UI made UI white change the scene and the bloom (owner's
+// flight of a1007a09: about three copy draws a frame in the concourse, one tone). They get no nits now, and unbound the copy is the
+// identity (copyMacros).
+struct NitsBindCounts { uint64_t tone = 0, toneNoBloom = 0, copy = 0, copyByContext = 0, copyOther = 0, copyIdentity = 0; uint64_t sinceMs = 0; } g_nitsBinds;
 
 // ---- macOS EDR, from DXMT's winemetal.dll ---------------------------------
 // The read costs ~0.9 ms (flight 2026-11-16: DXMT builds a ColorSync profile per call), so it runs on its own thread every 50 ms
@@ -1230,6 +1234,17 @@ void hdrOutputStartup() {
 
 bool hdrOutputOn() { return g.on; }
 
+bool hdrOutputAutoNits(float* white, float* peak) {
+    if (!g.on || g_edrState.load(std::memory_order_acquire) != 1) return false;
+    hdrrules::EdrReading r;
+    r.current = g_edrCurrent.load(std::memory_order_relaxed);
+    r.potential = g_edrPotential.load(std::memory_order_relaxed);
+    if (!hdrrules::edrUsable(r)) return false;
+    if (white) *white = hdrrules::clampNits(hdrrules::edrSdrWhiteNits(r), hdrrules::kMinWhiteNits, hdrrules::kMaxWhiteNits);
+    if (peak) *peak = hdrrules::edrPeakNits(r);
+    return true;
+}
+
 bool hdrOutputLiveNits(float* scene, float* ui, float* peak) {
     if (!g.on || !g.device) return false;
     if (scene) *scene = g.nits.scene;
@@ -1394,10 +1409,12 @@ void hdrOutputAttach(ID3D11Device* device) {
             Log::get().note("hdr: macOS EDR headroom at attach: %.3f now, %.3f potential, %.3f reference", r.current, r.potential,
                             r.reference);
     }
-    if (g.calibMode) {
-        noteCalibration();
+    if (g.calibMode) noteCalibration();
+    {
+        // The EDR reader runs whenever DXMT is here (2026-11-29): F8 shows what Auto would give on the whites and the peak, and
+        // places Auto among the values by it, whether or not a row is on Auto; the SDR comparison reads macOS's SDR white from it.
         hdrrules::EdrReading probe;
-        if (readEdr(&probe)) startEdrThread();   // the macOS SDR white patch
+        if (readEdr(&probe)) startEdrThread();
     }
     {
         D3D11_BUFFER_DESC bd = {};
@@ -1443,9 +1460,11 @@ void hdrOutputAttach(ID3D11Device* device) {
                                         {"HDR_TONE_GRADING", grade},
                                         {"HDR_TONE_KNEE", kneeMacro},
                                         {nullptr, nullptr}};
+    // The copy's scale is scene/UI only where the nits are bound (the output copy, hdrOutputNitsBind); unbound both read 1 and the
+    // copy is the identity, as the game's own copy shader was for its other passes (2026-11-29).
     const D3D_SHADER_MACRO copyMacros[] = {{"EDVR_LIVE_NITS", "1"},
-                                           {"DIFFUSE_WHITE_NITS", n.scene},
-                                           {"GRAPHICS_WHITE_NITS", n.ui},
+                                           {"DIFFUSE_WHITE_NITS", "(edvrNits.x > 0.0 ? edvrNits.x : 1.0)"},
+                                           {"GRAPHICS_WHITE_NITS", "(edvrNits.y > 0.0 ? edvrNits.y : 1.0)"},
                                            {"OUTDECODE_SRGB", g.srgbDecode ? "1" : "0"},
                                            {nullptr, nullptr}};
     ID3DBlob* tone = compileHlsl(kHdrToneReplacementPs, "tone_hdr_ps", "ps_5_0", "m", bloom);
@@ -1650,6 +1669,10 @@ bool hdrOutputNitsBind(ID3D11DeviceContext* ctx, ID3D11Buffer** saved, bool outp
         }
     }
     if (!ps || (ps != g.tonePs && ps != g.toneNoBloomPs && ps != g.copyPs)) return false;
+    if (ps == g.copyPs && !outputCopy) {
+        ++g_nitsBinds.copyIdentity;   // not the output copy: left unbound, so the replacement copies as the game's shader did
+        return false;
+    }
     ++(ps == g.copyPs ? g_nitsBinds.copy : ps == g.tonePs ? g_nitsBinds.tone : g_nitsBinds.toneNoBloom);
     ctx->PSGetConstantBuffers(kNitsSlot, 1, saved);
     ID3D11Buffer* nits = g.nitsCb;
@@ -1685,11 +1708,13 @@ void hdrOutputBeforePresent(IDXGISwapChain* swapChain, ID3D11DeviceContext* cont
         if (now - g_nitsBinds.sinceMs >= 30000) {
             Log::get().note("hdr: live nits over %.0f s: bound for %llu tone, %llu tone (no bloom) and %llu final-copy draws (%llu of them "
                             "found by the bound shader where the binding shadow missed; %llu output copies drew a shader that is not EDVR's "
-                            "copy). A replacement drawn without them uses the values compiled at attach; final-copy 0 while the game draws "
-                            "means its scene-to-UI scale (hdr_scene_nits / hdr_ui_nits) is not applied.",
+                            "copy; %llu other draws of the copy replacement left unscaled). A tone replacement drawn without them uses the "
+                            "values compiled at attach; final-copy 0 while the game draws means its scene-to-UI scale (hdr_scene_nits / "
+                            "hdr_ui_nits) is not applied.",
                             double(now - g_nitsBinds.sinceMs) / 1000.0, (unsigned long long)g_nitsBinds.tone,
                             (unsigned long long)g_nitsBinds.toneNoBloom, (unsigned long long)g_nitsBinds.copy,
-                            (unsigned long long)g_nitsBinds.copyByContext, (unsigned long long)g_nitsBinds.copyOther);
+                            (unsigned long long)g_nitsBinds.copyByContext, (unsigned long long)g_nitsBinds.copyOther,
+                            (unsigned long long)g_nitsBinds.copyIdentity);
             g_nitsBinds = NitsBindCounts{};
             g_nitsBinds.sinceMs = now;
         }
