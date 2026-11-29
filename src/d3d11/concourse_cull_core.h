@@ -560,7 +560,7 @@ inline bool openCabinReach(float cabinDistM, float cabinRadiusM) noexcept {
 constexpr float kLiftGap1ShutM = 1.55f;    // TurboLiftDoorLeft to TurboLiftDoorRight: over this the doors are open
 constexpr float kLiftGap2ShutM = 1.42f;    // TurboLiftDoorLeft2 to TurboLiftDoorRight2
 constexpr uint32_t kLiftShutReadings = 6;  // both pairs shut, after being seen open, this many ticks running
-constexpr uint64_t kLiftMaxOnMs = 5000;    // the gate arms about 6 s before the camera cut; it lets go after 5 s, so the room's rigs run again about a second before the doors open (a gate stuck on stands down the same way)
+constexpr uint64_t kLiftMaxOnMs = 10000;   // the gate arms 5.9 to 6.2 s before the camera cut (36 rides, 2026-11-19 to 11-29) and lets go at the cut. Was 5000: the room came back about a second before the cut, inside the shut cabin, and that switch showed as a flash (2026-11-29; gone with Optimized stations off). This is the cap for a gate stuck on (doors shut and no ride, which logs show for 33 to 37 s)
 struct LiftReading {
     bool cabin = false;        // a record named TurboLift is in view
     float cabinDistM = 0.0f;   // the camera to its centre
@@ -574,7 +574,7 @@ inline const char* liftEndName(LiftEnd e) noexcept {
         case LiftEnd::kDoorsMoved: return "the doors moved";
         case LiftEnd::kCut: return "the camera cut";
         case LiftEnd::kLeftCabin: return "left the cabin";
-        case LiftEnd::kTimedOut: return "released before arrival";
+        case LiftEnd::kTimedOut: return "held 10 s with no camera cut";
         case LiftEnd::kGateOff: return "the cull's conditions ended";
         default: return "none";
     }
