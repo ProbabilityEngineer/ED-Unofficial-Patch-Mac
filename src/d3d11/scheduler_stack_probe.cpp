@@ -356,13 +356,13 @@ void schedulerStackProbeConfigure(bool on) {
         const char* status=schedulerStackProbe.hookStatusText();
         if(lastFail!=status) {
             lastFail=status;
-            Log::get().note("scheduler stack: advanced.scheduler_probe is on but the hook "
+            Log::get().note("scheduler stack: scheduler_probe is on but the hook "
                             "refused (%s) -- the probe stands down and the stock path is "
                             "untouched. Retried quietly on later config polls.",status);
         }
         return;
     }
-    Log::get().note("scheduler stack: probe live (advanced.scheduler_probe=on) -- "
+    Log::get().note("scheduler stack: probe live (scheduler_probe=on) -- "
                     "read-only return-address signatures at the four scheduler-fed "
                     "worker entries. One VA recurring at a consistent frame position "
                     "across signatures is the dispatcher; VAs in 0x1462b0000..0x1462c0000 "

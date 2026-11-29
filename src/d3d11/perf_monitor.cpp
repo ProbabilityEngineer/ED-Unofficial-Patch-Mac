@@ -30,7 +30,7 @@
 #include "../common/guard.h"
 #include "../common/log.h"
 #include "../common/perf_math.h"
-#include "../common/runtime_profile.h"  // runtimeFlatProfile, runtimeVrProfile: which profile the cross-profile cost line names
+#include "../common/runtime_profile.h"  // runtimeFlatProfile: which profile the cross-profile cost line names
 #include "../common/slow_test.h"
 #include "../common/timing.h"
 #include "../common/vtable_hook.h"  // vtableWatchDumpRecent, the flip timeline
@@ -665,7 +665,7 @@ void samplerFor(int64_t qpc, double gapMs, char* state, size_t stateSize, char* 
     note[0] = 0;
     switch (stallWatchState()) {
         case StallWatchState::Off:
-            snprintf(state, stateSize, "off (advanced.freeze_location = off)");
+            snprintf(state, stateSize, "off");
             return;
         case StallWatchState::NotStarted:
         case StallWatchState::Failed:
@@ -818,10 +818,10 @@ void freezeTestTick() {
     if (s.freezeTestDone) return;
     if (!s.freezeTestRead) {
         s.freezeTestRead = true;
-        s.freezeTestMs = Config::get().getIntInRange("advanced.freeze_test_ms", 0, 0, 5000);
+        s.freezeTestMs = 0;
         s.freezeTestArmedMs = stampMs();
         if (s.freezeTestMs > 0) {
-            Log::get().note("freeze test: advanced.freeze_test_ms = %d. Sixty seconds from now the render thread "
+            Log::get().note("freeze test: freeze_test_ms = %d. Sixty seconds from now the render thread "
                             "sleeps %d ms, once, to test the freeze lines and the stall sampler. Set it back to 0.",
                             s.freezeTestMs, s.freezeTestMs);
         } else {
@@ -848,10 +848,10 @@ void slowTestTick() {
     if (!s.slowTestRead) {
         s.slowTestRead = true;
         // The bounds are literals: gen_settings_schema reads them for the menu (slow_test.h's kSlowTestMaxMs is the same 500, pinned by tools\slow_regime_test).
-        const int ms = Config::get().getIntInRange("advanced.slow_test_ms", 0, 0, 500);
+        const int ms = 0;
         s.slowTest.arm(stampMs(), ms);
         if (s.slowTest.on()) {
-            Log::get().note("slow test: advanced.slow_test_ms = %d. %llu s from now the runtime holds every xrEndFrame it makes %d ms longer, "
+            Log::get().note("slow test: slow_test_ms = %d. %llu s from now the runtime holds every xrEndFrame it makes %d ms longer, "
                             "for %llu s, to test the end-frame episode and slow-regime lines. Set it back to 0.",
                             ms, static_cast<unsigned long long>(kSlowTestStartMs / 1000), ms, static_cast<unsigned long long>(kSlowTestForMs / 1000));
         }
@@ -1057,7 +1057,7 @@ void perfMonitorProfileSwitch() {
 
 void perfMonitorCrossProfileFrame() {
     cross_profile::Reporter::Lines lines;
-    g_crossProfile.frame(nowMs(), static_cast<uint64_t>(qpcFrequency()), runtimeFlatProfile(), runtimeVrProfile(), lines);
+    g_crossProfile.frame(nowMs(), static_cast<uint64_t>(qpcFrequency()), runtimeFlatProfile(), false, lines);
     for (int i = 0; i < lines.count; ++i) Log::get().note("%s", lines.text[i]);
 }
 

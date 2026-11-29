@@ -199,7 +199,7 @@ inline const char* gameModeName(GameMode mode) { return mode == GameMode::Flat ?
 inline RuntimeProfile activeProfileFor(InstallScope scope, GameMode mode) {
     if (scope == InstallScope::Invalid) return RuntimeProfile::Invalid;
     if (mode == GameMode::Flat && (scope == InstallScope::Both || scope == InstallScope::Flat)) return RuntimeProfile::Flat;
-    if (mode == GameMode::Vr && (scope == InstallScope::Both || scope == InstallScope::Vr)) return RuntimeProfile::Vr;
+    // ED-UP for Mac is flat only (strip stage 2d, 2026-11-25): a VR-mode launch forwards, whatever the scope says.
     return RuntimeProfile::Passthrough;
 }
 

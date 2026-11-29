@@ -70,7 +70,7 @@ inline void flatIssueEpochBump(std::atomic<uint64_t>* counter) noexcept {
 // setters. Only the flat Issue certificate reads the epoch they move, and that certificate is stamped only in
 // a flat draw scope and reused only at the epoch it was stamped at, so while the VR profile runs the two
 // locked read-modify-writes buy nothing and are skipped. Every other profile (Flat, Passthrough, Invalid)
-// still bumps. The test is runtimeVrProfile(), not "not flat": a profile that is neither stays as it was.
+// still bumps. Since strip stage 2d there is no VR profile, so the setters always count.
 //
 // A live switch stays correct because leaving Flat clears the certificate and revokes the epoch before the
 // profile flips (flatRuntimeResize -> forwardReset -> geometryCertClear -> flatIssueEpochRevoke, run by
@@ -78,7 +78,7 @@ inline void flatIssueEpochBump(std::atomic<uint64_t>* counter) noexcept {
 // VR can never touch a certificate that is still reusable. Revoke and the NoteResource path below are not
 // gated: they cover ClearState, command lists, context swaps and writes of the certified buffer, not the
 // per-draw setters.
-inline bool flatIssueEpochSettersCounted() noexcept { return !runtimeVrProfile(); }
+inline bool flatIssueEpochSettersCounted() noexcept { return true; }
 inline void flatOmNoteUavBound(bool maybeBound) noexcept {
     if (flatIssueEpochSettersCounted())
         flatIssueEpochState().omUavMaybeBound.store(maybeBound ? 1u : 0u, std::memory_order_release);

@@ -88,14 +88,7 @@ bool nativeRenderLabels(NativeRenderLabels* out) {
 OpenxrResolutionValue readOpenxrResolutionValue() {
     edvr::Config& config = edvr::Config::get();
     OpenxrResolutionValue read;
-    if (edvr::runtimeVrProfile()) {
-        read.value = config.getString("fix.openxr_resolution", "");
-        read.file = config.iniName();
-        return read;
-    }
-    std::string text;
-    if (edvr::readFileBytes(config.vrSettingsPath(), &text, 1u << 20))
-        read.value = edvr::iniValue(text, "fix.openxr_resolution", "");
+    (void)config;   // strip stage 2d: no headset resolution setting; every headset runs at 100%
     return read;
 }
 
@@ -127,7 +120,7 @@ std::string formatOpenxrResolutionReport(const OpenxrResolutionReport& report) {
         // it would have meant here, or that it means nothing.
         bool aboveCap = false;
         const uint32_t offered = bareNumberToWidth(report.value.c_str(), eyes, &aboveCap);
-        line += "fix.openxr_resolution = \"" + report.value + "\" is a bare number and names no headset; this headset (" +
+        line += "the headset resolution setting = \"" + report.value + "\" is a bare number and names no headset; this headset (" +
                 key + ", " + dimensions(recW, recH) + ") runs at 100% = " + dimensions(w, h) + " per eye (" + mp +
                 "). Set it in F8 > Performance with this headset on";
         if (!offered && aboveCap) {
@@ -137,7 +130,7 @@ std::string formatOpenxrResolutionReport(const OpenxrResolutionReport& report) {
         } else if (!offered) {
             line += "; \"" + report.value + "\" is out of range for this headset (a quarter to twice " + number(recW) + " wide).";
         } else if (offered == recW) {
-            line += ", or add \"" + key + ":<width>\" to fix.openxr_resolution (" + number(recW) + " is 100%).";
+            line += ", or add \"" + key + ":<width>\" to the headset resolution setting (" + number(recW) + " is 100%).";
         } else {
             line += ", or replace the value with \"" + key + ":" + number(offered) + "\" for " + number(offered) + " wide (" +
                     formatPercent(widthToScale(offered, recW) * 100.f) + "%).";
@@ -148,7 +141,7 @@ std::string formatOpenxrResolutionReport(const OpenxrResolutionReport& report) {
     const std::string file = report.settingsFile ? report.settingsFile : edvr::kIniNameVr;
     if (!report.matched) {
         line += file + " has no entry for it, so it runs at 100% = " + dimensions(w, h) + " per eye (" + mp + "). Saved: " + saved +
-                ". Set it in F8 > Performance with this headset on, or add \"" + key + ":<width>\" to fix.openxr_resolution (" +
+                ". Set it in F8 > Performance with this headset on, or add \"" + key + ":<width>\" to the headset resolution setting (" +
                 number(recW) + " is 100%).";
         return line;
     }
@@ -214,7 +207,7 @@ extern "C" BOOL WINAPI edvrQueryNativeRenderSettings(uint32_t version,
         g_labels.valid = 1;
     }
     for (const std::string& token : skipped) {
-        edvr::Log::get().note("openxr resolution: ignored \"%s\" in fix.openxr_resolution "
+        edvr::Log::get().note("openxr resolution: ignored \"%s\" in the headset resolution setting "
                               "(entries look like oculus/meta-quest-3:3283)", token.c_str());
     }
     OpenxrResolutionReport report;

@@ -479,8 +479,7 @@ bool spaceDustSkip(ID3D11DeviceContext* ctx, char kind, uint32_t count,
         g_dustNoteMs = now;
         Log::get().note(
             "space dust withheld so far: supercruise %llu, normal space %llu "
-            "draw(s). Set fix.supercruise_dust or fix.normal_space_dust = on "
-            "to have them back.",
+            "draw(s).",
             static_cast<unsigned long long>(g_dustSkipped),
             static_cast<unsigned long long>(g_dustNormalSkipped));
     }
@@ -858,8 +857,7 @@ void particleConfigure(Config& cfg) {
     // The witchspace starfield switch. "on" is the game's own behaviour and
     // the default; "off" empties the jump tunnel, which a player asked for
     // after 0.12.3 did it by accident.
-    const std::string ws = runtimeVrProfile() ?
-        cfg.getString("fix.witchspace_stars", "on") : "on";
+    const std::string ws = "on";
     const bool wasHidden = g_hideWitchspaceStars;
     if (ws == "off") {
         g_hideWitchspaceStars = true;
@@ -906,10 +904,8 @@ void particleConfigure(Config& cfg) {
     };
     // The keys are read by their literal names, which the settings-schema
     // generator needs to see (tools/gen_settings_schema.py).
-    const std::string sdv = runtimeVrProfile() ?
-        cfg.getString("fix.supercruise_dust", "on") : "on";
-    const std::string ndv = runtimeVrProfile() ?
-        cfg.getString("fix.normal_space_dust", "on") : "on";
+    const std::string sdv = "on";
+    const std::string ndv = "on";
     applyDustKey(sdv, "supercruise space dust",
                 g_supercruiseDustHidden, g_dustSkipped,
                 "supercruise space dust: OFF. The supercruise streaks are not "
@@ -928,7 +924,7 @@ void particleConfigure(Config& cfg) {
     // Always steady in the flat profile since 2026-11-19 (ED Unofficial Patch for Mac release prep: the fix.particle_billboard setting and its
     // Visual tab row were removed). The flat draw thunks run the substitution (vscreen.cpp FlatParticleScope). Passthrough and invalid stand
     // down with the rest of the fixes.
-    const std::string m = (runtimeVrProfile() || runtimeFlatProfile()) ? "steady" : "stock";
+    const std::string m = runtimeFlatProfile() ? "steady" : "stock";
     if (m == "steady") {
         detail::g_particleMode = Mode::kSteady;
     } else {

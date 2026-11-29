@@ -450,7 +450,7 @@ inline int formatRuleLine(char* out, size_t size, const Decision& d, uint32_t ey
         char tail[800];
         std::snprintf(tail, sizeof(tail),
                       " footprint=%.0f m=%.3f floor=%u cap=%u clamp=%s%s -- FITTED: the on-foot screen spans about %.0f px of the %u px each eye "
-                      "shows, head-on at fix.panel_distance %.3f, so the width is %.3f x that (rounded to a multiple of 16, never under %u or over "
+                      "shows, head-on at panel_distance %.3f, so the width is %.3f x that (rounded to a multiple of 16, never under %u or over "
                       "the legacy %u), about %.2f eye pixels per texel. The world route will run, so the 125%% oversample the legacy rule adds is "
                       "not needed. %s",
                       d.footprintPx, kMultiplier, kFloorWidth, d.legacyWidth,
@@ -482,7 +482,7 @@ inline int formatHint(char* out, size_t size, const Decision& d) {
 // The once-per-change lines (vscreen_footprint.cpp prints them; the reader tells armed from not armed by their first words).
 inline int formatArmedLine(char* out, size_t size) {
     return std::snprintf(out, size,
-                         "vscreen footprint: armed -- fix.vscreen_res_width is auto. Sampling the 2D screen's composite (vs 5C36AF05 ps CFE84157) about "
+                         "vscreen footprint: armed -- vscreen_res_width is auto. Sampling the 2D screen's composite (vs 5C36AF05 ps CFE84157) about "
                          "twice a second: the quad's four corners through the composite's own constants (cb0 rows 9..11, cb1 rows 270..273, the quad and "
                          "its SIZE), a width in eye pixels. Every 30 s: a `vscreen footprint 30s:` line; the on-foot head-on floor (p10) is stored "
                          "beside the eye width, and the next launch's auto width fits it when the world route will run (the `vScreen resolution:` "
@@ -490,7 +490,7 @@ inline int formatArmedLine(char* out, size_t size) {
 }
 inline int formatNotArmedLine(char* out, size_t size, const char* width) {
     return std::snprintf(out, size,
-                         "vscreen footprint: not armed -- fix.vscreen_res_width is \"%s\", not auto: an explicit width is used exactly and there is "
+                         "vscreen footprint: not armed -- vscreen_res_width is \"%s\", not auto: an explicit width is used exactly and there is "
                          "nothing to fit.",
                          width ? width : "");
 }

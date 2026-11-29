@@ -252,7 +252,7 @@ void pixelProbeConfigure(const PixelProbePoint* points, uint32_t count) {
 }
 
 void pixelProbeConfigure(Config& cfg) {
-    const std::string spec = cfg.getString("advanced.pixel_probe", "");
+    const std::string spec = std::string("off");
     if (spec.empty()) { pixelProbeConfigure(nullptr, 0); return; }
     PixelProbePoint pts[kPixelProbeMaxPoints];
     uint32_t n = 0;

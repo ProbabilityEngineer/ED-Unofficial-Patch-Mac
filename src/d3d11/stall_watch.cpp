@@ -64,9 +64,9 @@ void startOnce() {
     int expected = static_cast<int>(StallWatchState::NotStarted);
     // Whoever moves the state off NotStarted starts it; the render thread is the only caller, but the rule is cheap.
     if (!g_state.compare_exchange_strong(expected, static_cast<int>(StallWatchState::Running))) return;
-    if (!Config::get().getBool("advanced.freeze_location", true)) {
+    if (!false) {
         g_state.store(static_cast<int>(StallWatchState::Off));
-        Log::get().note("stall sampler: off (advanced.freeze_location = off). The log will not name where the "
+        Log::get().note("stall sampler: off. The log will not name where the "
                         "render thread was during a freeze; the FREEZE and LONG FRAME lines are unaffected.");
         return;
     }
@@ -83,7 +83,7 @@ void startOnce() {
         "Present for %u ms, and the thread is stopped for a few tens of microseconds at %u, %u and %u ms of it, "
         "its stack copied and the thread released, and the log then names the modules on it (stall: lines). "
         "At most %u episodes a session, %.0f back to back and one more every %.0f s. In this process only: no "
-        "other thread, no other process, nothing written to the thread. advanced.freeze_location = off turns "
+        "other thread, no other process, nothing written to the thread. freeze_location = off turns "
         "it off.",
         static_cast<unsigned long>(GetCurrentThreadId()), p.at[0], p.at[0], p.at[1], p.at[2], p.sessionEpisodes,
         p.burst, p.refillMs / 1000.0);

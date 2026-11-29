@@ -904,7 +904,7 @@ void exposureConfigure(Config& cfg) {
     // the census_skip discipline.
     {
         const std::string spec =
-            cfg.getString("advanced.census_skip_dispatch", "");
+            std::string("off");
         if (spec.length() < sizeof(s->dispatchSkipSpec) &&
             spec != s->dispatchSkipSpec) {
             memcpy(s->dispatchSkipSpec, spec.c_str(), spec.length() + 1);
@@ -968,11 +968,11 @@ void exposureConfigure(Config& cfg) {
     }
 
     const float wasK = s->dampK;
-    float k = cfg.getFloat("experimental.exposure_damping", 0.0f);
+    float k = 0.0f;
     if (k < 0.0f) k = 0.0f;
     if (k > 1.0f) k = 1.0f;
     s->dampK = k;
-    float tau = cfg.getFloat("experimental.exposure_damping_tau", 45.0f);
+    float tau = 0.0f;
     if (tau < 1.0f) tau = 1.0f;
     if (tau > 600.0f) tau = 600.0f;
     s->dampTau = tau;
@@ -1141,7 +1141,7 @@ void installExposureFix(ID3D11Device* device, HookMode mode) {
     g_state->lockReady = true;
     // An empty hash means "find it yourself", which is the default and the
     // reason this survives a game update.
-    const std::string hashText = cfg.getString("advanced.exposure_shader", "");
+    const std::string hashText = std::string("off");
     if (!hashText.empty()) {
         g_state->targetHash = strtoull(hashText.c_str(), nullptr, 16);
         g_state->pinned = g_state->targetHash != 0;
@@ -1187,7 +1187,7 @@ void installExposureFix(ID3D11Device* device, HookMode mode) {
         Log::get().note(
             "exposure fix: the context hook could NOT take the mode it was "
             "given, so it is patching the shared table in place instead. Every "
-            "line below says what it actually did; if advanced.context_hook_mode "
+            "line below says what it actually did; if context_hook_mode "
             "asked for private or live, this session is not testing it.");
     }
     // Same implementation module as vScreen's hook on the same object -- the

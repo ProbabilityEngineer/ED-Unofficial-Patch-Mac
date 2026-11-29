@@ -228,7 +228,7 @@ bool gpuFrameBind(ID3D11Device* d, ID3D11DeviceContext* c, bool enabled) noexcep
     }
     gpuFrameConfigure(enabled);
     openxr::NativeCpuTrace::get().start();
-    if (!enabled) Log::get().note("Render-to-submit GPU: disabled (advanced.app_gpu_timing).");
+    if (!enabled) Log::get().note("Render-to-submit GPU: disabled.");
     Log::get().note("Application-render GPU: owner bound; non-overlapping producer segments "
         "cover game rendering and native treatment, while transfer/runtime waits are excluded.");
     return true;
@@ -262,7 +262,7 @@ void gpuFrameConfigure(bool enabled) noexcept {
     g_snapshot = {};
     g_snapshot.enabled = enabled;
     ReleaseSRWLockExclusive(&g_snapshotLock);
-    Log::get().note("Render-to-submit GPU: %s (advanced.app_gpu_timing); independent of compositor timing.",
+    Log::get().note("Render-to-submit GPU: %s (app_gpu_timing); independent of compositor timing.",
                     enabled ? "enabled" : "disabled");
 }
 // Built v13.6: the GPU pass profiler's yield (gpu_frame_timing.h). g_yieldSkips counts application frames skipped while the profiler holds the

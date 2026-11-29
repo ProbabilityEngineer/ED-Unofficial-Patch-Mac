@@ -268,7 +268,7 @@ void gameBuildStartup(void (*afterResolve)()) noexcept {
     }
     try {
         // TEMPORARY (issue 124, docs\design-game-update-signatures-2026-10-25.md): remove with the arc.
-        const std::string value = Config::get().getString("advanced.game_update_check", "off");
+        const std::string value = std::string("off");
         if (_stricmp(value.c_str(), "on") != 0) return;
         if (identity() != kKnown) {
             Log::get().note("game update check: on, but this is %s; the check runs only on build %s (here the hooks find their "

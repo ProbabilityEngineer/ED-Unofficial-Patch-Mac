@@ -257,7 +257,7 @@ void armGateProbe() {
     if (!gameRvasFound(gateRvas, std::size(gateRvas), &missing)) {
         g_gateHookStatus = "not_found";
         Log::get().note("cull gate probe: refused: %s, and 0x%X (an address it needs in build 334925) was not found by "
-                        "signature; nothing will be captured for eye run %ls (advanced.cull_gate_capture).",
+                        "signature; nothing will be captured for eye run %ls (cull_gate_capture).",
                         gameBuildText(), missing, g_ledgerStamp);
         return;
     }
@@ -272,7 +272,7 @@ void armGateProbe() {
     if (!gameBuildKnown())
         Log::get().note("cull gate probe: the builder's plane test FUN_1404F4F10 (0x4F4F10 in build 334925) and the "
                         "visibility global DAT_145ea63e9 (0x5EA63E9 in build 334925) were found by signature on %s at "
-                        "0x%llX and 0x%llX (advanced.cull_gate_capture).", gameBuildText(),
+                        "0x%llX and 0x%llX (cull_gate_capture).", gameBuildText(),
                         static_cast<unsigned long long>(frustumRva), static_cast<unsigned long long>(visGlobalRva));
     const uint32_t first = g_ledgerFrame0 + 1;   // the run's first complete frame (its first is partial)
     const auto frustum = g_gateFrustumOk
@@ -280,7 +280,7 @@ void armGateProbe() {
     if (!cullGateProbe.arm(first, frustum, g_gateVisGlobal)) {
         g_gateHookStatus = "no_memory";
         Log::get().note("cull gate probe: could not allocate its window buffers for eye run %ls; "
-                        "nothing will be captured (advanced.cull_gate_capture).", g_ledgerStamp);
+                        "nothing will be captured (cull_gate_capture).", g_ledgerStamp);
         return;
     }
     kinematicEvalSetGateProbeObservers(&cullGateProbeGateObserver, &cullGateProbeBuilderObserver,
@@ -304,7 +304,7 @@ void armGateProbe() {
                     "draw-item builder FUN_1442B7040 %s), the builder's plane test FUN_1404F4F10 %s, "
                     "the builder's per-part test FUN_1442B6BE0 %s, visibility global DAT_145ea63e9 = %u; "
                     "pool-draw geometry for frame %u in the eye mesh snapshot. No reject, nothing on screen "
-                    "(advanced.cull_gate_capture).",
+                    "(cull_gate_capture).",
                     g_ledgerStamp, first, cullGateProbe.lastFrame(), g_gateHookStatus,
                     g_gateBuilderHooked ? "hooked" : "NOT hooked (no builder verdicts)",
                     g_gateFrustumOk ? "matched" : "MISMATCHED (builder frustum verdicts absent)",
@@ -314,7 +314,7 @@ void armGateProbe() {
     if (g_gateHooked && !cullGateProbe.partHooked())
         Log::get().note("cull gate probe: the per-part test FUN_1442B6BE0 STOOD DOWN (%s): no part rows will be "
                         "captured for eye run %ls; the gate and builder rows are unaffected "
-                        "(advanced.cull_gate_capture).", g_gatePartStatus, g_ledgerStamp);
+                        "(cull_gate_capture).", g_gatePartStatus, g_ledgerStamp);
 }
 struct AuxFrame {   // one watched shader's buffers in one frame
     uint64_t vs;
@@ -336,12 +336,12 @@ void noteGeometryRelease(EyeDrawSnapshot::GeoRelease r) {
     if (r == EyeDrawSnapshot::kGeoRearmed)
         Log::get().note("eye mesh snapshot: the pool was re-seen at ledger frame %u after the cull gate probe armed the "
                         "pool-draw geometry for frame %u; the release cleared the arm before any draw of that frame "
-                        "was mapped, so it is re-armed (advanced.cull_gate_capture).",
+                        "was mapped, so it is re-armed (cull_gate_capture).",
                         g_frame + 1, geo.geoFrame);
     else if (r == EyeDrawSnapshot::kGeoLost)
         Log::get().note("eye mesh snapshot: pool-draw geometry for frame %u disarmed by pool release at ledger frame %u "
                         "(the frame is %s; %u of its draws already mapped are gone): the version 9 section will be "
-                        "empty (advanced.cull_gate_capture).",
+                        "empty (cull_gate_capture).",
                         geo.geoLostFrame, geo.geoLostAt, geo.geoLostAt > geo.geoLostFrame ? "over" : "in progress",
                         geo.geoLostDraws);
 }
@@ -1204,7 +1204,7 @@ void writeLedger(ID3D11DeviceContext* ctx) {
                     "[256,336) from its first pool-carrying draw (file version 2: the view-projection's "
                     "columns at registers 270..273, the eye origin at 275; version 1 files hold registers "
                     "64..147 and no camera); eye A/B is the scene pair's first-bind order. Only with "
-                    "advanced.eye_depth_capture on; the first %u frames of the run; no rendering changes.",
+                    "eye_depth_capture on; the first %u frames of the run; no rendering changes.",
                     dir.c_str(),depthFiles,g_ledgerStamp,
                     static_cast<unsigned long long>(g_eyeDepthCapture.bytes()),g_eyeDepthCapture.nonEyeSkips,
                     g_eyeDepthCapture.declinedFormat,g_eyeDepthCapture.declinedBytes,
@@ -1223,7 +1223,7 @@ void writeLedger(ID3D11DeviceContext* ctx) {
         const CullGateProbe::Counts gc = cullGateProbe.counts();
         const auto& geo = g_eyeMeshSnapshot;
         if (!g_gateHooked || (!gc.gateCalls && !gc.builderCalls)) {
-            Log::get().note("cull gate probe: NOTHING captured for eye run %ls -- %s (advanced.cull_gate_capture). "
+            Log::get().note("cull gate probe: NOTHING captured for eye run %ls -- %s (cull_gate_capture). "
                             "Pool-draw geometry: %u draws, %u meshes.",
                             g_ledgerStamp,
                             !g_gateHooked ? "the engine hooks refused the probe (status above); no gate file"
@@ -1466,9 +1466,9 @@ void objectProbeConfigure(Config& cfg) {
     // or with advanced.object_probe, which also prints the absent-pool note.
     // The per-object motion estimate it once also fed retired 2026-09-23
     // (see the header comment); nothing is copied outside an armed run.
-    g_verbose = cfg.getBool("advanced.object_probe", false);
-    g_eyeDepthCapture.configure(cfg.getBool("advanced.eye_depth_capture", false));
-    cullGateProbe.configure(cfg.getBool("advanced.cull_gate_capture", false));
+    g_verbose = false;
+    g_eyeDepthCapture.configure(false);
+    cullGateProbe.configure(false);
     detail::g_objectProbeOn = g_verbose ||
         temporalModeEnabledFor(cfg.getString("fix.temporal_aa", "off"), runtimeFlatProfile());
 }

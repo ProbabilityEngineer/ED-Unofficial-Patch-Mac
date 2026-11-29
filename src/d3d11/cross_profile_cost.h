@@ -279,7 +279,7 @@ public:
         int count = 0;
     };
 
-    // flatActive / vrActive: the runtime profile now (runtimeFlatProfile(), runtimeVrProfile()). The two are exclusive; a frame with
+    // flatActive / vrActive: the runtime profile now (runtimeFlatProfile(); vrActive is always false since strip stage 2d). The two are exclusive; a frame with
     // neither is counted toward neither profile, and nothing is logged for it, but the window still rolls over.
     void frame(uint64_t nowMs, uint64_t freq, bool flatActive, bool vrActive, Lines& out) noexcept {
         if (flatActive) {

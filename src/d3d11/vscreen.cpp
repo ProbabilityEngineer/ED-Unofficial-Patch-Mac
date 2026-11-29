@@ -1213,7 +1213,7 @@ int noteSceneCandidate(State* s, uint32_t w, uint32_t h) {
 // and the reload path, like every other setting in this file, because a
 // reader on only one of the two is its own repeatable bug.
 void readEyeRenderSize(Config& cfg, State* s) {
-    const std::string v = cfg.getString("advanced.eye_render_size", "");
+    const std::string v = std::string("off");
     if (v.empty()) {
         // Clearing a PIN puts the measurement back, rather than leaving the
         // pinned value standing for the rest of the session -- which is a
@@ -1233,7 +1233,7 @@ void readEyeRenderSize(Config& cfg, State* s) {
             // measure one" is a question this line has to be able to answer
             // from the log alone.
             Log::get().note(
-                "vScreen: advanced.eye_render_size = off, so only the size the "
+                "vScreen: only the size the "
                 "headset published counts as an eye texture and no render "
                 "scale will be measured.%s",
                 s->renderW ? " The size measured earlier is dropped." : "");
@@ -1251,7 +1251,7 @@ void readEyeRenderSize(Config& cfg, State* s) {
             s->renderW = w;
             s->renderH = h;
             Log::get().note(
-                "vScreen: advanced.eye_render_size pins the size this rig "
+                "vScreen: eye_render_size pins the size this rig "
                 "renders an eye at to %ux%u, so nothing is measured. Clear it "
                 "to go back to measuring, or set it to off to count only what "
                 "the headset published.",
@@ -1262,7 +1262,7 @@ void readEyeRenderSize(Config& cfg, State* s) {
     if (!s->renderBadNoted) {
         s->renderBadNoted = true;
         Log::get().note(
-            "vScreen: advanced.eye_render_size = \"%s\" is not a size, \"off\" "
+            "vScreen: eye_render_size = \"%s\" is not a size, \"off\" "
             "or empty, so it is being ignored and the render size measured as "
             "usual. The form is WIDTHxHEIGHT, e.g. 1626x1774.",
             v.c_str());
@@ -1348,7 +1348,7 @@ bool targetIsEyeSized(void* rtv, int* candOut = nullptr) {
                 "being counted as eye textures, which keeps the black void "
                 "fed; the panel distance fix "
                 "may match a draw into the panel and place it wrongly. Set "
-                "fix.vscreen_res_width to a width your eye textures are not (the "
+                "vscreen_res_width to a width your eye textures are not (the "
                 "height follows it at 16:9) if the panel sits at the wrong distance.",
                 info.a, info.b);
         }
@@ -3564,7 +3564,7 @@ HRESULT STDMETHODCALLTYPE hookedMap(ID3D11DeviceContext* self, ID3D11Resource* r
     if (g_flatComputeInternal) {
         if (!foreignContext(self) && type != D3D11_MAP_READ) flatIssueEpochNoteResource(res);
         const HRESULT hr=g_state->realMap(self,res,sub,type,flags,mapped);
-        if (!runtimeVrProfile()) flatRuntimeMapBounceNoteMap(self,res,sub,type,true,SUCCEEDED(hr));
+        flatRuntimeMapBounceNoteMap(self,res,sub,type,true,SUCCEEDED(hr));
         return hr;
     }
     // Necessary, not sufficient, for gpuFrameCommand to do anything but
@@ -3577,7 +3577,7 @@ HRESULT STDMETHODCALLTYPE hookedMap(ID3D11DeviceContext* self, ID3D11Resource* r
     if (foreignContext(self)) {
         if(type!=D3D11_MAP_READ)engineVelocityResourceUnknown(res);
         const HRESULT hr=s->realMap(self, res, sub, type, flags, mapped);
-        if (!runtimeVrProfile()) flatRuntimeMapBounceNoteMap(self,res,sub,type,false,SUCCEEDED(hr));
+        flatRuntimeMapBounceNoteMap(self,res,sub,type,false,SUCCEEDED(hr));
         if (type!=D3D11_MAP_READ && SUCCEEDED(hr) && flatRuntimeActive())
             flatRuntimeOverlayForeignMutation();
         return hr;
@@ -3620,7 +3620,7 @@ HRESULT STDMETHODCALLTYPE hookedMap(ID3D11DeviceContext* self, ID3D11Resource* r
     const bool mapData0 = mapData && sub == 0;
     // The window's counters are read only by the flat profile's report (flat_runtime.cpp reportMapBounce), so the VR
     // profile does not pay the three locked increments per Map, nor the call across to flat_runtime.cpp.
-    if (!runtimeVrProfile()) flatRuntimeMapBounceNoteMap(self,res,sub,type,false,mapData);
+    flatRuntimeMapBounceNoteMap(self,res,sub,type,false,mapData);
     // Install refuses unless flatRuntimeActive() (flat_runtime.cpp), so the call is made only for the term it would test.
     if (mapData0 && flatRuntimeActive()) mapped->pData=flatRuntimeMapBounceInstall(self,res,sub,type,mapped->pData);
     if (mapData0 && type != D3D11_MAP_READ && starLightIsSunBuffer(res)) starLightMapped(res, mapped->pData);   // visual.star_light_colour
@@ -3654,7 +3654,7 @@ HRESULT STDMETHODCALLTYPE hookedMap(ID3D11DeviceContext* self, ID3D11Resource* r
     // Only the one buffer we care about, so this is a pointer compare on a very
     // hot path and nothing more.
     if (mapSub0 && res == s->compositeCb) {
-        if (!runtimeVrProfile()) flatRuntimeMapBounceNoteKind(res,true);
+        flatRuntimeMapBounceNoteKind(res,true);
         // GetType FIRST here too, for the reason spelled out in the branch below.
         //
         // This branch was the one that did not do it. compositeCb is a raw
@@ -3701,7 +3701,7 @@ HRESULT STDMETHODCALLTYPE hookedMap(ID3D11DeviceContext* self, ID3D11Resource* r
             mm.byteWidth = 0;
             mapBufferDesc(res, &mm.byteWidth);   // stays 0 for a texture
         }
-        if (!runtimeVrProfile()) flatRuntimeMapBounceNoteKind(res,mm.byteWidth != 0);
+        flatRuntimeMapBounceNoteKind(res,mm.byteWidth != 0);
         if (mm.byteWidth && glitchFrameWantsBuffer(mm.byteWidth)) {
             s->camResource = res;
             s->camData = mapped->pData;
@@ -6146,7 +6146,7 @@ void STDMETHODCALLTYPE hookedDrawIndexedInstanced(ID3D11DeviceContext* self,
 // against at the point of the write.
 uint32_t readDistanceIndex(Config& cfg) {
     constexpr int kMaxIndex = static_cast<int>(sizeof(State::shadow) / sizeof(float)) - 1;
-    const int raw = cfg.getInt("advanced.panel_distance_index", 47);
+    const int raw = 0;
     if (raw < 0 || raw > kMaxIndex) {
         Log::get().note("vScreen: panel_distance_index = %d is outside 0..%d and cannot "
                         "be a position in that buffer. Using 47. Panel distance is "
@@ -6203,9 +6203,9 @@ void vScreenSetPanelSize(uint32_t width, uint32_t height) {
 // effect being fixed.
 void readCensusSkip(Config& cfg, State* s) {
     const std::string spec = cfg.getString("advanced.census_skip", "");
-    const std::string range = cfg.getString("advanced.census_skip_range", "");
+    const std::string range = std::string("off");
     const std::string off = cfg.getString("advanced.census_skip_offscreen", "");
-    const std::string autoSpec = cfg.getString("advanced.census_auto", "");
+    const std::string autoSpec = std::string("off");
     const std::string both = spec + "|" + range + "|" + off + "|" + autoSpec;
     if (both.length() >= sizeof(s->censusSkipSpec)) {
         Log::get().note("census skip: the spec is longer than %u characters "
@@ -6216,7 +6216,7 @@ void readCensusSkip(Config& cfg, State* s) {
     if (both == s->censusSkipSpec) return;
     memcpy(s->censusSkipSpec, both.c_str(), both.length() + 1);
 
-    const std::string clearSpec = cfg.getString("advanced.clear_probe", "");
+    const std::string clearSpec = std::string("off");
     {
         uint32_t w = 0, h = 0;
         if (!clearSpec.empty()) {
@@ -6285,7 +6285,7 @@ void readCensusSkip(Config& cfg, State* s) {
     }
 
     // advanced.census_skip_quad = WIDTHxHEIGHT:KIND:COUNT:LO[-HI]
-    const std::string quad = cfg.getString("advanced.census_skip_quad", "");
+    const std::string quad = std::string("off");
     {
         State::QuadSkip q = {};
         bool armed = false;
@@ -6319,8 +6319,8 @@ void readCensusSkip(Config& cfg, State* s) {
             }
         }
         // 0 keeps the omit behaviour; anything positive clips instead.
-        const float cw = cfg.getFloat("advanced.census_clip_width", 0.0f);
-        const float ch = cfg.getFloat("advanced.census_clip_height", 0.0f);
+        const float cw = 0.0f;
+        const float ch = 0.0f;
         s->quadClipW = (cw > 0.0f && cw <= 1.0f) ? cw : 0.0f;
         s->quadClipH = (ch > 0.0f && ch <= 1.0f) ? ch : 0.0f;
         const bool changed = armed != s->quadSkipArmed ||
@@ -6737,7 +6737,7 @@ static void vScreenRefreshConfigBody(bool forced) {
         // The quiet-pass counters go back to zero with the sweep: the vouch list is rebuilt from silence the new profile earns.
         for (uint8_t& q : s->quietPasses) q = 0;
     }
-    const bool gpuTimingEnabled = cfg.getBool("advanced.app_gpu_timing", false);
+    const bool gpuTimingEnabled = false;
     gpuFrameConfigure(gpuTimingEnabled);
     // A reload -- the parse of a 124 KB ini and every module's reconfigure,
     // on the render thread -- is an EDVR event with a duration, for the
@@ -6755,8 +6755,8 @@ static void vScreenRefreshConfigBody(bool forced) {
     const bool  wasVoid  = s->blackVoid;
     const float wasScale = s->distanceScale;
 
-    s->blackVoid = cfg.getBool("fix.black_void", true);
-    s->distanceScale = cfg.getFloat("fix.panel_distance", 1.0f);
+    s->blackVoid = false;
+    s->distanceScale = 0.0f;
     s->distanceEnabled = s->distanceScale != 1.0f;
     s->distanceIndex = readDistanceIndex(cfg);
     readEyeRenderSize(cfg, s);
@@ -7184,7 +7184,7 @@ void vScreenFrameBoundary() {
                     "eye-draw count, which is what keeps the black void "
                     "fed -- but the panel distance fix can now "
                     "match a draw INTO the panel and put it at the wrong distance. If the "
-                    "panel sits wrong, set fix.vscreen_res_width to a width your eye "
+                    "panel sits wrong, set vscreen_res_width to a width your eye "
                     "textures are not: 2880 is a safe pick at any headset resolution, "
                     "and 1920 turns the resolution fix off entirely.",
                     w, h);
@@ -7283,7 +7283,7 @@ void vScreenFrameBoundary() {
             // list actually supports; see vr_runtime.h.
             snprintf(adviceBuf, sizeof(adviceBuf),
                      "If one of those sizes is your eye texture, that is the collision -- change "
-                     "fix.vscreen_res_width (2880 is safe, 1920 is off). If none "
+                     "vscreen_res_width (2880 is safe, 1920 is off). If none "
                      "of them is, this side is guessing at your eye textures because the openvr "
                      "half has published nothing: %s. The next line says what to do about it.",
                      vrRuntimeShortWhy());
@@ -7292,7 +7292,7 @@ void vScreenFrameBoundary() {
         } else {
             advice =
                 "If one of those sizes is your eye texture, that is the "
-                "collision -- change fix.vscreen_res_width (2880 "
+                "collision -- change vscreen_res_width (2880 "
                 "is safe, 1920 is off). If none of them matches the "
                 "published size either, something between the game and the "
                 "headset is resizing the image -- an upscaler's input "
@@ -7369,7 +7369,7 @@ void vScreenFrameBoundary() {
                 "feeds the black void, the "
                 "RemLok lines and the loading hologram -- all of "
                 "them inert until this line. If something now lands on the wrong pass, "
-                "set advanced.eye_render_size = off under [advanced] in %s and "
+                "set eye_render_size = off under [advanced] in %s and "
                 "report this log.",
                 s->renderW, s->renderH, s->eyeW, s->eyeH, pct, best, s->eyeDrawsMax,
                 Config::get().iniName());
@@ -7814,8 +7814,8 @@ void installVScreenFixes(ID3D11Device* device, HookMode mode) {
     if (!device || g_state || g_transportSelected) return;
 
     Config& cfg = Config::get();
-    const bool wantVoid = cfg.getBool("fix.black_void", true);
-    const float scale = cfg.getFloat("fix.panel_distance", 1.0f);
+    const bool wantVoid = false;
+    const float scale = 0.0f;
     // Install the hooks whenever EITHER fix could be wanted now or later. Both
     // are documented as changeable while the game runs, and a hook that was
     // never installed cannot be switched on by editing a file -- so returning
@@ -7828,8 +7828,8 @@ void installVScreenFixes(ID3D11Device* device, HookMode mode) {
     // the two panel fixes meant that turning both off, with panel_hooks_always =
     // 0, silently took the flash fix with them: armed in the log, then nothing.
     if (!wantVoid && scale == 1.0f && !glitchFrameWantsHooks() &&
-        !cfg.getBool("advanced.app_gpu_timing", false) &&
-        !cfg.getBool("advanced.panel_hooks_always", true)) {
+        !false &&
+        !false) {
         // The optional fixes are deliberately dormant, but native discovery
         // still needs the exact immediate-context transport. It has its own
         // one-shot install and does not create State, configure a fix, or bind
@@ -7852,7 +7852,7 @@ void installVScreenFixes(ID3D11Device* device, HookMode mode) {
     // The measured owner path supplies the canonical context and actual OS
     // thread. Timing failure never prevents installing the rendering fixes.
     gpuTimingBind(device, ctx);
-    gpuFrameBind(device, ctx, cfg.getBool("advanced.app_gpu_timing", false));
+    gpuFrameBind(device, ctx, false);
 
     g_state = new State();
     g_state->installMs = stampMs();
@@ -7928,7 +7928,7 @@ void installVScreenFixes(ID3D11Device* device, HookMode mode) {
         Log::get().note(
             "vScreen: the context hook could NOT take the mode it was given, so "
             "it is patching the shared table in place instead. If "
-            "advanced.context_hook_mode asked for private or live, this session "
+            "context_hook_mode asked for private or live, this session "
             "is not testing it.");
     }
     // And who implements this context, so reclaim can take a slot back from
@@ -8097,18 +8097,18 @@ void installVScreenFixes(ID3D11Device* device, HookMode mode) {
     // any reason to write it.
     {
         const int probeSlot =
-            cfg.getIntInRange("advanced.vtable_writer_probe", 0, 0, 511);
+            0;
         if (probeSlot > 0 && s.hook.mode() == HookMode::InPlace) {
             vtableWatchSlot(s.hook.originalVTable(),
                             static_cast<size_t>(probeSlot),
                             s.hook.executablePrefix(), "vScreen context");
         } else if (probeSlot > 0) {
             Log::get().note(
-                "advanced.vtable_writer_probe asked to watch slot %d, but this "
+                "vtable_writer_probe asked to watch slot %d, but this "
                 "context is hooked by a private vtable, where THIS hook's table "
                 "is the exposure hook's private buffer rather than the one the "
                 "runtime writes. Set context_hook_mode = shared to use the "
-                "probe, or advanced.vtable_flip_timeline = 1, which arms on the "
+                "probe, or vtable_flip_timeline = 1, which arms on the "
                 "runtime's own table in every mode.",
                 probeSlot);
         }
