@@ -73,11 +73,11 @@ inline bool sameDrawRecord(const FlatRuntimeDraw& a, const FlatRuntimeDraw& b) {
     // The members' bytes only: a memcmp of the whole struct also compared its padding, which no copy is bound to carry (it flipped this
     // check when unrelated code changed, 2026-11-12: byte 479 of 480, after the last bool). Two runs of members, then nothing but padding.
     constexpr size_t headEnd = offsetof(FlatRuntimeDraw, effectiveStencilWrite) + sizeof(bool);
-    constexpr size_t tailBegin = offsetof(FlatRuntimeDraw, firstPersonCohort), tailEnd = offsetof(FlatRuntimeDraw, poolFamilyVs) + sizeof(bool);
+    constexpr size_t tailBegin = offsetof(FlatRuntimeDraw, firstPersonCohort), tailEnd = offsetof(FlatRuntimeDraw, knownNotB1Unread) + sizeof(bool);
     static_assert(offsetof(FlatRuntimeDraw, instances) >= headEnd && offsetof(FlatRuntimeDraw, instances) - headEnd < alignof(uint32_t),
                   "only padding between the head's last member and instances");
     static_assert(tailBegin == offsetof(FlatRuntimeDraw, instances) + sizeof(uint32_t), "the tail starts right after instances");
-    static_assert(sizeof(FlatRuntimeDraw) - tailEnd < alignof(FlatRuntimeDraw), "nothing but padding after poolFamilyVs: a new member must be compared here");
+    static_assert(sizeof(FlatRuntimeDraw) - tailEnd < alignof(FlatRuntimeDraw), "nothing but padding after knownNotB1Unread: a new member must be compared here");
     const unsigned char* px = reinterpret_cast<const unsigned char*>(&x);
     const unsigned char* py = reinterpret_cast<const unsigned char*>(&y);
     return std::memcmp(px, py, headEnd) == 0 && x.instances == y.instances && std::memcmp(px + tailBegin, py + tailBegin, tailEnd - tailBegin) == 0;
@@ -474,7 +474,7 @@ inline int flatOffscreenTests() {
                 {&keyBody, "now.b1 = bindingGet(BindSlot::VsCb1);", 1, "the constant buffer at b1"},
                 {&keyBody, "now.viewportCount = s.viewportCount;", 1, "the viewport count"},
                 {&keyBody, "std::memcpy(now.viewport, &s.viewport, sizeof(now.viewport));", 1, "and the viewport"},
-                {&keyBody, "rows = s.cameras.probe(now.b1, bindingGeneration(BindSlot::VsCb1), s.prefix.frame);", 1, "the camera rows come from the table's probe, as in the constructor"},
+                {&keyBody, "rows = s.cameras.probeHeld(now.b1, bindingGeneration(BindSlot::VsCb1), s.prefix.frame);", 1, "the camera rows come from the table's probe, as in the constructor"},
                 {&keyBody, "now.cameraHash = rows->have ? rows->hash : 0; now.writeEpoch = rows->have ? rows->epoch : 0; now.writeSeq = rows->have ? rows->sequence : 0;", 1, "with their hash and write provenance"},
                 // The fast path's steps.
                 {&tryBody, "s.drawVs = k.vs; s.drawPs = k.ps;", 1, "the current draw's identities are stored"},
@@ -518,7 +518,7 @@ inline int flatOffscreenTests() {
                        "O5: the fast path asks, then restores, reduces, observes, records the trace and notes the UI layer, in the slow path's order");
                 const size_t sReduce = at(ctor, "flatRuntimeObserve(s.prefix, d)"), sDetect = at(ctor, "flatHdrObserveDraw(s.hdr, k, s.prefix.sequence"),
                              sTrace = at(ctor, "flatTraceRecord(s.traceRing, d,"), sNote = at(ctor, "flatUiLayerNoteSceneDraw(ctx, count, instances, kind)"),
-                             sSubst = at(ctor, "if (!d.supported) flatRuntimeSubstitution(context, FlatSubstEvent::kOtherDraw);");
+                             sSubst = at(ctor, "if (!d.supported && !pairFact.motionKeyed) flatRuntimeSubstitution(context, FlatSubstEvent::kOtherDraw);");
                 expect(sSubst < sReduce && sReduce < sDetect && sDetect < sTrace && sTrace < sNote && sSubst != std::string::npos && sNote != std::string::npos,
                        "O5: and the constructor does the same five things in that order");
             }
@@ -604,7 +604,7 @@ inline int flatOffscreenTests() {
             expect(countOf(ctor, "s.foregroundDomainFrame!=s.prefix.frame") >= 1, "O5: gate: the foreground domain's once-a-frame reset is keyed on the frame");
             expect(countOf(ctor, "const bool diagnostics = flatTemporalNeedsOriginalState() || s.drawCapture.active() || s.drawPackets.armed();") == 1,
                    "O5: gate: the constructor's diagnostics definition is the one the live field repeats");
-            expect(countOf(ctor, "if (!d.supported) flatRuntimeSubstitution(context, FlatSubstEvent::kOtherDraw);") == 1,
+            expect(countOf(ctor, "if (!d.supported && !pairFact.motionKeyed) flatRuntimeSubstitution(context, FlatSubstEvent::kOtherDraw);") == 1,
                    "O5: gate: a draw that is not supported sees the game's state");
         }
     }
