@@ -75,7 +75,7 @@
 #include "vscreen.h"        // vScreenRenderBelowEye: Elite's Supersampling below 1, from the sizes
 #include "concourse_pane.h"     // concoursePaneTakeToast: the concourse window mode's toast (TEMPORARY, docs\concourse-cull-2026-11-05.md)
 #include "hdr_output.h"         // hdrOutputOn: whether HDR is running, for the HDR white rows
-#include "hdr_output_rules.h"   // the peak bump (peakBumpNits) and the nits ranges
+#include "hdr_output_rules.h"   // the peak tracking (peakTrackNits) and the nits ranges
 #include "xess_fg.h"            // ed-metalfx stub: frame generation is always off (no XeSS in this fork)
 #include "mode_watch.h"         // modeWatchNoticeDue: the 3D mode watch's toast, once per commit
 #include "vscreen_res.h"
@@ -3622,16 +3622,32 @@ void enqueueChange(WriteJob& job, bool held = false) {
     else enqueueWrite(job);
 }
 
-// F8's peak bump (2026-11-30, hdrrules::peakBumpNits): a scene white written above what a fixed HDR peak allows (1.25 x scene white) moves the
-// peak up too, to the next of its row's choices that runs as chosen, so the row never stays on a value that is not the one running. Auto
-// stays Auto. An auto scene white is what Auto gives now. Only the menu's own scene white writes do this: a live auto white that rises
-// with macOS's brightness writes nothing (the peak row shows the floor it runs at).
-void bumpHdrPeakForScene(int sceneDef, const std::string& sceneValue) {
+// F8's peak tracking (2026-11-30, hdrrules::peakTrackNits): a fixed HDR peak follows the scene white the menu writes. Raised past what the
+// peak allows (1.25 x scene white), the peak moves up to the next of its row's choices that runs as chosen; lowered again, it comes back
+// down, never below the peak the player picked. The pick is remembered for the session (g_peakPick): the peak row's own writes set it, and
+// a peak that changed some other way (the file edited, a reload) is taken as the new pick. Auto stays Auto. An auto scene white is what
+// Auto gives now. Only the menu's own scene white writes do this: a live auto white rising with macOS's brightness writes nothing (the
+// peak row shows the floor it runs at).
+std::string g_peakPick;       // the peak the player picked, as the file holds it ("" until first seen)
+std::string g_peakWritten;    // the last peak this tracking wrote, so a change from elsewhere is told from ours
+
+int hdrPeakDef() {
+    for (int i = 0; i < kRowDefCount; ++i)
+        if (strcmp(kMenuRows[i].section, "advanced") == 0 && strcmp(kMenuRows[i].key, "hdr_peak_nits") == 0) return i;
+    return -1;
+}
+
+void notePeakPick(int defIndex, const std::string& value) {
+    if (defIndex >= 0 && defIndex == hdrPeakDef()) {
+        g_peakPick = value;
+        g_peakWritten.clear();
+    }
+}
+
+void trackHdrPeakForScene(int sceneDef, const std::string& sceneValue) {
     const MenuRowDef& sd = kMenuRows[sceneDef];
     if (strcmp(sd.section, "advanced") != 0 || strcmp(sd.key, "hdr_scene_nits") != 0) return;
-    int peakDef = -1;
-    for (int i = 0; i < kRowDefCount; ++i)
-        if (strcmp(kMenuRows[i].section, "advanced") == 0 && strcmp(kMenuRows[i].key, "hdr_peak_nits") == 0) peakDef = i;
+    const int peakDef = hdrPeakDef();
     if (peakDef < 0) return;
     float scene = 0.0f;
     if (sceneValue.empty() || _stricmp(sceneValue.c_str(), "auto") == 0) {
@@ -3640,7 +3656,13 @@ void bumpHdrPeakForScene(int sceneDef, const std::string& sceneValue) {
         scene = hdrrules::clampNits(static_cast<float>(atof(sceneValue.c_str())), hdrrules::kMinWhiteNits, hdrrules::kMaxWhiteNits);
     }
     const std::string& peakValue = g_rows[peakDef].value;
-    if (peakValue.empty() || _stricmp(peakValue.c_str(), "auto") == 0) return;
+    if (g_peakPick.empty() || (peakValue != g_peakPick && peakValue != g_peakWritten)) {
+        g_peakPick = peakValue;   // first sight, or changed outside the menu: what the file holds is the pick
+        g_peakWritten.clear();
+    }
+    const auto nitsOf = [](const std::string& v) {
+        return v.empty() || _stricmp(v.c_str(), "auto") == 0 ? 0.0f : static_cast<float>(atof(v.c_str()));
+    };
     std::vector<float> choices;
     std::string packed(kMenuRows[peakDef].choices);
     for (size_t pos = 0; pos <= packed.size();) {
@@ -3650,12 +3672,13 @@ void bumpHdrPeakForScene(int sceneDef, const std::string& sceneValue) {
         if (v > 0.0f) choices.push_back(v);
         pos = bar + 1;
     }
-    const float to = hdrrules::peakBumpNits(static_cast<float>(atof(peakValue.c_str())), scene, choices.data(), static_cast<int>(choices.size()));
+    const float to = hdrrules::peakTrackNits(nitsOf(g_peakPick), nitsOf(peakValue), scene, choices.data(), static_cast<int>(choices.size()));
     if (to <= 0.0f) return;
     char text[24];
     snprintf(text, sizeof text, "%.0f", to);
-    Log::get().note("menu: HDR scene white %.0f leaves the peak %s below its floor %.0f (1.25 x scene white): the peak moves to %s",
-                    scene, peakValue.c_str(), hdrrules::peakFloorNits(scene), text);
+    Log::get().note("menu: HDR scene white %.0f (peak floor %.0f): the peak moves %s -> %s (picked %s)", scene,
+                    hdrrules::peakFloorNits(scene), peakValue.c_str(), text, g_peakPick.c_str());
+    g_peakWritten = text;
     WriteJob job;
     job.def = peakDef;
     job.dotted = dottedOf(kMenuRows[peakDef]);
@@ -3669,7 +3692,8 @@ void applyChange(int defIndex, const std::string& fileValue, bool held = false) 
     job.dotted = dottedOf(kMenuRows[defIndex]);
     job.value = fileValue;
     enqueueChange(job, held);
-    bumpHdrPeakForScene(defIndex, fileValue);
+    notePeakPick(defIndex, fileValue);
+    trackHdrPeakForScene(defIndex, fileValue);
 }
 
 // What one per-headset write needs to know about the row it is changing: the

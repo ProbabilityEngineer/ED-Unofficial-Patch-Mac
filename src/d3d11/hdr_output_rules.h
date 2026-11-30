@@ -323,6 +323,16 @@ inline float peakBumpNits(float peak, float scene, const float* choices, int cou
     return up < floorNits ? up + 1.0f : up;
 }
 
+// The peak F8 should hold at this scene white (2026-11-30): the peak the player picked, raised to the next choice that runs as chosen when
+// the scene white needs it (peakBumpNits). So a raised scene white moves the peak up, a lowered one brings it back down, never below the
+// pick. 0 when nothing is to be written: the pick is auto (0 or less), or the current peak (`current`, 0 for auto) is already that value.
+inline float peakTrackNits(float picked, float current, float scene, const float* choices, int count) {
+    if (picked <= 0.0f || current <= 0.0f) return 0.0f;
+    const float bumped = peakBumpNits(picked, scene, choices, count);
+    const float want = bumped > 0.0f ? bumped : picked;
+    return want > current + 0.5f || want < current - 0.5f ? want : 0.0f;
+}
+
 // iniScene/iniUi/iniPeak are the configured values, 0 (or less) meaning
 // "not set". displayPeak is DXGI_OUTPUT_DESC1::MaxLuminance, 0 when it could
 // not be read. A configured peak wins; otherwise the display's report is used

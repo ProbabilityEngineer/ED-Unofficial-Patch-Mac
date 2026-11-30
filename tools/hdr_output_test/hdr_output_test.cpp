@@ -318,6 +318,14 @@ void theAutoWhite() {
     check(rules::peakBumpNits(400.0f, 283.0f * 1.5f, row, rowN) == 600.0f, "the floor 530.6 takes 600, the smallest choice above it");
     check(rules::peakBumpNits(1600.0f, 2000.0f, row, rowN) == 2500.0f, "past the row's last choice the floor itself is written");
     check(rules::peakBumpNits(300.0f, 801.0f, nullptr, 0) == 1002.0f, "the floor is rounded up, never down below it");
+    // The remembered pick (peakTrackNits): up with scene white, back down with it, never below the pick.
+    check(rules::peakTrackNits(450.0f, 450.0f, 400.0f, row, rowN) == 500.0f, "a 450 pick goes to 500 at scene white 400");
+    check(rules::peakTrackNits(450.0f, 500.0f, 300.0f, row, rowN) == 450.0f, "scene white back to 300 returns the peak to the 450 pick");
+    check(rules::peakTrackNits(450.0f, 500.0f, 380.0f, row, rowN) == 0.0f, "at scene white 380 (floor 475) 500 is still the next: nothing written");
+    check(rules::peakTrackNits(450.0f, 600.0f, 400.0f, row, rowN) == 500.0f, "from a higher bump it comes down only to what the floor needs");
+    check(rules::peakTrackNits(1000.0f, 1000.0f, 250.0f, row, rowN) == 0.0f, "a high pick is never pulled down by a lower scene white");
+    check(rules::peakTrackNits(0.0f, 500.0f, 300.0f, row, rowN) == 0.0f && rules::peakTrackNits(450.0f, 0.0f, 400.0f, row, rowN) == 0.0f,
+          "an auto pick or an auto peak writes nothing");
 }
 
 // advanced.hdr_widen: "all" or a candidate list. A list that parses to
