@@ -1251,13 +1251,13 @@ std::vector<ChoiceItem> choicesOf(const MenuRowDef& d) {
             char text[48];
             snprintf(text, sizeof text, "Auto (%.0f)", a);
             // The peak's Auto runs at the display's peak or 1.25 x the scene white in use, whichever is higher (2026-11-30): the label says
-            // the one running, as the calibration boxes' mark does, with the display's own beside it when it is the floor ("Auto 500
-            // (disp 418)"). From the scene white, not the peak in use, which lags the menu's own write by a frame.
+            // the one running, as the calibration boxes' mark does ("Auto 500"; "(disp 418)" beside it did not fit the row). From the
+            // scene white, not the peak in use, which lags the menu's own write by a frame.
             float liveScene = 0.0f, liveUi = 0.0f, livePeak = 0.0f;
             if (strcmp(d.key, "hdr_peak_nits") == 0 && hdrOutputLiveNits(&liveScene, &liveUi, &livePeak) &&
                 hdrrules::peakFloorNits(liveScene) > peak + 0.5f) {
                 a = hdrrules::peakFloorNits(liveScene);
-                snprintf(text, sizeof text, "Auto %.0f (disp %.0f)", a, peak);
+                snprintf(text, sizeof text, "Auto %.0f", a);
             }
             item.label = text;
             out.erase(out.begin() + static_cast<std::ptrdiff_t>(autoAt));
