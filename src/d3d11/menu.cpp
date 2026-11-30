@@ -75,6 +75,7 @@
 #include "vscreen.h"        // vScreenRenderBelowEye: Elite's Supersampling below 1, from the sizes
 #include "concourse_pane.h"     // concoursePaneTakeToast: the concourse window mode's toast (TEMPORARY, docs\concourse-cull-2026-11-05.md)
 #include "hdr_output.h"         // hdrOutputOn: whether HDR is running, for the HDR white rows
+#include "hdr_output_rules.h"   // the peak bump (peakBumpNits) and the nits ranges
 #include "xess_fg.h"            // ed-metalfx stub: frame generation is always off (no XeSS in this fork)
 #include "mode_watch.h"         // modeWatchNoticeDue: the 3D mode watch's toast, once per commit
 #include "vscreen_res.h"
@@ -1330,7 +1331,16 @@ std::string displayValue(const MenuRowDef& d, const std::string& v) {
                 if (strcmp(d.key, "hdr_peak_nits") == 0 && hdrOutputLiveNits(&scene, &ui, &peak)) {
                     const float asked = static_cast<float>(atof(v.c_str()));
                     const float floorNits = scene * 1.25f;
-                    if (asked > 0.0f && asked + 0.5f < floorNits) {
+                    const float shown = asked > 0.0f && asked + 0.5f < floorNits ? floorNits : asked;
+                    // A fixed peak above what the display reports (2026-11-30): "500 (disp 418)", so the clipping above the display's peak is
+                    // seen coming. Auto never is (it is the display's peak or the floor).
+                    float autoWhite = 0.0f, dispPeak = 0.0f;
+                    if (shown > 0.0f && hdrOutputAutoNits(&autoWhite, &dispPeak) && shown > dispPeak + 0.5f) {
+                        char text[48];
+                        snprintf(text, sizeof text, "%.0f (disp %.0f)", shown, dispPeak);
+                        return text;
+                    }
+                    if (shown != asked) {
                         char text[48];
                         snprintf(text, sizeof text, "%.0f nits", floorNits);
                         return text;
@@ -3612,12 +3622,54 @@ void enqueueChange(WriteJob& job, bool held = false) {
     else enqueueWrite(job);
 }
 
+// F8's peak bump (2026-11-30, hdrrules::peakBumpNits): a scene white written above what a fixed HDR peak allows (1.25 x scene white) moves the
+// peak up too, to the next of its row's choices that runs as chosen, so the row never stays on a value that is not the one running. Auto
+// stays Auto. An auto scene white is what Auto gives now. Only the menu's own scene white writes do this: a live auto white that rises
+// with macOS's brightness writes nothing (the peak row shows the floor it runs at).
+void bumpHdrPeakForScene(int sceneDef, const std::string& sceneValue) {
+    const MenuRowDef& sd = kMenuRows[sceneDef];
+    if (strcmp(sd.section, "advanced") != 0 || strcmp(sd.key, "hdr_scene_nits") != 0) return;
+    int peakDef = -1;
+    for (int i = 0; i < kRowDefCount; ++i)
+        if (strcmp(kMenuRows[i].section, "advanced") == 0 && strcmp(kMenuRows[i].key, "hdr_peak_nits") == 0) peakDef = i;
+    if (peakDef < 0) return;
+    float scene = 0.0f;
+    if (sceneValue.empty() || _stricmp(sceneValue.c_str(), "auto") == 0) {
+        if (!hdrOutputAutoNits(&scene, nullptr)) return;
+    } else {
+        scene = hdrrules::clampNits(static_cast<float>(atof(sceneValue.c_str())), hdrrules::kMinWhiteNits, hdrrules::kMaxWhiteNits);
+    }
+    const std::string& peakValue = g_rows[peakDef].value;
+    if (peakValue.empty() || _stricmp(peakValue.c_str(), "auto") == 0) return;
+    std::vector<float> choices;
+    std::string packed(kMenuRows[peakDef].choices);
+    for (size_t pos = 0; pos <= packed.size();) {
+        size_t bar = packed.find('|', pos);
+        if (bar == std::string::npos) bar = packed.size();
+        const float v = static_cast<float>(atof(packed.substr(pos, bar - pos).c_str()));
+        if (v > 0.0f) choices.push_back(v);
+        pos = bar + 1;
+    }
+    const float to = hdrrules::peakBumpNits(static_cast<float>(atof(peakValue.c_str())), scene, choices.data(), static_cast<int>(choices.size()));
+    if (to <= 0.0f) return;
+    char text[24];
+    snprintf(text, sizeof text, "%.0f", to);
+    Log::get().note("menu: HDR scene white %.0f leaves the peak %s below its floor %.0f (1.25 x scene white): the peak moves to %s",
+                    scene, peakValue.c_str(), hdrrules::peakFloorNits(scene), text);
+    WriteJob job;
+    job.def = peakDef;
+    job.dotted = dottedOf(kMenuRows[peakDef]);
+    job.value = text;
+    enqueueChange(job);
+}
+
 void applyChange(int defIndex, const std::string& fileValue, bool held = false) {
     WriteJob job;
     job.def = defIndex;
     job.dotted = dottedOf(kMenuRows[defIndex]);
     job.value = fileValue;
     enqueueChange(job, held);
+    bumpHdrPeakForScene(defIndex, fileValue);
 }
 
 // What one per-headset write needs to know about the row it is changing: the

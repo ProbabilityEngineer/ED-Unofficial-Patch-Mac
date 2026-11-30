@@ -306,6 +306,23 @@ constexpr float kMinPeakOverScene = 1.25f;
 
 inline float clampNits(float v, float lo, float hi) { return v < lo ? lo : (v > hi ? hi : v); }
 
+// The lowest peak that runs as chosen at this scene white (a lower one runs as this).
+inline float peakFloorNits(float scene) { return scene * kMinPeakOverScene; }
+
+// F8's peak bump (2026-11-30): a scene white raised past a fixed peak's floor moves the peak up with it, to the smallest of the row's
+// choices (in nits, any order) that runs as chosen, or the floor rounded up when no choice is that high. 0 when the peak needs no bump:
+// it is auto (0 or less) or already at or above the floor.
+inline float peakBumpNits(float peak, float scene, const float* choices, int count) {
+    const float floorNits = peakFloorNits(scene);
+    if (peak <= 0.0f || peak + 0.5f >= floorNits) return 0.0f;
+    float best = 0.0f;
+    for (int i = 0; i < count; ++i)
+        if (choices[i] + 0.5f >= floorNits && (best == 0.0f || choices[i] < best)) best = choices[i];
+    if (best > 0.0f) return best;
+    const float up = static_cast<float>(static_cast<int>(floorNits));
+    return up < floorNits ? up + 1.0f : up;
+}
+
 // iniScene/iniUi/iniPeak are the configured values, 0 (or less) meaning
 // "not set". displayPeak is DXGI_OUTPUT_DESC1::MaxLuminance, 0 when it could
 // not be read. A configured peak wins; otherwise the display's report is used
