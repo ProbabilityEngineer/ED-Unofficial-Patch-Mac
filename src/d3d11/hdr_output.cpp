@@ -698,7 +698,63 @@ bool ensureProbe(unsigned side) {
     return true;
 }
 
-// The samples copied last, once the GPU has them: each column sorted on its own, and what it means on the screen.
+// The probe's figures for one column of samples, in the box's own order (row by row): percentiles of the light, and the fine detail
+// in the brighter half of the box, as the step in stops between each pixel and its right and lower neighbours where both are at least
+// the box's median. A smooth glow steps little from pixel to pixel; grille lines step a lot. So a detail that SDR keeps and HDR loses
+// shows as a larger step in SDR's column than in HDR's, whatever the glow does.
+struct ProbeStats {
+    float pct[8] = {};
+    float stepMean = 0.0f, stepP90 = 0.0f;
+    size_t pairs = 0;
+};
+
+ProbeStats probeStats(const std::vector<float>& grid, unsigned side) {
+    ProbeStats st;
+    const size_t n = size_t(side) * side;
+    if (!n || grid.size() < n) return st;
+    std::vector<float> sorted(grid.begin(), grid.begin() + n);
+    std::sort(sorted.begin(), sorted.end());
+    static const float kPct[8] = {0.01f, 0.10f, 0.25f, 0.50f, 0.75f, 0.90f, 0.99f, 1.0f};
+    for (int i = 0; i < 8; ++i) st.pct[i] = sorted[std::min(n - 1, size_t(kPct[i] * float(n - 1) + 0.5f))];
+    const float floor = std::max(st.pct[3], 0.02f);
+    std::vector<float> steps;
+    steps.reserve(2 * n);
+    auto pair = [&](float a, float b) {
+        if (a >= floor && b >= floor) steps.push_back(std::fabs(std::log2(a / b)));
+    };
+    for (unsigned y = 0; y < side; ++y)
+        for (unsigned x = 0; x < side; ++x) {
+            const float v = grid[size_t(y) * side + x];
+            if (x + 1 < side) pair(v, grid[size_t(y) * side + x + 1]);
+            if (y + 1 < side) pair(v, grid[size_t(y + 1) * side + x]);
+        }
+    st.pairs = steps.size();
+    if (!steps.empty()) {
+        double sum = 0.0;
+        for (float s : steps) sum += s;
+        st.stepMean = float(sum / double(steps.size()));
+        std::sort(steps.begin(), steps.end());
+        st.stepP90 = steps[std::min(steps.size() - 1, size_t(0.9f * float(steps.size() - 1) + 0.5f))];
+    }
+    return st;
+}
+
+std::string probeColumn(const char* name, const ProbeStats& st) {
+    static const char* const kName[8] = {"p1", "p10", "p25", "p50", "p75", "p90", "p99", "max"};
+    std::string out = name;
+    out += ":";
+    char b[96];
+    for (int i = 0; i < 8; ++i) {
+        std::snprintf(b, sizeof b, " %s %.3f", kName[i], st.pct[i]);
+        out += b;
+    }
+    std::snprintf(b, sizeof b, "; spread p90/p10 %.2f stops; fine detail %.3f mean, %.3f p90 stops (%zu pairs)",
+                  st.pct[1] > 1e-6f ? std::log2(st.pct[5] / st.pct[1]) : 99.0f, st.stepMean, st.stepP90, st.pairs);
+    out += b;
+    return out;
+}
+
+// The samples copied last, once the GPU has them, as light relative to SDR white in each of the three columns.
 void logProbe(ID3D11DeviceContext* context) {
     if (!g.probe.pending || !g.probe.stage) return;
     D3D11_MAPPED_SUBRESOURCE m = {};
@@ -706,43 +762,191 @@ void logProbe(ID3D11DeviceContext* context) {
     if (hr == DXGI_ERROR_WAS_STILL_DRAWING) return;
     g.probe.pending = false;
     if (FAILED(hr) || !m.pData) return;
-    const size_t n = size_t(g.probe.side) * g.probe.side;
-    std::vector<float> game(n), sdr(n), other(n);
-    const float* f = static_cast<const float*>(m.pData);
-    for (size_t i = 0; i < n; ++i) { game[i] = f[i * 4]; sdr[i] = f[i * 4 + 1]; other[i] = f[i * 4 + 2]; }
-    context->Unmap(g.probe.stage, 0);
-    std::sort(game.begin(), game.end());
-    std::sort(sdr.begin(), sdr.end());
-    std::sort(other.begin(), other.end());
     const auto& p = g.probe;
+    const size_t n = size_t(p.side) * p.side;
     // Light relative to SDR white, as the screen has it: DXMT's EETF when it maps the display, else as ED-UP wrote it (its knee
     // already fitted it); DXMT's EDR scale then puts SDR white at macOS's SDR white, so the ratio is what the eye compares.
+    const float white = p.sdrWhite > 1.0f ? p.sdrWhite : 1.0f;
     auto shown = [&](float nits) {
-        const float v = p.mapped ? hdrrules::dxmtShownNits(nits, p.contentPeak, p.displayPeak, p.scene) : nits;
-        return v / (p.sdrWhite > 1.0f ? p.sdrWhite : 1.0f);
+        return (p.mapped ? hdrrules::dxmtShownNits(nits, p.contentPeak, p.displayPeak, p.scene) : nits) / white;
     };
-    static const float kPct[8] = {0.01f, 0.10f, 0.25f, 0.50f, 0.75f, 0.90f, 0.99f, 1.0f};
-    static const char* const kName[8] = {"p1", "p10", "p25", "p50", "p75", "p90", "p99", "max"};
-    std::string cols;
-    float h[8], s[8], o[8];
-    for (int i = 0; i < 8; ++i) {
-        const size_t at = std::min(n - 1, size_t(kPct[i] * float(n - 1) + 0.5f));
-        h[i] = shown(game[at]);
-        s[i] = sdr[at];
-        o[i] = shown(other[at]);
-        char b[160];
-        std::snprintf(b, sizeof b, "%s %.0f nits -> %.3f | %.3f | %.3f; ", kName[i], game[at], h[i], s[i], o[i]);
-        cols += b;
+    std::vector<float> game(n), hdr(n), sdr(n), other(n);
+    const float* f = static_cast<const float*>(m.pData);
+    for (size_t i = 0; i < n; ++i) {
+        game[i] = f[i * 4];
+        hdr[i] = shown(f[i * 4]);
+        sdr[i] = f[i * 4 + 1];
+        other[i] = shown(f[i * 4 + 2]);
     }
-    auto stops = [](float hi, float lo) { return lo > 1e-6f ? std::log2(hi / lo) : 99.0f; };
-    Log::get().note("hdr probe: %ux%u px at the centre; scene white %.0f, SDR white %.0f, display peak %.0f, %s, highlights from %s. "
-                    "Brightest channel, each column sorted on its own: ED-UP nits -> relative to SDR white in HDR as shown | in SDR "
-                    "(Elite's curve) | in HDR from %s: %sspread p90/p10 %.2f | %.2f | %.2f stops, p99/p75 %.2f | %.2f | %.2f stops",
+    context->Unmap(g.probe.stage, 0);
+    std::vector<float> nits = game;
+    std::sort(nits.begin(), nits.end());
+    Log::get().note("hdr probe: HDR on, %ux%u px at the centre; scene white %.0f, SDR white %.0f, display peak %.0f, %s, highlights from "
+                    "%s; ED-UP's nits p10 %.0f p50 %.0f p90 %.0f. Brightest channel relative to SDR white, each column on its own. %s | %s | %s",
                     p.side, p.side, p.scene, p.sdrWhite, p.displayPeak,
-                    p.mapped ? "DXMT maps the display" : "ED-UP's knee fits the display",
-                    p.late ? "60% white" : "mid grey", p.late ? "mid grey" : "60% white", cols.c_str(),
-                    stops(h[5], h[1]), stops(s[5], s[1]), stops(o[5], o[1]), stops(h[6], h[4]), stops(s[6], s[4]), stops(o[6], o[4]));
+                    p.mapped ? "DXMT maps the display" : "ED-UP's knee fits the display", p.late ? "60% white" : "mid grey",
+                    nits[n / 10], nits[n / 2], nits[std::min(n - 1, n * 9 / 10)],
+                    probeColumn("HDR as shown", probeStats(hdr, p.side)).c_str(),
+                    probeColumn("SDR rebuilt (Elite's curve; approximate)", probeStats(sdr, p.side)).c_str(),
+                    probeColumn(p.late ? "HDR from mid grey" : "HDR from 60% white", probeStats(other, p.side)).c_str());
 }
+
+// ---- the probe with HDR output off (2026-12-01) ----
+// advanced.hdr_calibration = probe while fix.hdr is off: the same centre box, read from the game's own SDR backbuffer by a copy (no
+// shader: the SDR backbuffer need not take a UAV), decoded with the sRGB curve as macOS shows it, and logged with the same figures,
+// so HDR can be compared with real SDR rather than with SDR rebuilt from the HDR picture. The corner marks are copies of a small
+// white texture.
+struct SdrProbe {
+    uint32_t cfgGeneration = ~0u;
+    bool on = false;
+    bool failed = false;
+    bool noted = false;
+    unsigned side = 0, thick = 0, arm = 0;
+    DXGI_FORMAT format = DXGI_FORMAT_UNKNOWN;
+    ID3D11Texture2D* stage = nullptr;
+    ID3D11Texture2D* markH = nullptr;   // arm x thick, white
+    ID3D11Texture2D* markV = nullptr;   // thick x arm, white
+    bool pending = false;
+    uint64_t lastMs = 0;
+} g_sdrProbe;
+
+void releaseSdrProbe() {
+    SdrProbe& s = g_sdrProbe;
+    if (s.stage) { s.stage->Release(); s.stage = nullptr; }
+    if (s.markH) { s.markH->Release(); s.markH = nullptr; }
+    if (s.markV) { s.markV->Release(); s.markV = nullptr; }
+    s.side = 0;
+    s.pending = false;
+}
+
+// 8-bit RGBA or BGRA, or 10-bit RGB: the formats an SDR swapchain has. All bits set is white in each.
+bool sdrProbeFormat(DXGI_FORMAT f) {
+    return f == DXGI_FORMAT_R8G8B8A8_UNORM || f == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB || f == DXGI_FORMAT_B8G8R8A8_UNORM ||
+           f == DXGI_FORMAT_B8G8R8A8_UNORM_SRGB || f == DXGI_FORMAT_R10G10B10A2_UNORM;
+}
+
+float srgbToLinear(float v) { return v <= 0.04045f ? v / 12.92f : std::pow((v + 0.055f) / 1.055f, 2.4f); }
+
+}  // namespace
+
+void hdrOutputSdrProbe(IDXGISwapChain* swapChain, ID3D11DeviceContext* context) {
+    SdrProbe& s = g_sdrProbe;
+    const Config& cfg = Config::get();
+    if (cfg.generation() != s.cfgGeneration) {
+        s.cfgGeneration = cfg.generation();
+        const bool on = calibrationModeOf(cfg) == 3;
+        if (on != s.on) {
+            s.on = on;
+            Log::get().note("hdr probe: %s with HDR output off (advanced.hdr_calibration%s)", on ? "on" : "off",
+                            on ? " = probe: the centre box of the game's SDR picture, logged every second" : "");
+            if (!on) releaseSdrProbe();
+        }
+    }
+    if (!s.on || s.failed || !swapChain || !context) return;
+    ID3D11Texture2D* back = nullptr;
+    if (FAILED(swapChain->GetBuffer(0, __uuidof(ID3D11Texture2D), reinterpret_cast<void**>(&back))) || !back) return;
+    D3D11_TEXTURE2D_DESC bd = {};
+    back->GetDesc(&bd);
+    const unsigned side = std::min(96u, std::max(16u, unsigned(0.04f * bd.Height)));
+    if (!sdrProbeFormat(bd.Format) || bd.SampleDesc.Count != 1 || bd.Width < side + 16 || bd.Height < side + 16) {
+        if (!s.noted) {
+            s.noted = true;
+            Log::get().note("hdr probe: the SDR backbuffer (format %u, %ux%u, %u samples) is not one the probe reads; nothing is logged",
+                            unsigned(bd.Format), bd.Width, bd.Height, bd.SampleDesc.Count);
+        }
+        back->Release();
+        return;
+    }
+    if (s.side != side || s.format != bd.Format) {
+        releaseSdrProbe();
+        ID3D11Device* dev = nullptr;
+        context->GetDevice(&dev);
+        s.thick = std::max(2u, side / 24);
+        s.arm = side / 4 + s.thick;
+        D3D11_TEXTURE2D_DESC sd = {};
+        sd.Width = sd.Height = side;
+        sd.MipLevels = sd.ArraySize = 1;
+        sd.Format = bd.Format;
+        sd.SampleDesc.Count = 1;
+        sd.Usage = D3D11_USAGE_STAGING;
+        sd.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+        std::vector<uint32_t> ones(size_t(s.arm) * s.arm, 0xFFFFFFFFu);
+        D3D11_SUBRESOURCE_DATA init = {ones.data(), s.arm * 4u, 0};
+        D3D11_TEXTURE2D_DESC md = sd;
+        md.Usage = D3D11_USAGE_DEFAULT;
+        md.CPUAccessFlags = 0;
+        md.Width = s.arm;
+        md.Height = s.thick;
+        D3D11_TEXTURE2D_DESC vd = md;
+        vd.Width = s.thick;
+        vd.Height = s.arm;
+        D3D11_SUBRESOURCE_DATA initV = {ones.data(), s.thick * 4u, 0};
+        const bool ok = dev && SUCCEEDED(dev->CreateTexture2D(&sd, nullptr, &s.stage)) &&
+                        SUCCEEDED(dev->CreateTexture2D(&md, &init, &s.markH)) && SUCCEEDED(dev->CreateTexture2D(&vd, &initV, &s.markV));
+        if (dev) dev->Release();
+        if (!ok) {
+            releaseSdrProbe();
+            s.failed = true;
+            Log::get().note("hdr probe: the SDR probe's textures could not be created; nothing is logged");
+            back->Release();
+            return;
+        }
+        s.side = side;
+        s.format = bd.Format;
+    }
+    const unsigned x0 = (bd.Width - side) / 2, y0 = (bd.Height - side) / 2;
+
+    // Last second's copy, once the GPU has it.
+    if (s.pending) {
+        D3D11_MAPPED_SUBRESOURCE m = {};
+        const HRESULT hr = context->Map(s.stage, 0, D3D11_MAP_READ, D3D11_MAP_FLAG_DO_NOT_WAIT, &m);
+        if (hr != DXGI_ERROR_WAS_STILL_DRAWING) {
+            s.pending = false;
+            if (SUCCEEDED(hr) && m.pData) {
+                std::vector<float> sdr(size_t(side) * side);
+                for (unsigned y = 0; y < side; ++y) {
+                    const uint32_t* row = reinterpret_cast<const uint32_t*>(static_cast<const uint8_t*>(m.pData) + size_t(y) * m.RowPitch);
+                    for (unsigned x = 0; x < side; ++x) {
+                        const uint32_t v = row[x];
+                        float c0, c1, c2;
+                        if (s.format == DXGI_FORMAT_R10G10B10A2_UNORM) {
+                            c0 = float(v & 1023u) / 1023.0f; c1 = float((v >> 10) & 1023u) / 1023.0f; c2 = float((v >> 20) & 1023u) / 1023.0f;
+                        } else {
+                            c0 = float(v & 255u) / 255.0f; c1 = float((v >> 8) & 255u) / 255.0f; c2 = float((v >> 16) & 255u) / 255.0f;
+                        }
+                        sdr[size_t(y) * side + x] = srgbToLinear(std::max(c0, std::max(c1, c2)));
+                    }
+                }
+                context->Unmap(s.stage, 0);
+                Log::get().note("hdr probe: HDR off, %ux%u px at the centre of the game's SDR picture (format %u, decoded with the sRGB "
+                                "curve). Brightest channel relative to SDR white. %s",
+                                side, side, unsigned(s.format), probeColumn("SDR measured", probeStats(sdr, side)).c_str());
+            }
+        }
+    }
+    const uint64_t now = GetTickCount64();
+    if (!s.pending && now - s.lastMs >= 1000) {
+        const D3D11_BOX box = {x0, y0, 0, x0 + side, y0 + side, 1};
+        context->CopySubresourceRegion(s.stage, 0, 0, 0, 0, back, 0, &box);
+        s.pending = true;
+        s.lastMs = now;
+    }
+    // The corner marks, just outside the box (after the copy, and never over it).
+    const unsigned t = s.thick, a = s.arm;
+    const unsigned left = x0 - t, top = y0 - t, right = x0 + side, bottom = y0 + side;
+    const unsigned lastX = right + t - a, lastY = bottom + t - a;
+    context->CopySubresourceRegion(back, 0, left, top, 0, s.markH, 0, nullptr);
+    context->CopySubresourceRegion(back, 0, lastX, top, 0, s.markH, 0, nullptr);
+    context->CopySubresourceRegion(back, 0, left, bottom, 0, s.markH, 0, nullptr);
+    context->CopySubresourceRegion(back, 0, lastX, bottom, 0, s.markH, 0, nullptr);
+    context->CopySubresourceRegion(back, 0, left, top, 0, s.markV, 0, nullptr);
+    context->CopySubresourceRegion(back, 0, right, top, 0, s.markV, 0, nullptr);
+    context->CopySubresourceRegion(back, 0, left, lastY, 0, s.markV, 0, nullptr);
+    context->CopySubresourceRegion(back, 0, right, lastY, 0, s.markV, 0, nullptr);
+    back->Release();
+}
+
+namespace {
 
 // The patterns, over the encoded backbuffer through the in-place path's view. Right of the F8 card (upper left, at most about a
 // third of the width), so the menu stays usable while they show.
@@ -2174,6 +2378,7 @@ void hdrOutputShutdown() {
     if (g.calibCs) { g.calibCs->Release(); g.calibCs = nullptr; }
     if (g.calibCb) { g.calibCb->Release(); g.calibCb = nullptr; }
     releaseProbe();
+    releaseSdrProbe();
     if (g.encodeCs) { g.encodeCs->Release(); g.encodeCs = nullptr; }
     if (g.drawVs) { g.drawVs->Release(); g.drawVs = nullptr; }
     if (g.drawPs) { g.drawPs->Release(); g.drawPs = nullptr; }

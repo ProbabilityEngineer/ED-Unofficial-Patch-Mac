@@ -700,7 +700,7 @@ const char* stationWindowDistanceRefusal() { return "Window 3D distance is inact
 bool isHdrWhiteRow(const MenuRowDef& d) {
     return strcmp(d.section, "advanced") == 0 &&
            (strcmp(d.key, "hdr_scene_nits") == 0 || strcmp(d.key, "hdr_ui_nits") == 0 || strcmp(d.key, "hdr_peak_nits") == 0 ||
-            strcmp(d.key, "hdr_rolloff") == 0 || strcmp(d.key, "hdr_calibration") == 0);
+            strcmp(d.key, "hdr_rolloff") == 0);
 }
 
 bool hdrWhiteRowDisabled() { return !hdrOutputOn(); }
@@ -1234,9 +1234,11 @@ std::vector<ChoiceItem> choicesOf(const MenuRowDef& d) {
                 else if (c.value == "fsr") c.label = "FSR3";
             }
             // The peak boxes are left out while DXMT maps the display (hdr_output.cpp does not draw them then).
-            const bool hiddenPeakBoxes = strcmp(d.section, "advanced") == 0 && strcmp(d.key, "hdr_calibration") == 0 &&
-                                         c.value == "peak" && hdrOutputDisplayMapped();
-            if (!hiddenPeakBoxes) out.push_back(c);
+            const bool calibRow = strcmp(d.section, "advanced") == 0 && strcmp(d.key, "hdr_calibration") == 0;
+            const bool hiddenPeakBoxes = calibRow && c.value == "peak" && hdrOutputDisplayMapped();
+            // With HDR output off only the probe works (it reads the SDR picture, hdrOutputSdrProbe): the row stays live for it.
+            const bool hiddenWithoutHdr = calibRow && !hdrOutputOn() && c.value != "off" && c.value != "probe";
+            if (!hiddenPeakBoxes && !hiddenWithoutHdr) out.push_back(c);
         }
         pos = bar + 1;
     }
