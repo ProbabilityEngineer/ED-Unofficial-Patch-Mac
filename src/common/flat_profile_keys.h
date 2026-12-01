@@ -58,6 +58,8 @@ inline bool flatProfileReadsKey(const char* key) {
         std::strcmp(key, "visual.cockpit_glass_lights") == 0 ||
         // Character motion (2026-11-14): the second skin in the flat profile (engine_velocity.cpp engineVelocitySetFlatSkin).
         std::strcmp(key, "fix.character_motion") == 0 ||
+        // The hidden cursor kept off the display's edge (input_gate.cpp inputGateMouseRecentreTick), to-do 10.
+        std::strcmp(key, "fix.mouse_recentre") == 0 ||
         // The AA comparison key (aa_compare.cpp): turns EDVR's temporal AA off for a side-by-side look and back, runtime only. Unlisted, a hotkey
         // key reads empty in flat, which is unbound.
         std::strcmp(key, "hotkey.compare_aa") == 0 ||

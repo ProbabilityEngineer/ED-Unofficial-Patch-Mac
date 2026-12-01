@@ -1724,7 +1724,7 @@ void presentFrameBoundary() {
     // where the frame-tick chain is cut: the tick named "menu_tick" ends there,
     // "perf_monitor" is the rest of that function, and "menu" is what is left.
     tkMenu.run([] { menuTick(g_state->device); });
-    tkPluginInputLease.run([] { inputGatePluginLeaseTick(); });
+    tkPluginInputLease.run([] { inputGatePluginLeaseTick(); inputGateMouseRecentreTick(); });
     // One per-frame invalidation for both fixes, before either boundary.
     //
     // This used to be two, with opposite policies: vscreen dropped its

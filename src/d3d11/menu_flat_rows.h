@@ -74,6 +74,8 @@ inline constexpr FlatPageRow kFlatVisualRows[] = {
     {"visual", "cockpit_glass_lights", FlatRowRead::Allowlist},
     // Character motion (2026-11-14): on-foot characters' own motion for the temporal AA (the second skin, engine_velocity.cpp). Live.
     {"fix", "character_motion", FlatRowRead::Allowlist},
+    // Mouse recentre (2026-12-01): the hidden cursor kept off the display's edge (input_gate.cpp inputGateMouseRecentreTick). Live.
+    {"fix", "mouse_recentre", FlatRowRead::Allowlist},
     // HDR output (2026-11-15): fix.hdr, takes a restart (the swapchain's format is settled when it is created); the menu marks a change pending.
     {"fix", "hdr", FlatRowRead::Allowlist},
     // HDR whites (2026-11-18): auto (macOS's SDR white, live) or a value in nits; advanced.hdr_*_nits, live (hdr_output.cpp refreshSettings).
