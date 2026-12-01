@@ -8,6 +8,7 @@
 #include "ui_surfaces.h"      // native temporal's lock-free accessors, uiSurfacesHmdQuality/Supersampling/DisplayWidth
 #include "vscreen_res.h"      // vscreenModeAppliedWidth: one of the widths the panel budget starts from
 #include "mode_watch.h"         // modeWatchHint: the setter is a hint for the 3D mode watch
+#include "hdr_output.h"          // hdrOutputRenderSizeMayChange: the setter runs before the game re-creates its targets
 
 #include "../common/code_hook.h"               // codeHookNearPage: the data page within rel32 of the sites
 #include "../common/game_build.h"              // gameRva, gamePinMatches: build 334925's addresses, or an unknown build's by signature
@@ -416,6 +417,7 @@ void getterNoteThunk(void* self, float) { getterNoteImpl(self); }
 
 void __fastcall hookedSetter(void* self, float x) {
     modeWatchHint(ModeHint::Setter);  // the mode watch re-reads Settings.xml now (mode_watch.h); the setter is how Supersampling is set
+    hdrOutputRenderSizeMayChange();   // the HDR output widens the targets the game is about to re-create (hdr_output.cpp)
     guardedRun(setterBeforeThunk, self, x);
     const SetterFn orig = g_origSetter.load(std::memory_order_acquire);
     if (orig) orig(self, x);
