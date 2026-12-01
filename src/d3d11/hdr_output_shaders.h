@@ -656,6 +656,31 @@ float pqEncode(float nits) {
     float ym = pow(y, 0.1593017578125);
     return pow((0.8359375 + 18.8515625 * ym) / (1.0 + 18.6875 * ym), 78.84375);
 }
+// Elite's own SDR curve (RenoDX ApplyVanillaTonemap, gamma out) and ED-UP's extension of it (vanillaPlus: released onto the tangent at
+// the inflection), as the tone shader has them (the constants are its N0..D4 and INFLECTION_*). Per channel.
+float sdrCurveGamma(float x) {
+    const float num = (((x * 8.46800041 + 1.0) * x - 0.00295699993) * x + 0.000100400001) * x;
+    const float den = (((x * 8.3604002 + 1.82270002) * x + 0.218899995) * x - 0.00211700005) * x + 3.67300017e-5;
+    return max(num / den, 0.0);
+}
+float extendedLinear(float x) {
+    const float vanilla = pow(sdrCurveGamma(x), 2.2);
+    const float d = max(x - 0.119121851127, 0.0);
+    const float tangent = 1.95752308422 * d + 0.163979921774;
+    const float w = exp2(-0.0386582117104 / max(d * d, 1e-30));
+    return max(vanilla + (tangent - vanilla) * w, 0.0);
+}
+// The game's SDR light for ED-UP's extended light y (scene-white units): the scene value x with extendedLinear(x) = y (it rises
+// monotonically), then Elite's curve on x. Below the inflection the two curves agree, so y is returned as it is.
+float sdrFromExtended(float y) {
+    if (y <= 0.16) return y;
+    float lo = 0.0, hi = y + 1.0;
+    [loop] for (int i = 0; i < 28; ++i) {
+        const float mid = 0.5 * (lo + hi);
+        if (extendedLinear(mid) < y) lo = mid; else hi = mid;
+    }
+    return min(pow(sdrCurveGamma(0.5 * (lo + hi)), 2.2), 1.0);
+}
 static const float3x3 kTo2020 = float3x3(0.627403896, 0.329283038, 0.043313066,
                                          0.069097289, 0.919540395, 0.011362316,
                                          0.016391439, 0.088013308, 0.895595253);
@@ -777,7 +802,10 @@ void m(uint3 id : SV_DispatchThreadID) {
                     x *= (k + r * e / (r - e)) / m;
                 }
             }
-            float3 sdr = min(x, 1.0) * c0.w;
+            // The game's own SDR curve, channel by channel, where ED-UP's HDR had replaced its top with a straight line: cutting each
+            // channel off at white instead turned a green hologram's rim white, which real SDR does not (2026-12-01). The game's
+            // colour grading (applied after either curve) is not undone.
+            float3 sdr = float3(sdrFromExtended(x.r), sdrFromExtended(x.g), sdrFromExtended(x.b)) * c0.w;
             if (c1.x > 0.5) sdr = mul(kTo2020, sdr);
             colour = float4(c1.x > 0.5 ? pqEncode3(sdr) : sdr / 80.0, hdr.a);
         }
