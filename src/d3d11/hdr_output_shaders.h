@@ -659,7 +659,9 @@ float4 m(uint vid : SV_VertexID) : SV_Position {
 //          labelled SDR or HDR at the top. Scene white matches SDR where the midtones match.
 inline constexpr char kHdrCalibrationCs[] = R"HLSL(
 RWTexture2D<float4> target : register(u0);
-cbuffer calib : register(b0) { float4 c0; float4 c1; float4 c2; };
+// The probe's samples (advanced.hdr_calibration = probe): one float4 a pixel of the centre box, read back and logged.
+RWStructuredBuffer<float4> probeOut : register(u1);
+cbuffer calib : register(b0) { float4 c0; float4 c1; float4 c2; float4 c3; };
 
 float pqEncode(float nits) {
     float y = saturate(nits / 10000.0);
@@ -682,14 +684,18 @@ float extendedLinear(float x, bool late) {
 }
 // The game's SDR light for ED-UP's extended light y (scene-white units): the scene value x with extendedLinear(x) = y (it rises
 // monotonically), then Elite's curve on x. Below the inflection the two curves agree, so y is returned as it is.
-float sdrFromExtended(float y, bool late) {
-    if (y <= (late ? 0.59 : 0.16)) return y;
+// The scene value x with extendedLinear(x, late) = y (it rises monotonically).
+float sceneFromExtended(float y, bool late) {
     float lo = 0.0, hi = y + 1.0;
     [loop] for (int i = 0; i < 28; ++i) {
         const float mid = 0.5 * (lo + hi);
         if (extendedLinear(mid, late) < y) lo = mid; else hi = mid;
     }
-    return min(pow(sdrCurveGamma(0.5 * (lo + hi)), 2.2), 1.0);
+    return 0.5 * (lo + hi);
+}
+float sdrFromExtended(float y, bool late) {
+    if (y <= (late ? 0.59 : 0.16)) return y;
+    return min(pow(sdrCurveGamma(sceneFromExtended(y, late)), 2.2), 1.0);
 }
 static const float3x3 kTo2020 = float3x3(0.627403896, 0.329283038, 0.043313066,
                                          0.069097289, 0.919540395, 0.011362316,
@@ -747,6 +753,26 @@ bool wordLit(float2 p, float2 centre, float scale, uint a, uint b, uint c) {
     return glyphLit(slot == 0 ? a : slot == 1 ? b : c, cell);
 }
 
+// ED-UP's extended light, relative to scene white, for the BT.709 nits read back from the encoded picture: ED-UP's knee undone
+// (c1.z: 0 none, 1 on the brightest channel, 2 per channel). Shared by the SDR comparison and the probe.
+float3 extendedFromNits(float3 nits) {
+    float3 x = max(nits, 0.0) / max(c0.y, 1.0);
+    const float peakRatio = c1.y / max(c0.y, 1.0);
+    const float k = 0.75 * peakRatio, r = peakRatio - k;
+    if (c1.z > 1.5) {
+        const float3 e = min(max(x - k, 0.0), 0.999 * r);
+        x = x > k ? k + r * e / (r - e) : x;
+    } else if (c1.z > 0.5) {
+        const float m = max(max(x.r, x.g), x.b);
+        if (m > k) {
+            const float e = min(m - k, 0.999 * r);
+            x *= (k + r * e / (r - e)) / m;
+        }
+    }
+    return x;
+}
+float max3(float3 v) { return max(max(v.r, v.g), v.b); }
+)HLSL" R"HLSL(
 [numthreads(8, 8, 1)]
 void m(uint3 id : SV_DispatchThreadID) {
     const float2 size = c2.zw;
@@ -799,19 +825,7 @@ void m(uint3 id : SV_DispatchThreadID) {
             // peak, scaling the pixel with it (or each channel, c1.z = 2), so a bluish white's red and green came out of the SDR
             // half lower at a low peak than at a high one, and the peak setting showed on the SDR side. c1.z = 0: the shoulder
             // (renodx), not undone.
-            float3 x = max(nits, 0.0) / max(c0.y, 1.0);
-            const float peakRatio = c1.y / max(c0.y, 1.0);
-            const float k = 0.75 * peakRatio, r = peakRatio - k;
-            if (c1.z > 1.5) {
-                const float3 e = min(max(x - k, 0.0), 0.999 * r);
-                x = x > k ? k + r * e / (r - e) : x;
-            } else if (c1.z > 0.5) {
-                const float m = max(max(x.r, x.g), x.b);
-                if (m > k) {
-                    const float e = min(m - k, 0.999 * r);
-                    x *= (k + r * e / (r - e)) / m;
-                }
-            }
+            const float3 x = extendedFromNits(nits);
             // The game's own SDR curve, channel by channel, where ED-UP's HDR had replaced its top with a straight line: cutting each
             // channel off at white instead turned a green hologram's rim white, which real SDR does not (2026-12-01). The game's
             // colour grading (applied after either curve) is not undone.
@@ -820,6 +834,31 @@ void m(uint3 id : SV_DispatchThreadID) {
             if (c1.x > 0.5) sdr = mul(kTo2020, sdr);
             colour = float4(c1.x > 0.5 ? pqEncode3(sdr) : sdr / 80.0, hdr.a);
         }
+    } else if (mode == 3) {
+        // The probe (2026-12-01): a box of c3.x pixels a side at the centre, c3.y pixels in from the region's edge. Each pixel of it
+        // is read, not drawn over: x the brightest BT.2020 channel in ED-UP's nits (what DXMT's EETF reads), y the game's SDR for it
+        // relative to SDR white (Elite's curve, as the SDR comparison), z the brightest BT.2020 channel the other hdr_release
+        // would give, in ED-UP's nits. Corner marks just outside the box show where it is.
+        const float side = c3.x, margin = c3.y;
+        const float2 q = p - margin;
+        if (q.x >= 0.0 && q.y >= 0.0 && q.x < side && q.y < side) {
+            const float4 hdr = target[px];
+            const float3 n2020 = c1.x > 0.5 ? pqDecodeNits(hdr.rgb) : mul(kTo2020, max(hdr.rgb, 0.0) * 80.0);
+            const float3 x = extendedFromNits(mul(kFrom2020, n2020));
+            const bool late = c1.w > 0.5;
+            const float3 sdr = float3(sdrFromExtended(x.r, late), sdrFromExtended(x.g, late), sdrFromExtended(x.b, late));
+            const float3 other = float3(extendedLinear(sceneFromExtended(x.r, late), !late),
+                                        extendedLinear(sceneFromExtended(x.g, late), !late),
+                                        extendedLinear(sceneFromExtended(x.b, late), !late)) * c0.y;
+            probeOut[(uint)q.y * (uint)side + (uint)q.x] = float4(max3(n2020), max3(sdr), max3(mul(kTo2020, other)), 0.0);
+            return;
+        }
+        const float thick = c3.z, arm = 0.25 * side;
+        const float2 e = min(q + thick, side + thick - 1.0 - q);   // distance in from the marks' outer edge
+        const float2 along = min(q, side - 1.0 - q);              // distance from the box's nearer corner, along each side
+        const bool ring = min(e.x, e.y) >= 0.0 && min(e.x, e.y) < thick;
+        if (!ring || along.x >= arm || along.y >= arm) return;
+        colour = enc(c0.w);
     }
     target[px] = colour;
 }

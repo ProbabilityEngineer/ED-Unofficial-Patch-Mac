@@ -84,7 +84,7 @@ inline constexpr FlatPageRow kFlatVisualRows[] = {
     // otherwise) and the peak (a 4000-nit content ceiling, or the display's peak for the knee); both keys stay as ini overrides.
     // HDR highlights from (2026-12-01): advanced.hdr_release, midgrey (RenoDX) or late (60% of SDR white); live, dimmed like the whites.
     {"advanced", "hdr_release", FlatRowRead::Allowlist},
-    // HDR calibration patterns (2026-11-29): advanced.hdr_calibration, off | peak | white | black; live, dimmed like the whites.
+    // HDR calibration patterns (2026-11-29): advanced.hdr_calibration, off | peak | sdr | probe; live, dimmed like the whites.
     {"advanced", "hdr_calibration", FlatRowRead::Allowlist},
 };
 inline constexpr size_t kFlatVisualRowCount = sizeof(kFlatVisualRows) / sizeof(kFlatVisualRows[0]);

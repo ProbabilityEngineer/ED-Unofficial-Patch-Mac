@@ -10,6 +10,7 @@
 #include <dxgi1_4.h>
 #include <dxgi1_6.h>   // IDXGIOutput6::GetDesc1, the display's peak luminance
 
+#include <algorithm>   // the probe's percentiles
 #include <atomic>
 #include <cmath>
 #include <mutex>
@@ -19,6 +20,7 @@
 #include <cstring>
 #include <string>
 #include <string.h>   // _stricmp
+#include <vector>
 
 #include "menu.h"   // menuIsOpen: the calibration patterns show only while F8 is open
 #include "../common/config.h"
@@ -127,6 +129,19 @@ struct State {
     ID3D11Buffer* calibCb = nullptr;
     bool calibFailed = false;
     bool calibNoUavNoted = false;
+    // advanced.hdr_calibration = probe (2026-12-01): the centre box's samples (u1), a CPU copy read a frame or more later, and
+    // what was in effect when it was taken.
+    struct Probe {
+        unsigned side = 0;
+        ID3D11Buffer* buf = nullptr;
+        ID3D11UnorderedAccessView* uav = nullptr;
+        ID3D11Buffer* stage = nullptr;
+        bool pending = false;
+        bool failed = false;
+        uint64_t lastMs = 0;
+        float scene = 0.0f, sdrWhite = 0.0f, displayPeak = 0.0f, contentPeak = 0.0f;
+        bool mapped = false, late = true;
+    } probe;
 
     // The transform, out of place: the fallback for a backbuffer that will not
     // take a UAV.
@@ -597,21 +612,24 @@ float configuredPeakNits(const Config& cfg) {
     return cfg.getFloat("advanced.hdr_peak_nits", 0.0f);
 }
 
-// advanced.hdr_calibration: off | peak | sdr (anything else reads as off).
+// advanced.hdr_calibration: off | peak | sdr | probe (anything else reads as off).
 int calibrationModeOf(const Config& cfg) {
     const std::string v = cfg.getString("advanced.hdr_calibration", "off");
     if (_stricmp(v.c_str(), "peak") == 0) return 1;
     if (_stricmp(v.c_str(), "sdr") == 0) return 2;
+    if (_stricmp(v.c_str(), "probe") == 0) return 3;
     return 0;
 }
 
 void noteCalibration() {
-    static const char* const kWhat[3] = {
+    static const char* const kWhat[4] = {
         "off",
         "peak: twelve boxes at the F8 peak values, 250 to 2000 nits, each in a ring at 10000; the brightest box still told apart "
         "from its ring is the display's real peak (the box at the peak in effect is marked under its label)",
         "SDR comparison: the left half of the screen as the game would look in SDR (light relative to scene white, clipped, at "
-        "macOS's SDR white), the right half HDR, each labelled"};
+        "macOS's SDR white), the right half HDR, each labelled",
+        "probe: a box at the centre of the screen, marked at its corners and shown with the menu closed too, read every second and "
+        "logged (hdr probe:) as the light in it, in HDR as shown and in SDR"};
     Log::get().note("hdr: calibration patterns %s (advanced.hdr_calibration; drawn after the output transform, right of the F8 card, "
                     "at absolute brightness whatever the whites and the peak say)", kWhat[g.calibMode]);
 }
@@ -629,7 +647,7 @@ bool ensureCalibration() {
     const HRESULT hr = g.device->CreateComputeShader(cs->GetBufferPointer(), cs->GetBufferSize(), nullptr, &g.calibCs);
     cs->Release();
     D3D11_BUFFER_DESC bd = {};
-    bd.ByteWidth = 48;
+    bd.ByteWidth = 64;
     bd.Usage = D3D11_USAGE_DEFAULT;
     bd.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
     if (FAILED(hr) || FAILED(g.device->CreateBuffer(&bd, nullptr, &g.calibCb))) {
@@ -639,6 +657,91 @@ bool ensureCalibration() {
     }
     g.calibFailed = false;
     return true;
+}
+
+void releaseProbe() {
+    if (g.probe.uav) { g.probe.uav->Release(); g.probe.uav = nullptr; }
+    if (g.probe.buf) { g.probe.buf->Release(); g.probe.buf = nullptr; }
+    if (g.probe.stage) { g.probe.stage->Release(); g.probe.stage = nullptr; }
+    g.probe.side = 0;
+    g.probe.pending = false;
+}
+
+// The probe's box: 4% of the picture's height a side (16 to 96 pixels), its samples a float4 a pixel.
+bool ensureProbe(unsigned side) {
+    if (g.probe.side == side && g.probe.uav && g.probe.stage) return true;
+    releaseProbe();
+    if (g.probe.failed || !g.device) return false;
+    D3D11_BUFFER_DESC bd = {};
+    bd.ByteWidth = side * side * 16;
+    bd.Usage = D3D11_USAGE_DEFAULT;
+    bd.BindFlags = D3D11_BIND_UNORDERED_ACCESS;
+    bd.MiscFlags = D3D11_RESOURCE_MISC_BUFFER_STRUCTURED;
+    bd.StructureByteStride = 16;
+    D3D11_UNORDERED_ACCESS_VIEW_DESC ud = {};
+    ud.Format = DXGI_FORMAT_UNKNOWN;
+    ud.ViewDimension = D3D11_UAV_DIMENSION_BUFFER;
+    ud.Buffer.NumElements = side * side;
+    D3D11_BUFFER_DESC sd = bd;
+    sd.Usage = D3D11_USAGE_STAGING;
+    sd.BindFlags = 0;
+    sd.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    if (FAILED(g.device->CreateBuffer(&bd, nullptr, &g.probe.buf)) ||
+        FAILED(g.device->CreateUnorderedAccessView(g.probe.buf, &ud, &g.probe.uav)) ||
+        FAILED(g.device->CreateBuffer(&sd, nullptr, &g.probe.stage))) {
+        releaseProbe();
+        g.probe.failed = true;
+        Log::get().note("hdr: probe: its buffers could not be created; nothing is logged");
+        return false;
+    }
+    g.probe.side = side;
+    return true;
+}
+
+// The samples copied last, once the GPU has them: each column sorted on its own, and what it means on the screen.
+void logProbe(ID3D11DeviceContext* context) {
+    if (!g.probe.pending || !g.probe.stage) return;
+    D3D11_MAPPED_SUBRESOURCE m = {};
+    const HRESULT hr = context->Map(g.probe.stage, 0, D3D11_MAP_READ, D3D11_MAP_FLAG_DO_NOT_WAIT, &m);
+    if (hr == DXGI_ERROR_WAS_STILL_DRAWING) return;
+    g.probe.pending = false;
+    if (FAILED(hr) || !m.pData) return;
+    const size_t n = size_t(g.probe.side) * g.probe.side;
+    std::vector<float> game(n), sdr(n), other(n);
+    const float* f = static_cast<const float*>(m.pData);
+    for (size_t i = 0; i < n; ++i) { game[i] = f[i * 4]; sdr[i] = f[i * 4 + 1]; other[i] = f[i * 4 + 2]; }
+    context->Unmap(g.probe.stage, 0);
+    std::sort(game.begin(), game.end());
+    std::sort(sdr.begin(), sdr.end());
+    std::sort(other.begin(), other.end());
+    const auto& p = g.probe;
+    // Light relative to SDR white, as the screen has it: DXMT's EETF when it maps the display, else as ED-UP wrote it (its knee
+    // already fitted it); DXMT's EDR scale then puts SDR white at macOS's SDR white, so the ratio is what the eye compares.
+    auto shown = [&](float nits) {
+        const float v = p.mapped ? hdrrules::dxmtShownNits(nits, p.contentPeak, p.displayPeak, p.scene) : nits;
+        return v / (p.sdrWhite > 1.0f ? p.sdrWhite : 1.0f);
+    };
+    static const float kPct[8] = {0.01f, 0.10f, 0.25f, 0.50f, 0.75f, 0.90f, 0.99f, 1.0f};
+    static const char* const kName[8] = {"p1", "p10", "p25", "p50", "p75", "p90", "p99", "max"};
+    std::string cols;
+    float h[8], s[8], o[8];
+    for (int i = 0; i < 8; ++i) {
+        const size_t at = std::min(n - 1, size_t(kPct[i] * float(n - 1) + 0.5f));
+        h[i] = shown(game[at]);
+        s[i] = sdr[at];
+        o[i] = shown(other[at]);
+        char b[160];
+        std::snprintf(b, sizeof b, "%s %.0f nits -> %.3f | %.3f | %.3f; ", kName[i], game[at], h[i], s[i], o[i]);
+        cols += b;
+    }
+    auto stops = [](float hi, float lo) { return lo > 1e-6f ? std::log2(hi / lo) : 99.0f; };
+    Log::get().note("hdr probe: %ux%u px at the centre; scene white %.0f, SDR white %.0f, display peak %.0f, %s, highlights from %s. "
+                    "Brightest channel, each column sorted on its own: ED-UP nits -> relative to SDR white in HDR as shown | in SDR "
+                    "(Elite's curve) | in HDR from %s: %sspread p90/p10 %.2f | %.2f | %.2f stops, p99/p75 %.2f | %.2f | %.2f stops",
+                    p.side, p.side, p.scene, p.sdrWhite, p.displayPeak,
+                    p.mapped ? "DXMT maps the display" : "ED-UP's knee fits the display",
+                    p.late ? "60% white" : "mid grey", p.late ? "mid grey" : "60% white", cols.c_str(),
+                    stops(h[5], h[1]), stops(s[5], s[1]), stops(o[5], o[1]), stops(h[6], h[4]), stops(s[6], s[4]), stops(o[6], o[4]));
 }
 
 // The patterns, over the encoded backbuffer through the in-place path's view. Right of the F8 card (upper left, at most about a
@@ -653,7 +756,10 @@ void drawCalibration(ID3D11DeviceContext* context) {
         }
         return;
     }
-    if (!menuIsOpen()) return;   // the patterns go with the menu
+    const bool probe = g.calibMode == 3;
+    if (!probe) releaseProbe();
+    if (probe) logProbe(context);
+    if (!menuIsOpen() && !probe) return;   // the patterns go with the menu; the probe is aimed with it closed
     // The peak boxes measure the display's peak by eye; with the display mapped by DXMT (advanced.hdr_rolloff = display) its EETF
     // reshapes them, and DXMT reads the peak from macOS anyway (2026-12-01). Not drawn then; F8 does not offer them.
     if (g.calibMode == 1 && g.displayMap) {
@@ -666,9 +772,18 @@ void drawCalibration(ID3D11DeviceContext* context) {
     if (!ensureCalibration()) return;
     // The patterns right of the F8 card; the SDR comparison over the whole screen (it maps the left half and labels both).
     const bool split = g.calibMode == 2;
-    const float x0 = split ? 0.0f : std::floor(0.56f * g.backWidth), y0 = split ? 0.0f : std::floor(0.08f * g.backHeight);
-    const float w = split ? float(g.backWidth) : std::floor(0.40f * g.backWidth);
-    const float h = split ? float(g.backHeight) : std::floor(0.84f * g.backHeight);
+    float x0 = split ? 0.0f : std::floor(0.56f * g.backWidth), y0 = split ? 0.0f : std::floor(0.08f * g.backHeight);
+    float w = split ? float(g.backWidth) : std::floor(0.40f * g.backWidth);
+    float h = split ? float(g.backHeight) : std::floor(0.84f * g.backHeight);
+    // The probe: its box at the centre, the region around it wide enough for the corner marks.
+    const unsigned side = std::min(96u, std::max(16u, unsigned(0.04f * g.backHeight)));
+    const float thick = std::max(2.0f, std::floor(side / 24.0f)), margin = thick + 2.0f;
+    if (probe) {
+        if (!ensureProbe(side)) return;
+        x0 = std::floor(0.5f * (g.backWidth - side)) - margin;
+        y0 = std::floor(0.5f * (g.backHeight - side)) - margin;
+        w = h = side + 2.0f * margin;
+    }
     float sdrWhite = g.nits.scene;   // no reading: SDR white taken as scene white
     if (g_edrState.load(std::memory_order_acquire) == 1) {
         hdrrules::EdrReading r;
@@ -677,40 +792,54 @@ void drawCalibration(ID3D11DeviceContext* context) {
         if (hdrrules::edrUsable(r)) sdrWhite = hdrrules::edrSdrWhiteNits(r);
     }
     const float undo = !g.knee ? 0.0f : g.huePreserve ? 1.0f : 2.0f;   // the SDR side undoes ED-UP's knee (hdr_output_shaders.h)
-    const float v[12] = {float(g.calibMode), g.nits.scene, g.nits.ui, sdrWhite, g.effectivePq ? 1.0f : 0.0f, g.nits.peak, undo,
+    const float v[16] = {float(g.calibMode), g.nits.scene, g.nits.ui, sdrWhite, g.effectivePq ? 1.0f : 0.0f, g.nits.peak, undo,
                          g.lateRelease ? 1.0f : 0.0f,
-                         x0, y0, w, h};
+                         x0, y0, w, h,
+                         float(side), margin, thick, 0.0f};
     context->UpdateSubresource(g.calibCb, 0, nullptr, v, 0, 0);
 
     ID3D11RenderTargetView* oldRtv[D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT] = {};
     ID3D11DepthStencilView* oldDsv = nullptr;
     ID3D11ComputeShader* oldCs = nullptr;
-    ID3D11UnorderedAccessView* oldUav = nullptr;
+    ID3D11UnorderedAccessView* oldUav[2] = {};
     ID3D11Buffer* oldCb = nullptr;
     ID3D11Predicate* oldPredicate = nullptr;
     BOOL oldPredicateValue = FALSE;
     context->OMGetRenderTargets(D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT, oldRtv, &oldDsv);
     context->CSGetShader(&oldCs, nullptr, nullptr);
-    context->CSGetUnorderedAccessViews(0, 1, &oldUav);
+    context->CSGetUnorderedAccessViews(0, 2, oldUav);
     context->CSGetConstantBuffers(0, 1, &oldCb);
     context->GetPredication(&oldPredicate, &oldPredicateValue);
     if (oldPredicate) context->SetPredication(nullptr, FALSE);
     context->OMSetRenderTargets(0, nullptr, nullptr);
-    ID3D11UnorderedAccessView* uav = g.backUav;
-    context->CSSetUnorderedAccessViews(0, 1, &uav, nullptr);
+    ID3D11UnorderedAccessView* uavs[2] = {g.backUav, probe ? g.probe.uav : nullptr};
+    context->CSSetUnorderedAccessViews(0, 2, uavs, nullptr);
     context->CSSetShader(g.calibCs, nullptr, 0);
     ID3D11Buffer* cb = g.calibCb;
     context->CSSetConstantBuffers(0, 1, &cb);
     context->Dispatch((unsigned(w) + 7) / 8, (unsigned(h) + 7) / 8, 1);
     context->CSSetConstantBuffers(0, 1, &oldCb);
     context->CSSetShader(oldCs, nullptr, 0);
-    context->CSSetUnorderedAccessViews(0, 1, &oldUav, nullptr);
+    context->CSSetUnorderedAccessViews(0, 2, oldUav, nullptr);
     context->OMSetRenderTargets(D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT, oldRtv, oldDsv);
     if (oldPredicate) context->SetPredication(oldPredicate, oldPredicateValue);
+    const uint64_t now = GetTickCount64();
+    if (probe && !g.probe.pending && now - g.probe.lastMs >= 1000) {
+        context->CopyResource(g.probe.stage, g.probe.buf);
+        g.probe.pending = true;
+        g.probe.lastMs = now;
+        g.probe.scene = g.nits.scene;
+        g.probe.sdrWhite = sdrWhite;
+        const float potential = g_edrPotential.load(std::memory_order_relaxed);
+        g.probe.displayPeak = potential > 1.0f ? 100.0f * potential : g.nits.peak;
+        g.probe.contentPeak = float(g.metaSent > 0 ? g.metaSent : 0);
+        g.probe.mapped = g.metaSent > 0;
+        g.probe.late = g.lateRelease;
+    }
     for (auto* rtv : oldRtv) if (rtv) rtv->Release();
     if (oldDsv) oldDsv->Release();
     if (oldCs) oldCs->Release();
-    if (oldUav) oldUav->Release();
+    for (auto* u : oldUav) if (u) u->Release();
     if (oldCb) oldCb->Release();
     if (oldPredicate) oldPredicate->Release();
 }
@@ -2044,6 +2173,7 @@ void hdrOutputShutdown() {
     g_edrStop.store(true, std::memory_order_relaxed);
     if (g.calibCs) { g.calibCs->Release(); g.calibCs = nullptr; }
     if (g.calibCb) { g.calibCb->Release(); g.calibCb = nullptr; }
+    releaseProbe();
     if (g.encodeCs) { g.encodeCs->Release(); g.encodeCs = nullptr; }
     if (g.drawVs) { g.drawVs->Release(); g.drawVs = nullptr; }
     if (g.drawPs) { g.drawPs->Release(); g.drawPs = nullptr; }
