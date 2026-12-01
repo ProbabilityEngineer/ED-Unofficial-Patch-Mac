@@ -296,4 +296,24 @@ bool dxmtFixesPartialWriteMaskDiscard(ID3D11DeviceContext *ctx) {
     return s_fixed;
 }
 
+bool dxmtMapsHdrWithReferenceWhite(ID3D11DeviceContext *ctx) {
+    static ID3D11DeviceContext *s_context = nullptr;
+    static bool s_maps = false;
+    if (!ctx) return false;
+    if (ctx == s_context) return s_maps;
+    s_context = ctx;
+    s_maps = false;
+    mfx::ContextExt *base = nullptr;
+    if (FAILED(ctx->QueryInterface(mfx::kIidContextExt, reinterpret_cast<void **>(&base))) || !base) return false;
+    mfx::ContextExt1 *ext1 = nullptr;
+    const bool haveExt1 = SUCCEEDED(base->QueryInterface(mfx::kIidContextExt1, reinterpret_cast<void **>(&ext1))) && ext1;
+    base->Release();
+    if (!haveExt1) return false;
+    BOOL maps = FALSE;
+    const HRESULT hr = ext1->CheckFeatureSupport(mfx::Feature::PrivateHdrReferenceWhite, &maps, sizeof(maps));
+    ext1->Release();
+    s_maps = SUCCEEDED(hr) && maps;
+    return s_maps;
+}
+
 } // namespace edvr

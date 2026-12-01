@@ -80,10 +80,8 @@ inline constexpr FlatPageRow kFlatVisualRows[] = {
     // Dimmed unless HDR is running (menu.cpp hdrWhiteRowDisabled), so also until the restart after HDR output is switched on.
     {"advanced", "hdr_scene_nits", FlatRowRead::Allowlist},
     {"advanced", "hdr_ui_nits", FlatRowRead::Allowlist},
-    // HDR peak (2026-11-24): advanced.hdr_peak_nits, auto (the display's answer) or a display's peak in nits; live, dimmed like the whites.
-    {"advanced", "hdr_peak_nits", FlatRowRead::Allowlist},
-    // HDR highlight curve (2026-11-29): advanced.hdr_rolloff, knee or renodx; live, dimmed like the whites.
-    {"advanced", "hdr_rolloff", FlatRowRead::Allowlist},
+    // HDR peak and HDR highlight curve: rows until 2026-12-01. ED-UP now picks the curve (DXMT maps the display where it can, the knee
+    // otherwise) and the peak (a 4000-nit content ceiling, or the display's peak for the knee); both keys stay as ini overrides.
     // HDR calibration patterns (2026-11-29): advanced.hdr_calibration, off | peak | white | black; live, dimmed like the whites.
     {"advanced", "hdr_calibration", FlatRowRead::Allowlist},
 };

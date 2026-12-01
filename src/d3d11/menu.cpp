@@ -1233,7 +1233,10 @@ std::vector<ChoiceItem> choicesOf(const MenuRowDef& d) {
                 else if (c.value == "dlss") c.label = nvidiaLabel();
                 else if (c.value == "fsr") c.label = "FSR3";
             }
-            out.push_back(c);
+            // The peak boxes are left out while DXMT maps the display (hdr_output.cpp does not draw them then).
+            const bool hiddenPeakBoxes = strcmp(d.section, "advanced") == 0 && strcmp(d.key, "hdr_calibration") == 0 &&
+                                         c.value == "peak" && hdrOutputDisplayMapped();
+            if (!hiddenPeakBoxes) out.push_back(c);
         }
         pos = bar + 1;
     }

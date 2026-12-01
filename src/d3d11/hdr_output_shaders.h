@@ -638,7 +638,8 @@ float4 m(uint vid : SV_VertexID) : SV_Position {
 // transform, so every patch is an absolute brightness whatever scene white, UI white and the peak say: PQ (ST 2084) code values,
 // or linear scRGB (1.0 = 80 nits) when the swapchain is linear. Only the rectangle c2 names is written; the rest of the frame (the
 // game, and the F8 card at the upper left) is left as it is. c0 = mode (1 peak, 2 SDR comparison), scene white, UI
-// white, macOS's SDR white (scene white when there is no reading); c1 = PQ (1) or linear (0), the peak in effect, 0, 0; c2 = the
+// white, macOS's SDR white (scene white when there is no reading); c1 = PQ (1) or linear (0), the peak in effect, the highlight
+// curve to undo for the SDR side (0 none, 1 knee on the brightest channel, 2 knee per channel), 0; c2 = the
 // rectangle x, y, w, h.
 //   peak:  twelve boxes at the F8 peak row's values (250..2000 nits), each inside a ring at 10000 (the most PQ can say). A box the
 //          display shows brighter than anything it can show is lost in its ring; the brightest box still told apart from its ring
@@ -655,6 +656,12 @@ float pqEncode(float nits) {
     float ym = pow(y, 0.1593017578125);
     return pow((0.8359375 + 18.8515625 * ym) / (1.0 + 18.6875 * ym), 78.84375);
 }
+static const float3x3 kTo2020 = float3x3(0.627403896, 0.329283038, 0.043313066,
+                                         0.069097289, 0.919540395, 0.011362316,
+                                         0.016391439, 0.088013308, 0.895595253);
+static const float3x3 kFrom2020 = float3x3(1.660491002, -0.587641138, -0.072849864,
+                                           -0.124550474, 1.132899897, -0.008349423,
+                                           -0.018150763, -0.100578898, 1.118729661);
 float4 enc(float nits) { float v = c1.x > 0.5 ? pqEncode(nits) : nits / 80.0; return float4(v, v, v, 1.0); }
 float3 pqDecodeNits(float3 e) {
     float3 ep = pow(saturate(e), 1.0 / 78.84375);
@@ -750,8 +757,28 @@ void m(uint3 id : SV_DispatchThreadID) {
             return;
         } else {
             const float4 hdr = target[px];
-            const float3 nits = c1.x > 0.5 ? pqDecodeNits(hdr.rgb) : max(hdr.rgb, 0.0) * 80.0;
-            const float3 sdr = min(nits / max(c0.y, 1.0), 1.0) * c0.w;
+            float3 nits = c1.x > 0.5 ? pqDecodeNits(hdr.rgb) : max(hdr.rgb, 0.0) * 80.0;
+            // PQ is BT.2020; the game, its SDR look and ED-UP's highlight curve are BT.709.
+            if (c1.x > 0.5) nits = mul(kFrom2020, nits);
+            // Relative to scene white, then ED-UP's knee undone (2026-12-01): it squeezed the brightest channel above 75% of the
+            // peak, scaling the pixel with it (or each channel, c1.z = 2), so a bluish white's red and green came out of the SDR
+            // half lower at a low peak than at a high one, and the peak setting showed on the SDR side. c1.z = 0: the shoulder
+            // (renodx), not undone.
+            float3 x = max(nits, 0.0) / max(c0.y, 1.0);
+            const float peakRatio = c1.y / max(c0.y, 1.0);
+            const float k = 0.75 * peakRatio, r = peakRatio - k;
+            if (c1.z > 1.5) {
+                const float3 e = min(max(x - k, 0.0), 0.999 * r);
+                x = x > k ? k + r * e / (r - e) : x;
+            } else if (c1.z > 0.5) {
+                const float m = max(max(x.r, x.g), x.b);
+                if (m > k) {
+                    const float e = min(m - k, 0.999 * r);
+                    x *= (k + r * e / (r - e)) / m;
+                }
+            }
+            float3 sdr = min(x, 1.0) * c0.w;
+            if (c1.x > 0.5) sdr = mul(kTo2020, sdr);
             colour = float4(c1.x > 0.5 ? pqEncode3(sdr) : sdr / 80.0, hdr.a);
         }
     }
