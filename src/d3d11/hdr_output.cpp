@@ -97,7 +97,7 @@ struct State {
     bool huePreserve = true;     // advanced.hdr_highlights: hue (default since 2026-11-16) | channel
     bool knee = true;            // advanced.hdr_rolloff: knee (default since 2026-11-29) | renodx | display
     bool displayMap = false;
-    bool lateRelease = false;
+    bool lateRelease = true;     // advanced.hdr_release: late (60% of SDR white, the default) | midgrey (RenoDX's)
     bool uiFollowsScene = true;  // advanced.hdr_ui_nits unset or auto (2026-12-01): UI white is scene white; no F8 row    // advanced.hdr_release: midgrey (RenoDX's, default) | late (60% of SDR white)     // advanced.hdr_rolloff = display: DXMT maps the content to the display (hdrrules::displayMapPeakNits)
     int metaSent = -1;           // the HDR10 metadata's peak last given to the swapchain: -1 not yet, 0 none
     float refWhiteSent = -1.0f;
@@ -563,8 +563,9 @@ bool uiWhiteFollowsScene(const Config& cfg) {
     const std::string v = cfg.getString("advanced.hdr_ui_nits", "");
     return v.empty() || _stricmp(v.c_str(), "auto") == 0;
 }
-// advanced.hdr_release: late, or the default midgrey (RenoDX's release at the curve's inflection).
-bool releaseLate(const Config& cfg) { return _stricmp(cfg.getString("advanced.hdr_release", "midgrey").c_str(), "late") == 0; }
+// advanced.hdr_release: late (the default since 2026-12-01, the owner's choice on the MacBook) or midgrey (RenoDX's release at the
+// curve's inflection).
+bool releaseLate(const Config& cfg) { return _stricmp(cfg.getString("advanced.hdr_release", "late").c_str(), "midgrey") != 0; }
 
 // advanced.hdr_rolloff: knee unless it says renodx.
 bool rolloffKnee(const Config& cfg) { return _stricmp(cfg.getString("advanced.hdr_rolloff", "auto").c_str(), "renodx") != 0; }
