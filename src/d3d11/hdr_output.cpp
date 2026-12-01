@@ -356,6 +356,10 @@ unsigned g_toneShapeCount = 0;
 bool g_toneLearning = true;          // widen every candidate until the tone target is known
 std::wstring g_toneShapePath;
 const void* g_lastToneRtv = nullptr;
+// Set by the window-size hook when it starts the learning: the next tone draw is examined even into the same target. A window
+// resize that leaves the client size alone (a frame added or removed, edvr_gfx_20261201_023520 02:41:46: 2560x1440 -> 2566x1472)
+// keeps the game's tone target, so without this the learning it started never saw a draw into a new target and never ended.
+std::atomic<bool> g_toneRecheck{false};
 
 hdrrules::TextureShape shapeOf(const D3D11_TEXTURE2D_DESC& d) {
     return hdrrules::TextureShape{d.Width, d.Height, d.BindFlags, d.MipLevels, d.MiscFlags,
@@ -1601,7 +1605,8 @@ void noteToneDraw(ID3D11DeviceContext* ctx) {
     ID3D11RenderTargetView* rtv = nullptr;
     ctx->OMGetRenderTargets(1, &rtv, nullptr);
     if (!rtv) return;
-    if (rtv == g_lastToneRtv) { rtv->Release(); return; }
+    if (rtv == g_lastToneRtv && !g_toneRecheck.load(std::memory_order_relaxed)) { rtv->Release(); return; }
+    g_toneRecheck.store(false, std::memory_order_relaxed);
     g_lastToneRtv = rtv;
     ID3D11Resource* resource = nullptr;
     rtv->GetResource(&resource);
@@ -1742,6 +1747,7 @@ LRESULT CALLBACK windowSizeHook(int code, WPARAM wParam, LPARAM lParam) {
                     if (g.widenMode == rules::WidenMode::Auto && !g_toneLearning) {
                         g_toneLearning = true;
                         started = true;
+                        g_toneRecheck.store(true, std::memory_order_relaxed);
                     }
                 }
                 if (started)
