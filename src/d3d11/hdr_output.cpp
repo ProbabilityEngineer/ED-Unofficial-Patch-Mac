@@ -4,6 +4,7 @@
 // shaders, and the output transform at Present.
 #include "hdr_output.h"
 #include "metal_fx_engine.h"  // dxmtMapsHdrWithReferenceWhite, kDxmtHdrReferenceWhite
+#include "exposure_fix.h"     // lookupShaderHash: the output copy's shader, named in the log
 
 #include <windows.h>
 #include <dxgi1_4.h>
@@ -1068,8 +1069,10 @@ void sendHdrMetadata(IDXGISwapChain* swapChain, ID3D11DeviceContext* context) {
     // Auto whites: nothing is given until macOS's reading is usable, so DXMT never keeps a white from before it (a first second
     // at 1333 nits, edvr_gfx_20261201_110454).
     if ((g.autoScene || g.autoUi) && g_edrState.load(std::memory_order_acquire) == 1 && !g.edrEverUsable) return;
-    // The reference white DXMT's EETF keeps: the scene's and the UI's, whichever is brighter. Given whenever it changes.
-    const float white = g.displayMap && dxmtMaps && g.effectivePq ? (g.nits.scene > g.nits.ui ? g.nits.scene : g.nits.ui) : 0.0f;
+    // The reference white DXMT's EETF keeps: scene white. Given whenever it changes. Not the brighter of scene and UI white (until
+    // 2026-12-01): a UI white above scene white then moved the knee, and the 3D scene's highlights between the two stopped being fitted
+    // (a blurred menu background brightened with UI white). A UI white above scene white is now fitted like a highlight.
+    const float white = g.displayMap && dxmtMaps && g.effectivePq ? g.nits.scene : 0.0f;
     if (white != g.refWhiteSent) {
         swapChain->SetPrivateData(kDxmtHdrReferenceWhite, sizeof(white), &white);
         g.refWhiteSent = white;
@@ -1103,7 +1106,7 @@ void sendHdrMetadata(IDXGISwapChain* swapChain, ID3D11DeviceContext* context) {
     g.metaSent = wanted;
     if (wanted > 0)
         Log::get().note("hdr: HDR10 metadata given (0x%08lX): content peak %d nits, BT.2020; DXMT maps the content to the display, "
-                        "leaving everything up to %.0f nits (scene or UI white) as it is", static_cast<unsigned long>(hr), wanted, white);
+                        "leaving everything up to %.0f nits (scene white) as it is", static_cast<unsigned long>(hr), wanted, white);
     else
         Log::get().note("hdr: HDR metadata cleared (0x%08lX): DXMT passes the PQ through", static_cast<unsigned long>(hr));
 }
@@ -1810,6 +1813,39 @@ void hdrOutputNoteDraw(ID3D11DeviceContext* ctx) {
     if (ctx) noteToneDraw(ctx);
 }
 
+// The output copies whose pixel shader is not EDVR's copy replacement, so UI white cannot reach the game's 2D interface there (the main
+// menu, 2026-12-01: "269 output copies drew a shader that is not EDVR's copy"). Each distinct shader is named once, with its target's
+// size and format, so it can be found in the shader dumps and taught to the substitution (hdrShaderKind).
+void noteForeignOutputCopy(ID3D11DeviceContext* ctx, ID3D11PixelShader* ps) {
+    static uint64_t seen[16] = {};
+    static unsigned seenCount = 0;
+    const uint64_t hash = lookupShaderHash(ps);
+    for (unsigned i = 0; i < seenCount; ++i) if (seen[i] == hash) return;
+    if (seenCount >= 16) return;
+    seen[seenCount++] = hash;
+    unsigned w = 0, h = 0, fmt = 0;
+    ID3D11RenderTargetView* rtv = nullptr;
+    ctx->OMGetRenderTargets(1, &rtv, nullptr);
+    if (rtv) {
+        ID3D11Resource* res = nullptr;
+        rtv->GetResource(&res);
+        ID3D11Texture2D* tex = nullptr;
+        if (res) res->QueryInterface(__uuidof(ID3D11Texture2D), reinterpret_cast<void**>(&tex));
+        if (tex) {
+            D3D11_TEXTURE2D_DESC d = {};
+            tex->GetDesc(&d);
+            w = d.Width; h = d.Height; fmt = unsigned(d.Format);
+            tex->Release();
+        }
+        if (res) res->Release();
+        rtv->Release();
+    }
+    const uint64_t vs = lookupShaderHash(bindingGet(BindSlot::Vs));
+    Log::get().note("hdr: the game's output copy drew vs_%016llX / ps_%016llX into a %ux%u format %u target, not EDVR's copy replacement: "
+                    "UI white does not reach the game's 2D interface on this screen (%u such shader(s) so far)",
+                    static_cast<unsigned long long>(vs), static_cast<unsigned long long>(hash), w, h, fmt, seenCount);
+}
+
 bool hdrOutputNitsBind(ID3D11DeviceContext* ctx, ID3D11Buffer** saved, bool outputCopy) {
     *saved = nullptr;
     if (!ctx || !g.nitsCb) return false;
@@ -1828,6 +1864,7 @@ bool hdrOutputNitsBind(ID3D11DeviceContext* ctx, ID3D11Buffer** saved, bool outp
             ++g_nitsBinds.copyByContext;
         } else {
             ++g_nitsBinds.copyOther;
+            noteForeignOutputCopy(ctx, bound);
         }
     }
     if (!ps || (ps != g.tonePs && ps != g.toneNoBloomPs && ps != g.copyPs)) return false;
