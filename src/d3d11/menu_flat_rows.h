@@ -74,8 +74,6 @@ inline constexpr FlatPageRow kFlatVisualRows[] = {
     {"visual", "cockpit_glass_lights", FlatRowRead::Allowlist},
     // Character motion (2026-11-14): on-foot characters' own motion for the temporal AA (the second skin, engine_velocity.cpp). Live.
     {"fix", "character_motion", FlatRowRead::Allowlist},
-    // Mouse recentre (2026-12-01): the hidden cursor kept off the display's edge (input_gate.cpp inputGateMouseRecentreTick). Live.
-    {"fix", "mouse_recentre", FlatRowRead::Allowlist},
     // HDR output (2026-11-15): fix.hdr, takes a restart (the swapchain's format is settled when it is created); the menu marks a change pending.
     {"fix", "hdr", FlatRowRead::Allowlist},
     // HDR whites (2026-11-18): auto (macOS's SDR white, live) or a value in nits; advanced.hdr_*_nits, live (hdr_output.cpp refreshSettings).
@@ -88,6 +86,12 @@ inline constexpr FlatPageRow kFlatVisualRows[] = {
     {"advanced", "hdr_calibration", FlatRowRead::Allowlist},
 };
 inline constexpr size_t kFlatVisualRowCount = sizeof(kFlatVisualRows) / sizeof(kFlatVisualRows[0]);
+
+// The Controls tab's settings, below its key rows (2026-12-01; the tab was Hotkeys).
+inline constexpr FlatPageRow kFlatControlsRows[] = {
+    // Mouse recentre: the hidden cursor kept off the display's edge (input_gate.cpp inputGateMouseRecentreTick). Live. On Visual until 2026-12-01.
+    {"fix", "mouse_recentre", FlatRowRead::Allowlist},
+};
 
 // The Debug tab (2026-10-16). Both are [advanced] keys with `menu debug` on their ui: line in edvr.ini (a per-key exception of
 // tools\gen_settings_schema.py, MENU_ADVANCED_EXCEPTIONS), both toggles, both live, both off by default:
@@ -159,6 +163,12 @@ const FlatPageRow* flatPageFirstRefused(Allows allows) {
         if (!allows(static_cast<const char*>(dotted))) return &r;
     }
     for (const FlatPageRow& r : kFlatDebugRows) {
+        if (r.read != FlatRowRead::Allowlist) continue;
+        char dotted[96];
+        std::snprintf(dotted, sizeof(dotted), "%s.%s", r.section, r.key);
+        if (!allows(static_cast<const char*>(dotted))) return &r;
+    }
+    for (const FlatPageRow& r : kFlatControlsRows) {
         if (r.read != FlatRowRead::Allowlist) continue;
         char dotted[96];
         std::snprintf(dotted, sizeof(dotted), "%s.%s", r.section, r.key);

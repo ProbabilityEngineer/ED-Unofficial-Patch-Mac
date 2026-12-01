@@ -2137,6 +2137,18 @@ Page makePage(const MenuPageDef& d) {
                 e.def = rows[i];
                 p.entries.push_back(e);
             }
+            // Flat's Controls tab: the input settings below the keys (kFlatControlsRows).
+            if (runtimeFlatProfile())
+                for (const FlatPageRow& r : kFlatControlsRows)
+                    for (int i = 0; i < kRowDefCount; ++i) {
+                        const MenuRowDef& d = kMenuRows[i];
+                        if (d.tier != MenuTier::Fix || strcmp(d.section, r.section) != 0 || strcmp(d.key, r.key) != 0) continue;
+                        Entry e;
+                        e.kind = EntryKind::Setting;
+                        e.def = i;
+                        p.entries.push_back(e);
+                        break;
+                    }
             break;
         }
         case MenuPageSource::Plugins: buildPluginsPage(p); break;
