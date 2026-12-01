@@ -365,7 +365,9 @@ const void* g_lastToneRtv = nullptr;
 std::atomic<bool> g_resizeLearning{false};
 hdrrules::TextureShape g_resizeOldShape{};
 ULONGLONG g_resizeStartMs = 0;
-constexpr ULONGLONG kResizeHoldMs = 1000;
+// 3 s: a Supersampling change re-created the tone target 1.39 s after the setter (edvr_gfx_20261201_060843 06:14:48.770 ->
+// 06:14:50.156, 1088x612), after a 1 s hold had ended on the old target, so the new one was made 8-bit.
+constexpr ULONGLONG kResizeHoldMs = 3000;
 hdrrules::TextureShape g_lastToneShape{};  // the shape of the tone shader's last target (g_wideMutex)
 
 hdrrules::TextureShape shapeOf(const D3D11_TEXTURE2D_DESC& d) {
