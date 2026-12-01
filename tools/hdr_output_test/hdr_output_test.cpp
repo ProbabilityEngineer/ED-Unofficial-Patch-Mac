@@ -412,6 +412,12 @@ void theLearnedToneTarget() {
     for (unsigned i = 0; i < 20; ++i) { rules::TextureShape s{100 + i, 100, 40, 1, 0, 1, 1}; rules::rememberShape(shapes, &count, s); }
     check(count == rules::kMaxToneShapes && shapes[0].width == 119,
           "the list is bounded, newest first");
+    {
+        rules::TextureShape s0{119, 100, 40, 1, 0, 1, 1}, s1{118, 100, 40, 1, 0, 1, 1}, s2{117, 100, 40, 1, 0, 1, 1};
+        check(rules::widenInAuto(shapes, count, s0, false) && rules::widenInAuto(shapes, count, s1, false) &&
+                  !rules::widenInAuto(shapes, count, s2, false),
+              "only the two newest learned shapes widen; older ones are remembered but not widened");
+    }
 }
 
 void shaderIdentities() {

@@ -270,12 +270,20 @@ inline bool rememberShape(TextureShape* shapes, unsigned* count, const TextureSh
     return true;
 }
 
+// How many of the learned shapes, newest first, are widened: the tone target's current shape and the one before it. The list
+// keeps kMaxToneShapes, but widening every one of them cost memory for every size ever tried: ten resolution and Supersampling
+// changes in one session (edvr_gfx_20261201_060843) took the widened textures alive from 27 (139 MB) to about 150 (400-560 MB),
+// 1280x720 among them, which is also the size of the game's half-size effect targets at 2560x1440. A change to an older size is
+// caught as it happens (a window resize or the game's Supersampling setter starts the learning), so it does not need widening
+// in advance.
+constexpr unsigned kWidenRecentShapes = 2;
+
 // Whether a candidate (one rules::widens admits) is widened in Auto mode.
 // Learning -- nothing saved yet, or a miss this session -- widens everything.
 inline bool widenInAuto(const TextureShape* shapes, unsigned count, const TextureShape& shape,
                         bool learning) {
     if (learning || count == 0) return true;
-    for (unsigned i = 0; i < count; ++i) if (shapes[i] == shape) return true;
+    for (unsigned i = 0; i < count && i < kWidenRecentShapes; ++i) if (shapes[i] == shape) return true;
     return false;
 }
 
