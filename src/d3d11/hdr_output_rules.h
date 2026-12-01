@@ -306,6 +306,33 @@ constexpr float kMinPeakOverScene = 1.25f;
 
 inline float clampNits(float v, float lo, float hi) { return v < lo ? lo : (v > hi ? hi : v); }
 
+// The lowest peak that runs as chosen at this scene white (a lower one runs as this).
+inline float peakFloorNits(float scene) { return scene * kMinPeakOverScene; }
+
+// F8's peak bump (2026-11-30): a scene white raised past a fixed peak's floor moves the peak up with it, to the smallest of the row's
+// choices (in nits, any order) that runs as chosen, or the floor rounded up when no choice is that high. 0 when the peak needs no bump:
+// it is auto (0 or less) or already at or above the floor.
+inline float peakBumpNits(float peak, float scene, const float* choices, int count) {
+    const float floorNits = peakFloorNits(scene);
+    if (peak <= 0.0f || peak + 0.5f >= floorNits) return 0.0f;
+    float best = 0.0f;
+    for (int i = 0; i < count; ++i)
+        if (choices[i] + 0.5f >= floorNits && (best == 0.0f || choices[i] < best)) best = choices[i];
+    if (best > 0.0f) return best;
+    const float up = static_cast<float>(static_cast<int>(floorNits));
+    return up < floorNits ? up + 1.0f : up;
+}
+
+// The peak F8 should hold at this scene white (2026-11-30): the peak the player picked, raised to the next choice that runs as chosen when
+// the scene white needs it (peakBumpNits). So a raised scene white moves the peak up, a lowered one brings it back down, never below the
+// pick. 0 when nothing is to be written: the pick is auto (0 or less), or the current peak (`current`, 0 for auto) is already that value.
+inline float peakTrackNits(float picked, float current, float scene, const float* choices, int count) {
+    if (picked <= 0.0f || current <= 0.0f) return 0.0f;
+    const float bumped = peakBumpNits(picked, scene, choices, count);
+    const float want = bumped > 0.0f ? bumped : picked;
+    return want > current + 0.5f || want < current - 0.5f ? want : 0.0f;
+}
+
 // iniScene/iniUi/iniPeak are the configured values, 0 (or less) meaning
 // "not set". displayPeak is DXGI_OUTPUT_DESC1::MaxLuminance, 0 when it could
 // not be read. A configured peak wins; otherwise the display's report is used
