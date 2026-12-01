@@ -106,6 +106,12 @@ void inputGateSetPluginBlock(bool block);
 // Once per game frame from the Present path, whether or not an eye was rendered.
 void inputGatePluginLeaseTick();
 
+// fix.mouse_recentre (live, flat): once per game frame from the Present path. While Elite has the focus and the cursor is
+// hidden (on foot, flying with the mouse), a cursor that comes near the window's edge is put back at the window's centre.
+// Under Wine on macOS DirectInput's mouse movement follows the hidden cursor, which stops at the edge of a display with no
+// display beyond it, so turning stopped there (to-do 10). On Windows DirectInput reads the device and never meets the edge.
+void inputGateMouseRecentreTick();
+
 // Flat-panel controller ownership, independent of the keyboard door proof.
 // Requests expire without the visible/focused panel's per-frame heartbeat.
 // A slot becomes usable only after the EXE's actual GetState call is observed

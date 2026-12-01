@@ -2042,4 +2042,50 @@ void inputGateInstallEarly() {
                    reinterpret_cast<void*>(&hookDirectInput8Create), &g_createImport);
 }
 
+void inputGateMouseRecentreTick() {
+    static uint64_t s_recentres = 0, s_windowStart = 0;
+    static uint64_t s_windowCount = 0;
+    static int s_loggedState = -1;
+    const bool on = runtimeFlatProfile() && Config::get().getBool("fix.mouse_recentre", false);
+    if (s_loggedState != int(on)) {
+        s_loggedState = int(on);
+        Log::get().note("mouse: fix.mouse_recentre %s: %s", on ? "on" : "off",
+                        on ? "while Elite has the focus and the cursor is hidden, a cursor near the window's edge goes back to its centre"
+                           : "the hidden cursor is left where Elite and Wine put it");
+    }
+    if (!on || inputGatePrivate()) return;
+    HWND window = GetForegroundWindow();
+    DWORD pid = 0;
+    if (!window || !GetWindowThreadProcessId(window, &pid) || pid != GetCurrentProcessId() || IsIconic(window)) return;
+    CURSORINFO info = {};
+    info.cbSize = sizeof(info);
+    if (!GetCursorInfo(&info) || (info.flags & CURSOR_SHOWING)) return;  // a visible cursor (menus, maps) is the player's
+    RECT client = {};
+    if (!GetClientRect(window, &client)) return;
+    MapWindowPoints(window, nullptr, reinterpret_cast<POINT*>(&client), 2);
+    const LONG w = client.right - client.left, h = client.bottom - client.top;
+    if (w < 64 || h < 64) return;
+    // A quarter of the shorter side: far enough from the edge that one frame's fastest turn cannot reach it.
+    const LONG margin = (w < h ? w : h) / 4;
+    const POINT p = info.ptScreenPos;
+    if (p.x >= client.left + margin && p.x < client.right - margin && p.y >= client.top + margin && p.y < client.bottom - margin) return;
+    if (!SetCursorPos(client.left + w / 2, client.top + h / 2)) return;
+    ++s_recentres;
+    ++s_windowCount;
+    const uint64_t now = GetTickCount64();
+    if (s_recentres == 1) {
+        Log::get().note("mouse: the hidden cursor reached %ld,%ld near the edge of the %ldx%ld window at %ld,%ld; put back at its centre "
+                        "(fix.mouse_recentre; counted every 60 s from here)",
+                        p.x, p.y, w, h, client.left, client.top);
+        s_windowStart = now;
+        s_windowCount = 0;
+    } else if (now - s_windowStart >= 60000) {
+        Log::get().note("mouse: the hidden cursor was put back at the window's centre %llu time(s) in the last %llu s (%llu this session)",
+                        static_cast<unsigned long long>(s_windowCount), static_cast<unsigned long long>((now - s_windowStart) / 1000),
+                        static_cast<unsigned long long>(s_recentres));
+        s_windowStart = now;
+        s_windowCount = 0;
+    }
+}
+
 }  // namespace edvr
