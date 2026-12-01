@@ -1326,7 +1326,8 @@ bool hdrOutputAutoNits(float* white, float* peak) {
     }
     if (!hdrrules::edrUsable(r)) return false;
     if (white) *white = hdrrules::clampNits(hdrrules::edrSdrWhiteNits(r), hdrrules::kMinWhiteNits, hdrrules::kMaxWhiteNits);
-    if (peak) *peak = hdrrules::edrPeakNits(r);
+    // Display maps (advanced.hdr_rolloff = display): auto is the content's ceiling, not the display's peak.
+    if (peak) *peak = g.displayMap ? hdrrules::displayMapPeakNits(0.0f, white ? *white : 0.0f) : hdrrules::edrPeakNits(r);
     return true;
 }
 
