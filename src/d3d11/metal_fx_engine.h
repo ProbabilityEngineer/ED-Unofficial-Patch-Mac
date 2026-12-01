@@ -147,6 +147,9 @@ enum class Feature : int {
     // ed-metalfx's DXMT fork only (its d3d11_interfaces.hpp, MTL_FEATURE_PRIVATE_PARTIAL_WRITEMASK_DISCARD_FIXED): the build emulates
     // partial colour write masks in pixel shaders that discard, which the Apple driver mishandles. Stock DXMT answers E_INVALIDARG.
     PrivatePartialWriteMaskDiscardFixed = 0x45440001,
+    // The ProbabilityEngineer fork: SetHDRMetaData reaches the present shader's BT.2408 EETF (upstream drops it), black maps to
+    // black there, and the swapchain's private data kDxmtHdrReferenceWhite (a float, nits) keeps the EETF's knee at or above it.
+    PrivateHdrReferenceWhite = 0x45440002,
 };
 
 // dxmt/src/d3d11/d3d11_interfaces.hpp:24. The base is IUnknown with DXMT's
@@ -236,5 +239,11 @@ bool mfxEvaluate(ID3D11DeviceContext* ctx, ID3D11Texture2D* colour, ID3D11Textur
 // D3D11 without DXMT's interface, and for a failed query: the caller then keeps its own workaround. Asks DXMT once per
 // context; logs nothing (the caller says what it decided).
 bool dxmtFixesPartialWriteMaskDiscard(ID3D11DeviceContext* ctx);
+
+// Whether this DXMT maps HDR10 content to the display itself with a client's reference white (Feature::PrivateHdrReferenceWhite).
+// False for stock DXMT, which drops the metadata, and for any other D3D11.
+bool dxmtMapsHdrWithReferenceWhite(ID3D11DeviceContext* ctx);
+// {464f2dfc-e6b1-4e9d-b853-6d67d84dcef0}: the swapchain private data that DXMT reads as that reference white.
+inline constexpr GUID kDxmtHdrReferenceWhite = {0x464f2dfc, 0xe6b1, 0x4e9d, {0xb8, 0x53, 0x6d, 0x67, 0xd8, 0x4d, 0xce, 0xf0}};
 
 } // namespace edvr

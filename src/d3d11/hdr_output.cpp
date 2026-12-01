@@ -3,6 +3,7 @@
 // swapchain, the widened targets and their views, the two substituted pixel
 // shaders, and the output transform at Present.
 #include "hdr_output.h"
+#include "metal_fx_engine.h"  // dxmtMapsHdrWithReferenceWhite, kDxmtHdrReferenceWhite
 
 #include <windows.h>
 #include <dxgi1_4.h>
@@ -96,6 +97,8 @@ struct State {
     bool knee = true;            // advanced.hdr_rolloff: knee (default since 2026-11-29) | renodx | display
     bool displayMap = false;     // advanced.hdr_rolloff = display: DXMT maps the content to the display (hdrrules::displayMapPeakNits)
     int metaSent = -1;           // the HDR10 metadata's peak last given to the swapchain: -1 not yet, 0 none
+    float refWhiteSent = -1.0f;  // the reference white last given to DXMT (swapchain private data)
+    bool displayMapRefused = false;  // display asked for, but this D3D11 does not map HDR10 content (stock DXMT): knee instead
     bool grading = true;         // advanced.hdr_grading: game (default) | off
     hdrrules::WidenMode widenMode = hdrrules::WidenMode::Auto;  // advanced.hdr_widen
     unsigned long long widenMask = 0;
@@ -704,7 +707,7 @@ void refreshSettings(ID3D11DeviceContext* context) {
     const bool hue = _stricmp(cfg.getString("advanced.hdr_highlights", "hue").c_str(), "channel") != 0;
     const bool grading = _stricmp(cfg.getString("advanced.hdr_grading", "game").c_str(), "off") != 0;
     const bool knee = rolloffKnee(cfg);
-    const bool displayMap = rolloffDisplay(cfg);
+    const bool displayMap = rolloffDisplay(cfg) && !g.displayMapRefused;
     if (autoScene == g.autoScene && autoUi == g.autoUi && scene == g.cfgScene && ui == g.cfgUi && peak == g.cfgPeak &&
         hue == g.huePreserve && grading == g.grading && knee == g.knee && displayMap == g.displayMap)
         return;
@@ -1028,8 +1031,24 @@ bool ensureEncodeDrawTargets() {
 // tone curve's ceiling, in BT.2020 primaries and D65, so DXMT's present shader maps the content to the display (dxmt_command.metal
 // fs_present_quad: BT.2408 EETF from that ceiling to the display's potential EDR x 100). Otherwise none, and DXMT passes the PQ
 // through as before. Sent when it changes; DXMT rebuilds its present pipeline then.
-void sendHdrMetadata(IDXGISwapChain* swapChain) {
-    const int wanted = g.displayMap && g.effectivePq ? static_cast<int>(g.nits.peak + 0.5f) : 0;
+void sendHdrMetadata(IDXGISwapChain* swapChain, ID3D11DeviceContext* context) {
+    // Display maps needs our DXMT: stock DXMT drops the metadata (its SetHDRMetaData returns first), so the content would reach macOS
+    // overrange and be fitted channel by channel (bright saturated colours went white, 2026-12-01). Without it the knee runs at the
+    // display's peak instead (g.displayMapRefused, refreshSettings).
+    const bool dxmtMaps = dxmtMapsHdrWithReferenceWhite(context);
+    if (g.displayMap && !dxmtMaps && !g.displayMapRefused) {
+        g.displayMapRefused = true;
+        g.cfgGeneration = 0;   // refreshSettings runs again and drops the content ceiling
+        Log::get().note("hdr: advanced.hdr_rolloff = display needs ED Unofficial Patch for Mac's DXMT (it maps HDR10 content to the display); "
+                        "this D3D11 does not report it, so the knee runs at the display's peak");
+    }
+    // The reference white DXMT's EETF keeps: the scene's and the UI's, whichever is brighter. Given whenever it changes.
+    const float white = g.displayMap && dxmtMaps && g.effectivePq ? (g.nits.scene > g.nits.ui ? g.nits.scene : g.nits.ui) : 0.0f;
+    if (white != g.refWhiteSent) {
+        swapChain->SetPrivateData(kDxmtHdrReferenceWhite, sizeof(white), &white);
+        g.refWhiteSent = white;
+    }
+    const int wanted = g.displayMap && dxmtMaps && g.effectivePq ? static_cast<int>(g.nits.peak + 0.5f) : 0;
     if (wanted == g.metaSent) return;
     IDXGISwapChain4* sc4 = nullptr;
     HRESULT hr = swapChain->QueryInterface(__uuidof(IDXGISwapChain4), reinterpret_cast<void**>(&sc4));
@@ -1057,8 +1076,8 @@ void sendHdrMetadata(IDXGISwapChain* swapChain) {
     sc4->Release();
     g.metaSent = wanted;
     if (wanted > 0)
-        Log::get().note("hdr: HDR10 metadata given (0x%08lX): content peak %d nits, BT.2020; DXMT maps the content to the display",
-                        static_cast<unsigned long>(hr), wanted);
+        Log::get().note("hdr: HDR10 metadata given (0x%08lX): content peak %d nits, BT.2020; DXMT maps the content to the display, "
+                        "leaving everything up to %.0f nits (scene or UI white) as it is", static_cast<unsigned long>(hr), wanted, white);
     else
         Log::get().note("hdr: HDR metadata cleared (0x%08lX): DXMT passes the PQ through", static_cast<unsigned long>(hr));
 }
@@ -1373,6 +1392,7 @@ void hdrOutputSwapChainChanged() {
     // tag has to be applied again whatever it was before.
     g.domainDirty = true;
     g.metaSent = -1;   // the metadata is given again with the tag
+    g.refWhiteSent = -1.0f;
 }
 
 bool hdrOutputWidenTexture(const D3D11_TEXTURE2D_DESC& asked, D3D11_TEXTURE2D_DESC* out) {
@@ -1887,7 +1907,7 @@ void hdrOutputBeforePresent(IDXGISwapChain* swapChain, ID3D11DeviceContext* cont
     if (g.on && !g_sizeHook && g.widenMode == rules::WidenMode::Auto) watchWindowSize(g_gameWindow.load(std::memory_order_acquire));
     if (!g.on || g.encodeFailed || g.shadersFailed || !swapChain || !context) return;
     prepareDomain(swapChain);
-    sendHdrMetadata(swapChain);
+    sendHdrMetadata(swapChain, context);
     if (!ensureBackBuffer(swapChain) || !g.backWidth || !g.backHeight) return;
     // Timed for the flat census (flat_cpu.h "GPU hdr output"); a no-op off the flat runtime's owner thread.
     if (runtimeFlatProfile()) flatRuntimeHdrSpanBegin();
