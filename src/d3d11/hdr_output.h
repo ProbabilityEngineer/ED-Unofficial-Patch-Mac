@@ -130,6 +130,10 @@ void hdrOutputWidenedCreated(ID3D11Texture2D* texture, const D3D11_TEXTURE2D_DES
 // shapes). Otherwise one pointer compare.
 void hdrOutputNoteDraw(ID3D11DeviceContext* ctx);
 
+// The game is applying its Supersampling or resolution (its Supersampling setter, any thread): with advanced.hdr_widen = auto,
+// widen every candidate until the tone shader draws into a wide target again, as a window resize does.
+void hdrOutputRenderSizeMayChange();
+
 // The live nits (2026-11-16): EDVR's tone, no-bloom tone and copy shaders read scene white, UI white and peak from PS b13, so
 // advanced.hdr_*_nits = auto can follow macOS's SDR white without a restart. Bind returns true and saves the game's b13 when the
 // bound pixel shader is one of those three (one pointer compare otherwise); Restore puts the saved buffer back and releases it.

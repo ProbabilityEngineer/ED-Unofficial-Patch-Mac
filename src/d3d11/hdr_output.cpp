@@ -356,10 +356,19 @@ unsigned g_toneShapeCount = 0;
 bool g_toneLearning = true;          // widen every candidate until the tone target is known
 std::wstring g_toneShapePath;
 const void* g_lastToneRtv = nullptr;
-// Set by the window-size hook when it starts the learning: the next tone draw is examined even into the same target. A window
-// resize that leaves the client size alone (a frame added or removed, edvr_gfx_20261201_023520 02:41:46: 2560x1440 -> 2566x1472)
-// keeps the game's tone target, so without this the learning it started never saw a draw into a new target and never ended.
-std::atomic<bool> g_toneRecheck{false};
+// A resize's learning (startResizeLearning: the window-size hook, or the game's Supersampling setter). While it is on, every tone
+// draw is examined, even into the same target, and the learning ends only at a wide draw into a target of a new shape, or, if
+// none comes within kResizeHoldMs, at the next wide draw. Without the hold the game's last draws into its old target ended it
+// before the re-create (edvr_gfx_20261201_024841 03:05:08: the old 2304x1296 target after "2304x1296 -> 2560x1440"). Without
+// the re-examination a resize that keeps the size (a frame added or removed, edvr_gfx_20261201_023520 02:41:46) never ended it.
+// g_resizeLearning is atomic for noteToneDraw's lock-free look; the shape and the time are guarded by g_wideMutex.
+std::atomic<bool> g_resizeLearning{false};
+hdrrules::TextureShape g_resizeOldShape{};
+ULONGLONG g_resizeStartMs = 0;
+// 3 s: a Supersampling change re-created the tone target 1.39 s after the setter (edvr_gfx_20261201_060843 06:14:48.770 ->
+// 06:14:50.156, 1088x612), after a 1 s hold had ended on the old target, so the new one was made 8-bit.
+constexpr ULONGLONG kResizeHoldMs = 3000;
+hdrrules::TextureShape g_lastToneShape{};  // the shape of the tone shader's last target (g_wideMutex)
 
 hdrrules::TextureShape shapeOf(const D3D11_TEXTURE2D_DESC& d) {
     return hdrrules::TextureShape{d.Width, d.Height, d.BindFlags, d.MipLevels, d.MiscFlags,
@@ -1605,8 +1614,7 @@ void noteToneDraw(ID3D11DeviceContext* ctx) {
     ID3D11RenderTargetView* rtv = nullptr;
     ctx->OMGetRenderTargets(1, &rtv, nullptr);
     if (!rtv) return;
-    if (rtv == g_lastToneRtv && !g_toneRecheck.load(std::memory_order_relaxed)) { rtv->Release(); return; }
-    g_toneRecheck.store(false, std::memory_order_relaxed);
+    if (rtv == g_lastToneRtv && !g_resizeLearning.load(std::memory_order_relaxed)) { rtv->Release(); return; }
     g_lastToneRtv = rtv;
     ID3D11Resource* resource = nullptr;
     rtv->GetResource(&resource);
@@ -1638,8 +1646,19 @@ void noteToneDraw(ID3D11DeviceContext* ctx) {
             // rest of the session, widening every 8-bit texture the game made: ~2,700 in five minutes on foot (18.8 GB made, about
             // 1 GB alive), GPU memory climbing about 1 GB a minute and ED-UP's CPU per frame from ~2 ms to ~20 ms.
             if (!wide) g_toneLearning = true;
-            else if (g_toneLearning && g_toneShapeCount > 0) { g_toneLearning = false; learningEnded = wasLearning; }
+            else if (g_toneLearning && g_toneShapeCount > 0) {
+                // A resize's learning holds through draws into the old shape for kResizeHoldMs (the game may draw a frame
+                // or two into its old target before it re-creates it).
+                const bool hold = g_resizeLearning.load(std::memory_order_relaxed) && shape == g_resizeOldShape &&
+                                  GetTickCount64() - g_resizeStartMs < kResizeHoldMs;
+                if (!hold) {
+                    g_toneLearning = false;
+                    learningEnded = wasLearning;
+                    g_resizeLearning.store(false, std::memory_order_relaxed);
+                }
+            }
         }
+        g_lastToneShape = shape;
         // One line per target (size, format) the tone shader is seen drawing into, not one per change between two of them.
         static uint32_t seen[16][3] = {};
         static unsigned seenCount = 0;
@@ -1669,6 +1688,20 @@ void noteToneDraw(ID3D11DeviceContext* ctx) {
                     (!wide && g.widenMode == rules::WidenMode::Auto)
                         ? (wasLearning ? "" : " Every candidate widens until the tone shader draws into a wide target again.")
                         : "");
+}
+
+bool startResizeLearning();  // below, with the window-size hook
+
+bool startResizeLearning();  // below, with the window-size hook
+
+void hdrOutputRenderSizeMayChange() {
+    // The game's Supersampling setter runs when its graphics settings are applied, before it re-creates its targets: a
+    // resolution or Supersampling change that leaves the window alone (edvr_gfx_20261201_024841 02:54:03: 1920x1080 on a 2560x1440
+    // output, the tone target made 8-bit) has no window message to start the learning, but it has this call.
+    if (startResizeLearning())
+        Log::get().note("hdr: the game is applying its Supersampling or resolution: every candidate widens until the tone shader draws "
+                        "into a wide target of a new shape (or, after %llu ms, any wide target), so a re-created tone target is wide",
+                        static_cast<unsigned long long>(kResizeHoldMs));
 }
 
 void hdrOutputNoteDraw(ID3D11DeviceContext* ctx) {
@@ -1734,6 +1767,18 @@ bool hdrOutputNitsBind(ID3D11DeviceContext* ctx, ID3D11Buffer** saved, bool outp
 HHOOK g_sizeHook = nullptr;          // the WH_CALLWNDPROC hook on the game window's thread (render thread installs and removes it)
 std::atomic<HWND> g_sizeHookWindow{nullptr};
 
+// Starts a resize's learning (see g_resizeLearning). False when the HDR output is off, widening is not Auto, or one is running.
+bool startResizeLearning() {
+    if (!g.on) return false;
+    std::lock_guard<std::mutex> lock(g_wideMutex);
+    if (g.widenMode != rules::WidenMode::Auto || g_resizeLearning.load(std::memory_order_relaxed)) return false;
+    g_toneLearning = true;
+    g_resizeOldShape = g_lastToneShape;
+    g_resizeStartMs = GetTickCount64();
+    g_resizeLearning.store(true, std::memory_order_relaxed);
+    return true;
+}
+
 LRESULT CALLBACK windowSizeHook(int code, WPARAM wParam, LPARAM lParam) {
     if (code == HC_ACTION && lParam) {
         const CWPSTRUCT* m = reinterpret_cast<const CWPSTRUCT*>(lParam);
@@ -1741,16 +1786,7 @@ LRESULT CALLBACK windowSizeHook(int code, WPARAM wParam, LPARAM lParam) {
             const WINDOWPOS* wp = reinterpret_cast<const WINDOWPOS*>(m->lParam);
             RECT r = {};
             if (!(wp->flags & SWP_NOSIZE) && GetWindowRect(m->hwnd, &r) && (wp->cx != r.right - r.left || wp->cy != r.bottom - r.top)) {
-                bool started = false;
-                {
-                    std::lock_guard<std::mutex> lock(g_wideMutex);
-                    if (g.widenMode == rules::WidenMode::Auto && !g_toneLearning) {
-                        g_toneLearning = true;
-                        started = true;
-                        g_toneRecheck.store(true, std::memory_order_relaxed);
-                    }
-                }
-                if (started)
+                if (startResizeLearning())
                     Log::get().note("hdr: the game window is resizing (%ldx%ld -> %dx%d): every candidate widens until the tone shader draws "
                                     "into a wide target again, so the game's re-created tone target is wide",
                                     r.right - r.left, r.bottom - r.top, wp->cx, wp->cy);
