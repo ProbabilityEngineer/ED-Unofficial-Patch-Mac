@@ -92,6 +92,9 @@ bool hdrOutputLiveNits(float* scene, float* ui, float* peak);
 // while there is no usable EDR reading (no DXMT, or none read yet).
 bool hdrOutputAutoNits(float* white, float* peak);
 
+// Whether DXMT maps the HDR output to the display (advanced.hdr_rolloff = display, taken): F8 then leaves out the peak boxes.
+bool hdrOutputDisplayMapped();
+
 // The swapchain the game asked for, widened. Returns true when `out` was
 // filled with a desc to use instead of the game's: FP16 format, and
 // UNORDERED_ACCESS added to the buffer usage so the output transform can run

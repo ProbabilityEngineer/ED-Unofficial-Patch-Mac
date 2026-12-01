@@ -97,7 +97,8 @@ struct State {
     bool knee = true;            // advanced.hdr_rolloff: knee (default since 2026-11-29) | renodx | display
     bool displayMap = false;     // advanced.hdr_rolloff = display: DXMT maps the content to the display (hdrrules::displayMapPeakNits)
     int metaSent = -1;           // the HDR10 metadata's peak last given to the swapchain: -1 not yet, 0 none
-    float refWhiteSent = -1.0f;  // the reference white last given to DXMT (swapchain private data)
+    float refWhiteSent = -1.0f;
+    bool calibPeakMappedNoted = false;  // the reference white last given to DXMT (swapchain private data)
     bool displayMapRefused = false;  // display asked for, but this D3D11 does not map HDR10 content (stock DXMT): knee instead
     bool grading = true;         // advanced.hdr_grading: game (default) | off
     hdrrules::WidenMode widenMode = hdrrules::WidenMode::Auto;  // advanced.hdr_widen
@@ -634,6 +635,15 @@ void drawCalibration(ID3D11DeviceContext* context) {
         return;
     }
     if (!menuIsOpen()) return;   // the patterns go with the menu
+    // The peak boxes measure the display's peak by eye; with the display mapped by DXMT (advanced.hdr_rolloff = display) its EETF
+    // reshapes them, and DXMT reads the peak from macOS anyway (2026-12-01). Not drawn then; F8 does not offer them.
+    if (g.calibMode == 1 && g.displayMap) {
+        if (!g.calibPeakMappedNoted) {
+            g.calibPeakMappedNoted = true;
+            Log::get().note("hdr: calibration peak boxes are not drawn while DXMT maps the display (advanced.hdr_rolloff = display)");
+        }
+        return;
+    }
     if (!ensureCalibration()) return;
     // The patterns right of the F8 card; the SDR comparison over the whole screen (it maps the left half and labels both).
     const bool split = g.calibMode == 2;
@@ -647,7 +657,8 @@ void drawCalibration(ID3D11DeviceContext* context) {
         r.potential = g_edrPotential.load(std::memory_order_relaxed);
         if (hdrrules::edrUsable(r)) sdrWhite = hdrrules::edrSdrWhiteNits(r);
     }
-    const float v[12] = {float(g.calibMode), g.nits.scene, g.nits.ui, sdrWhite, g.effectivePq ? 1.0f : 0.0f, g.nits.peak, 0.0f, 0.0f,
+    const float undo = !g.knee ? 0.0f : g.huePreserve ? 1.0f : 2.0f;   // the SDR side undoes ED-UP's knee (hdr_output_shaders.h)
+    const float v[12] = {float(g.calibMode), g.nits.scene, g.nits.ui, sdrWhite, g.effectivePq ? 1.0f : 0.0f, g.nits.peak, undo, 0.0f,
                          x0, y0, w, h};
     context->UpdateSubresource(g.calibCb, 0, nullptr, v, 0, 0);
 
@@ -1333,6 +1344,8 @@ void hdrOutputStartup() {
 }
 
 bool hdrOutputOn() { return g.on; }
+
+bool hdrOutputDisplayMapped() { return g.on && g.displayMap; }
 
 bool hdrOutputAutoNits(float* white, float* peak) {
     if (!g.on || g_edrState.load(std::memory_order_acquire) != 1) return false;
