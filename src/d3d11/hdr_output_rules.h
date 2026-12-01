@@ -362,6 +362,19 @@ inline HdrNits resolveNits(float iniScene, float iniUi, float iniPeak, float dis
     return n;
 }
 
+// ---- display mapping by DXMT (advanced.hdr_rolloff = display, 2026-12-01) ----
+// The tone curve stops fitting the picture to the display. It keeps the game's brightness up to a content ceiling (its knee at
+// 75% of it), the swapchain's HDR10 metadata says that ceiling is the content's mastering peak, and DXMT's present shader maps
+// the content to the display the window is on (BT.2408 EETF from the ceiling to macOS's potential EDR x 100, per display, at
+// present time, composited or direct). The peak row then names the ceiling; auto is kContentPeakNits, a content property.
+// Why: fitting to a 446-nit display in the tone pass put everything above 335 nits into 110 (a neutron star's jet went flat,
+// 2026-12-01), and nothing later could get it back.
+constexpr float kContentPeakNits = 1000.0f;
+inline float displayMapPeakNits(float cfgPeak, float scene) {
+    const float p = cfgPeak > 0.0f ? clampNits(cfgPeak, kMinPeakNits, kMaxPeakNits) : kContentPeakNits;
+    return p < scene * kMinPeakOverScene ? scene * kMinPeakOverScene : p;
+}
+
 // ---- automatic white from macOS EDR (2026-11-16) ----
 // advanced.hdr_scene_nits / hdr_ui_nits = auto: the white follows macOS's SDR white, live, as the brightness slider and the
 // display's ambient adaptation move it. The reading comes from DXMT's winemetal.dll (WMTGetDisplayDescription), which asks the
