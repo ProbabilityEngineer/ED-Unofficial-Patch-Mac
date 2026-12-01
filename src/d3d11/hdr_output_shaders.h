@@ -270,14 +270,19 @@ float3 eliteCurveNoClip(float3 x) {
 // then release it onto the tangent at the curve's own inflection point. The
 // exp2(-k/d^2) weight is ~1 for large d, so above the inflection the response
 // is the straight line, not the curve. Returns LINEAR values.
-float3 vanillaPlus(float3 x) {
+// The release point (advanced.hdr_release, 2026-12-01): RenoDX's at the curve's inflection (mid grey), or later, where Elite's
+// curve reaches 60% of SDR white (x 0.450302, slope 0.734137 there), so everything the game shows below that is SDR's own and
+// only what SDR's shoulder squeezes extends. Both rise monotonically (checked numerically to x = 16).
+float3 vanillaPlusAt(float3 x, float rx, float ry, float slope) {
     float3 vanilla_gamma = eliteCurveNoClip(x);
     float3 vanilla_linear = pow(vanilla_gamma, 2.2);
-    float3 d = max(x - INFLECTION_X, 0.0);
-    float3 tangent_linear = INFLECTION_SLOPE * d + INFLECTION_Y;
+    float3 d = max(x - rx, 0.0);
+    float3 tangent_linear = slope * d + ry;
     float3 release_weight = exp2(-NATURAL_RELEASE_EXP2_NUM / max(d * d, 1e-30));
     return max(vanilla_linear + (tangent_linear - vanilla_linear) * release_weight, 0.0);
 }
+float3 vanillaPlus(float3 x) { return vanillaPlusAt(x, INFLECTION_X, INFLECTION_Y, INFLECTION_SLOPE); }
+float3 vanillaPlusLate(float3 x) { return vanillaPlusAt(x, 0.450302, 0.6, 0.734137); }
 
 // RenoDX ApplyAnchoredCInfinityShoulder from common.hlsli: identity through the
 // anchor and its derivative, then approaching peak monotonically and concave
@@ -355,11 +360,16 @@ float4 m(float3 v0 : TEXCOORD1) : SV_Target {
     sceneLin *= cb2[6].y;                                // token 473, channel gain
 
     // ---- RenoDX display transform, keeping its gamma encode ----
-    float3 y = vanillaPlus(sceneLin);
 #ifdef EDVR_LIVE_NITS
-    // edvrNits.w (2026-11-16): 0 (unbound) = the switches compiled in; otherwise 1 + 2 x hue + 4 x grading + 8 x knee, from
-    // advanced.hdr_highlights, hdr_grading and hdr_rolloff, live. Uniform across the draw, so the branches cost nothing per pixel.
+    // edvrNits.w (2026-11-16): 0 (unbound) = the switches compiled in; otherwise 1 + 2 x hue + 4 x grading + 8 x knee + 16 x late
+    // release, from advanced.hdr_highlights, hdr_grading, hdr_rolloff and hdr_release, live. Uniform across the draw, so the branches
+    // cost nothing per pixel.
     const uint liveFlags = (uint)(edvrNits.w + 0.5);
+    float3 y = (liveFlags & 16) != 0 ? vanillaPlusLate(sceneLin) : vanillaPlus(sceneLin);
+#else
+    float3 y = vanillaPlus(sceneLin);
+#endif
+#ifdef EDVR_LIVE_NITS
     const bool doGrading = liveFlags != 0 ? (liveFlags & 4) != 0 : HDR_TONE_GRADING != 0;
     const bool doHue = liveFlags != 0 ? (liveFlags & 2) != 0 : HDR_TONE_HUE_PRESERVE != 0;
     const bool doKnee = liveFlags != 0 ? (liveFlags & 8) != 0 : HDR_TONE_KNEE != 0;
@@ -663,21 +673,21 @@ float sdrCurveGamma(float x) {
     const float den = (((x * 8.3604002 + 1.82270002) * x + 0.218899995) * x - 0.00211700005) * x + 3.67300017e-5;
     return max(num / den, 0.0);
 }
-float extendedLinear(float x) {
+float extendedLinear(float x, bool late) {
     const float vanilla = pow(sdrCurveGamma(x), 2.2);
-    const float d = max(x - 0.119121851127, 0.0);
-    const float tangent = 1.95752308422 * d + 0.163979921774;
+    const float d = max(x - (late ? 0.450302 : 0.119121851127), 0.0);
+    const float tangent = late ? 0.734137 * d + 0.6 : 1.95752308422 * d + 0.163979921774;
     const float w = exp2(-0.0386582117104 / max(d * d, 1e-30));
     return max(vanilla + (tangent - vanilla) * w, 0.0);
 }
 // The game's SDR light for ED-UP's extended light y (scene-white units): the scene value x with extendedLinear(x) = y (it rises
 // monotonically), then Elite's curve on x. Below the inflection the two curves agree, so y is returned as it is.
-float sdrFromExtended(float y) {
-    if (y <= 0.16) return y;
+float sdrFromExtended(float y, bool late) {
+    if (y <= (late ? 0.59 : 0.16)) return y;
     float lo = 0.0, hi = y + 1.0;
     [loop] for (int i = 0; i < 28; ++i) {
         const float mid = 0.5 * (lo + hi);
-        if (extendedLinear(mid) < y) lo = mid; else hi = mid;
+        if (extendedLinear(mid, late) < y) lo = mid; else hi = mid;
     }
     return min(pow(sdrCurveGamma(0.5 * (lo + hi)), 2.2), 1.0);
 }
@@ -805,7 +815,8 @@ void m(uint3 id : SV_DispatchThreadID) {
             // The game's own SDR curve, channel by channel, where ED-UP's HDR had replaced its top with a straight line: cutting each
             // channel off at white instead turned a green hologram's rim white, which real SDR does not (2026-12-01). The game's
             // colour grading (applied after either curve) is not undone.
-            float3 sdr = float3(sdrFromExtended(x.r), sdrFromExtended(x.g), sdrFromExtended(x.b)) * c0.w;
+            const bool late = c1.w > 0.5;   // advanced.hdr_release = late
+            float3 sdr = float3(sdrFromExtended(x.r, late), sdrFromExtended(x.g, late), sdrFromExtended(x.b, late)) * c0.w;
             if (c1.x > 0.5) sdr = mul(kTo2020, sdr);
             colour = float4(c1.x > 0.5 ? pqEncode3(sdr) : sdr / 80.0, hdr.a);
         }
