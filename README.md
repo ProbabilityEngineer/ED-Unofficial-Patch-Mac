@@ -64,8 +64,8 @@ Each release has a second download: DXMT, the Direct3D 11 to Metal layer
 CrossOver uses, with fixes for Elite, from the `elite-mac` branch of
 [ProbabilityEngineer/dxmt](https://github.com/ProbabilityEngineer/dxmt/tree/elite-mac).
 Its releases are tagged `elite-mac-vX.Y.Z`, matching this project's
-`macos-vX.Y.Z` (for `macos-v0.23.0`, use
-[`elite-mac-v0.23.0`](https://github.com/ProbabilityEngineer/dxmt/releases/tag/elite-mac-v0.23.0)). ED Unofficial Patch
+`macos-vX.Y.Z` (for `macos-v0.23.3`, use
+[`elite-mac-v0.23.3`](https://github.com/ProbabilityEngineer/dxmt/releases/tag/elite-mac-v0.23.3)). ED Unofficial Patch
 for Mac works without it, with these differences:
 
 - **Memory.** Stock DXMT never frees a MetalFX upscaler, and each size
@@ -80,6 +80,13 @@ for Mac works without it, with these differences:
   (partial write masks). Without it, ED Unofficial Patch for Mac keeps the
   game's own shader for those draws, so they still show, but they lose their
   own motion for the anti-aliasing.
+- **HDR highlights.** With the DXMT fixes, DXMT fits HDR highlights to the
+  display the game is on, keeping highlight detail on bright and dim HDR
+  screens alike. Stock DXMT ignores the game's HDR metadata, so ED Unofficial
+  Patch for Mac fits them itself, to the peak macOS reports.
+- **Variable refresh rate.** With the DXMT fixes and the game's VSync on, an
+  Adaptive-Sync or ProMotion display follows the frame rate (within its
+  range). Stock DXMT never varies the refresh rate.
 
 ## Install
 
