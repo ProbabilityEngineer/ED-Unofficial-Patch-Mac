@@ -553,9 +553,13 @@ NitsMacros nitsMacros() {
 float liveFlags() { return 1.0f + (g.huePreserve ? 2.0f : 0.0f) + (g.grading ? 4.0f : 0.0f) + (g.knee ? 8.0f : 0.0f); }
 
 // advanced.hdr_rolloff: knee unless it says renodx.
-bool rolloffKnee(const Config& cfg) { return _stricmp(cfg.getString("advanced.hdr_rolloff", "knee").c_str(), "renodx") != 0; }
+bool rolloffKnee(const Config& cfg) { return _stricmp(cfg.getString("advanced.hdr_rolloff", "auto").c_str(), "renodx") != 0; }
 // advanced.hdr_rolloff = display: the knee's curve at a content ceiling, and DXMT maps it to the display.
-bool rolloffDisplay(const Config& cfg) { return _stricmp(cfg.getString("advanced.hdr_rolloff", "knee").c_str(), "display") == 0; }
+// auto (the default, 2026-12-01) is display where DXMT can map (sendHdrMetadata finds out at the first Present), the knee otherwise.
+bool rolloffDisplay(const Config& cfg) {
+    const std::string v = cfg.getString("advanced.hdr_rolloff", "auto");
+    return _stricmp(v.c_str(), "display") == 0 || _stricmp(v.c_str(), "auto") == 0;
+}
 
 // Upload g.nits and the switches to the live buffer (a no-op before it exists).
 void uploadNits(ID3D11DeviceContext* context) {
@@ -1050,9 +1054,12 @@ void sendHdrMetadata(IDXGISwapChain* swapChain, ID3D11DeviceContext* context) {
     if (g.displayMap && !dxmtMaps && !g.displayMapRefused) {
         g.displayMapRefused = true;
         g.cfgGeneration = 0;   // refreshSettings runs again and drops the content ceiling
-        Log::get().note("hdr: advanced.hdr_rolloff = display needs ED Unofficial Patch for Mac's DXMT (it maps HDR10 content to the display); "
-                        "this D3D11 does not report it, so the knee runs at the display's peak");
+        Log::get().note("hdr: highlights: this D3D11 does not map HDR10 content to the display (ED Unofficial Patch for Mac's DXMT "
+                        "does; stock DXMT drops the metadata), so ED-UP's knee fits them to the display's peak instead");
     }
+    // Auto whites: nothing is given until macOS's reading is usable, so DXMT never keeps a white from before it (a first second
+    // at 1333 nits, edvr_gfx_20261201_110454).
+    if ((g.autoScene || g.autoUi) && g_edrState.load(std::memory_order_acquire) == 1 && !g.edrEverUsable) return;
     // The reference white DXMT's EETF keeps: the scene's and the UI's, whichever is brighter. Given whenever it changes.
     const float white = g.displayMap && dxmtMaps && g.effectivePq ? (g.nits.scene > g.nits.ui ? g.nits.scene : g.nits.ui) : 0.0f;
     if (white != g.refWhiteSent) {
@@ -1316,11 +1323,11 @@ void hdrOutputStartup() {
                         "(game, off)", grading.c_str());
     // hue is the default since 2026-11-16: scaling red, green and blue together keeps a lit surface's colour; channel (RenoDX's
     // shoulder) shifts hue and saturation with brightness.
-    const std::string rolloff = cfg.getString("advanced.hdr_rolloff", "knee");
+    const std::string rolloff = cfg.getString("advanced.hdr_rolloff", "auto");
     g.knee = _stricmp(rolloff.c_str(), "renodx") != 0;
-    g.displayMap = _stricmp(rolloff.c_str(), "display") == 0;
+    g.displayMap = rolloffDisplay(cfg);
     if (g.on && g.knee && !g.displayMap && _stricmp(rolloff.c_str(), "knee") != 0)
-        Log::get().note("hdr: advanced.hdr_rolloff \"%s\" is not a value this reads; using knee (knee, renodx, display)", rolloff.c_str());
+        Log::get().note("hdr: advanced.hdr_rolloff \"%s\" is not a value this reads; using knee (auto, display, knee, renodx)", rolloff.c_str());
     const std::string highlights = cfg.getString("advanced.hdr_highlights", "hue");
     g.huePreserve = _stricmp(highlights.c_str(), "channel") != 0;
     if (g.on && g.huePreserve && _stricmp(highlights.c_str(), "hue") != 0)

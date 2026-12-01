@@ -366,11 +366,13 @@ inline HdrNits resolveNits(float iniScene, float iniUi, float iniPeak, float dis
 // The tone curve stops fitting the picture to the display. It keeps the game's brightness up to a content ceiling (its knee at
 // 75% of it), the swapchain's HDR10 metadata says that ceiling is the content's mastering peak, and DXMT's present shader maps
 // the content to the display the window is on (BT.2408 EETF from the ceiling to macOS's potential EDR x 100, per display, at
-// present time, composited or direct). The peak row then names the ceiling; auto is kContentPeakNits, a content property.
-// 4000, not 1000 (2026-12-01): HDR10's other mastering level. At 1000 a 446-nit display crushed everything above ~600 nits into
-// 432-446 (jet, sun surface, bright metal), and a 1600-nit display stopped near 1000. At 4000 highlights stay apart on both
-// (600/1000/2000 -> 360/410/441 on 446; 1000/2000 -> 1000/1509 on 1600), at the cost of white 283 -> 250 on the 446-nit one,
-// where the standard EETF starts below white.
+// present time, composited or direct). hdr_peak_nits (no F8 row since 2026-12-01; an ini override) names the ceiling; auto is
+// kContentPeakNits.
+// What 4000 is: a content ceiling, HDR10's higher mastering level, chosen because it keeps highlight detail on both a 446-nit
+// and a 1600-nit screen. It is not Elite's mastering level: Frontier graded Elite for SDR only, and the game's own light goes far
+// above any ceiling (a sun's core), so the ceiling is how much of that range is kept and fitted. At 1000 a 446-nit display crushed
+// everything above ~600 nits into 432-446 and a 1600-nit one stopped near 1000; at 4000 highlights stay apart on both (with DXMT's
+// knee at the scene's or UI's white: 1500/2000/3000 -> 1356/1509/1593 on 1600).
 // Why: fitting to a 446-nit display in the tone pass put everything above 335 nits into 110 (a neutron star's jet went flat,
 // 2026-12-01), and nothing later could get it back.
 constexpr float kContentPeakNits = 4000.0f;
