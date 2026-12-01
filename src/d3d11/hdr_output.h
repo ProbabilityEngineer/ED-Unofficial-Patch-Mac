@@ -196,6 +196,9 @@ ID3D11PixelShader* hdrOutputReplacementPs(const void* bytecode, size_t length);
 // fullscreen draw, and a failure of both leaves the frame untransformed and
 // says so once.
 void hdrOutputBeforePresent(IDXGISwapChain* swapChain, ID3D11DeviceContext* context);
+// advanced.hdr_calibration = probe with fix.hdr off (2026-12-01): the centre box of the game's own SDR picture, logged every second
+// with the same figures as the HDR probe, so HDR is compared with measured SDR. Does nothing unless the probe is chosen.
+void hdrOutputSdrProbe(IDXGISwapChain* swapChain, ID3D11DeviceContext* context);
 
 // Release everything. Called from the device hook's shutdown.
 void hdrOutputShutdown();

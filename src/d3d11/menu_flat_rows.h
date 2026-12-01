@@ -79,10 +79,12 @@ inline constexpr FlatPageRow kFlatVisualRows[] = {
     // HDR whites (2026-11-18): auto (macOS's SDR white, live) or a value in nits; advanced.hdr_*_nits, live (hdr_output.cpp refreshSettings).
     // Dimmed unless HDR is running (menu.cpp hdrWhiteRowDisabled), so also until the restart after HDR output is switched on.
     {"advanced", "hdr_scene_nits", FlatRowRead::Allowlist},
-    {"advanced", "hdr_ui_nits", FlatRowRead::Allowlist},
+    // HDR UI white: a row until 2026-12-01; it follows scene white now (an ini override remains).
     // HDR peak and HDR highlight curve: rows until 2026-12-01. ED-UP now picks the curve (DXMT maps the display where it can, the knee
     // otherwise) and the peak (a 4000-nit content ceiling, or the display's peak for the knee); both keys stay as ini overrides.
-    // HDR calibration patterns (2026-11-29): advanced.hdr_calibration, off | peak | white | black; live, dimmed like the whites.
+    // HDR highlights from (2026-12-01): advanced.hdr_release, midgrey (RenoDX) or late (60% of SDR white); live, dimmed like the whites.
+    {"advanced", "hdr_release", FlatRowRead::Allowlist},
+    // HDR calibration patterns (2026-11-29): advanced.hdr_calibration, off | peak | sdr | probe; live, dimmed like the whites.
     {"advanced", "hdr_calibration", FlatRowRead::Allowlist},
 };
 inline constexpr size_t kFlatVisualRowCount = sizeof(kFlatVisualRows) / sizeof(kFlatVisualRows[0]);

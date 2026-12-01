@@ -1891,6 +1891,13 @@ HRESULT STDMETHODCALLTYPE hookedPresent(IDXGISwapChain* self, UINT syncInterval,
             hdrOutputBeforePresent(self, hdrContext);
             hdrContext->Release();
         }
+    } else if (dev) {
+        ID3D11DeviceContext* probeContext = nullptr;
+        dev->GetImmediateContext(&probeContext);
+        if (probeContext) {
+            hdrOutputSdrProbe(self, probeContext);
+            probeContext->Release();
+        }
     }
     // The flat HDR route's crash-safe breadcrumbs (flat_hdr_crumbs.h): for the first frames that reach the resolver, the
     // real Present is bracketed, its result and the device's removed reason written. Both crumbs fall outside the clock

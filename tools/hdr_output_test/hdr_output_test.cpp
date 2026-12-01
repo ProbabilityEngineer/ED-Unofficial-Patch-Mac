@@ -420,6 +420,26 @@ void theLearnedToneTarget() {
     }
 }
 
+// The probe's model of the elite-mac DXMT EETF (hdrrules::dxmtShownNits).
+void theDxmtEetfModel() {
+    namespace r = edvr::hdrrules;
+    check(std::fabs(r::nitsFromPq(r::pqFromNits(203.0f)) - 203.0f) < 0.05f, "PQ round-trips");
+    check(std::fabs(r::dxmtShownNits(300.0f, 4000.0f, 1600.0f, 400.0f) - 300.0f) < 0.5f,
+          "below a raised knee (reference white) light is shown as it is");
+    check(std::fabs(r::dxmtShownNits(4000.0f, 4000.0f, 1600.0f, 400.0f) - 1600.0f) < 1.0f,
+          "the content peak lands on the display's peak");
+    float last = 0.0f;
+    bool rising = true;
+    for (float n = 50.0f; n <= 4000.0f; n *= 1.05f) {
+        const float v = r::dxmtShownNits(n, 4000.0f, 446.0f, 300.0f);
+        if (v < last - 1e-3f || v > 446.5f) rising = false;
+        last = v;
+    }
+    check(rising, "above a raised knee the roll-off rises to the display's peak and never past it");
+    check(std::fabs(r::dxmtShownNits(1000.0f, 1000.0f, 1600.0f, 400.0f) - 1000.0f) < 1.0f,
+          "content below the display's peak is not mapped");
+}
+
 void shaderIdentities() {
     using namespace edvr;
     const auto hello = hdrShaderIdentity("hello", 5);
@@ -480,6 +500,7 @@ int main(int argc, char** argv) {
     theShaderLiteralsFitMsvc();
     theLearnedToneTarget();
     shaderIdentities();
+    theDxmtEetfModel();
 #ifdef _WIN32
     hdr_shader_tests::run(check, hardware);
 #else

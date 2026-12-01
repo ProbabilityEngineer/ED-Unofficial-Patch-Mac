@@ -13,6 +13,8 @@
 // functions do not decide.
 #pragma once
 
+#include <cmath>   // dxmtShownNits: PQ
+
 namespace edvr {
 namespace hdrrules {
 
@@ -379,6 +381,48 @@ constexpr float kContentPeakNits = 4000.0f;
 inline float displayMapPeakNits(float cfgPeak, float scene) {
     const float p = cfgPeak > 0.0f ? clampNits(cfgPeak, kMinPeakNits, kMaxPeakNits) : kContentPeakNits;
     return p < scene * kMinPeakOverScene ? scene * kMinPeakOverScene : p;
+}
+
+// What the elite-mac DXMT shows for content light `nits` (the brightest channel, BT.2020): its present shader's BT.2408 EETF in PQ
+// from the content peak (the larger of the display's and the HDR10 metadata's) to the display's peak, with the knee raised to the
+// reference white (capped at 90% of the display) and the rational roll-off above a raised knee (dxmt_command.metal EETF, the
+// ProbabilityEngineer fork). For the probe (advanced.hdr_calibration = probe): it says what reached the screen, in the game's nits
+// (before DXMT's current/potential EDR scale, which moves every value alike).
+inline float pqFromNits(float nits) {
+    const float y = std::pow((nits > 0.0f ? nits : 0.0f) / 10000.0f, 0.1593017578125f);
+    return std::pow((0.8359375f + 18.8515625f * y) / (1.0f + 18.6875f * y), 78.84375f);
+}
+inline float nitsFromPq(float e) {
+    const float ep = std::pow(e > 0.0f ? e : 0.0f, 1.0f / 78.84375f);
+    const float num = ep - 0.8359375f;
+    return 10000.0f * std::pow((num > 0.0f ? num : 0.0f) / (18.8515625f - 18.6875f * ep), 1.0f / 0.1593017578125f);
+}
+inline float dxmtShownNits(float nits, float contentPeak, float displayPeak, float refWhite) {
+    if (!(nits > 0.0f)) return 0.0f;
+    const float lw = contentPeak > displayPeak ? contentPeak : displayPeak;
+    if (nits > lw) nits = lw;
+    const float pw = pqFromNits(lw);
+    const float maxLum = pqFromNits(displayPeak) / pw;
+    float e = pqFromNits(nits) / pw;
+    float ks = 1.5f * maxLum - 0.5f;
+    bool raised = false;
+    if (refWhite > 0.0f && maxLum < 1.0f) {
+        const float ref = pqFromNits(refWhite < 0.9f * displayPeak ? refWhite : 0.9f * displayPeak) / pw;
+        raised = ref > ks;
+        if (raised) ks = ref;
+    }
+    if (e >= ks) {
+        const float t = (e - ks) / (1.0f - ks);
+        if (raised) {
+            const float sl = (1.0f - ks) / ((maxLum - ks) > 1e-6f ? (maxLum - ks) : 1e-6f);
+            e = sl <= 1.0f ? ks + (maxLum - ks) * t
+                           : ks + (maxLum - ks) * t * (1.0f + 1.0f / (sl - 1.0f)) / (t + 1.0f / (sl - 1.0f));
+        } else {
+            const float t2 = t * t, t3 = t2 * t;
+            e = (2 * t3 - 3 * t2 + 1) * ks + (t3 - 2 * t2 + t) * (1.0f - ks) + (-2 * t3 + 3 * t2) * maxLum;
+        }
+    }
+    return nitsFromPq(e * pw);
 }
 
 // ---- automatic white from macOS EDR (2026-11-16) ----

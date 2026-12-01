@@ -4,11 +4,13 @@
 // shaders, and the output transform at Present.
 #include "hdr_output.h"
 #include "metal_fx_engine.h"  // dxmtMapsHdrWithReferenceWhite, kDxmtHdrReferenceWhite
+#include "exposure_fix.h"     // lookupShaderHash: the output copy's shader, named in the log
 
 #include <windows.h>
 #include <dxgi1_4.h>
 #include <dxgi1_6.h>   // IDXGIOutput6::GetDesc1, the display's peak luminance
 
+#include <algorithm>   // the probe's percentiles
 #include <atomic>
 #include <cmath>
 #include <mutex>
@@ -18,6 +20,7 @@
 #include <cstring>
 #include <string>
 #include <string.h>   // _stricmp
+#include <vector>
 
 #include "menu.h"   // menuIsOpen: the calibration patterns show only while F8 is open
 #include "../common/config.h"
@@ -95,7 +98,9 @@ struct State {
     bool srgbDecode = true;      // advanced.hdr_gamma: srgb (default) | 2.2
     bool huePreserve = true;     // advanced.hdr_highlights: hue (default since 2026-11-16) | channel
     bool knee = true;            // advanced.hdr_rolloff: knee (default since 2026-11-29) | renodx | display
-    bool displayMap = false;     // advanced.hdr_rolloff = display: DXMT maps the content to the display (hdrrules::displayMapPeakNits)
+    bool displayMap = false;
+    bool lateRelease = true;     // advanced.hdr_release: late (60% of SDR white, the default) | midgrey (RenoDX's)
+    bool uiFollowsScene = true;  // advanced.hdr_ui_nits unset or auto (2026-12-01): UI white is scene white; no F8 row    // advanced.hdr_release: midgrey (RenoDX's, default) | late (60% of SDR white)     // advanced.hdr_rolloff = display: DXMT maps the content to the display (hdrrules::displayMapPeakNits)
     int metaSent = -1;           // the HDR10 metadata's peak last given to the swapchain: -1 not yet, 0 none
     float refWhiteSent = -1.0f;
     bool calibPeakMappedNoted = false;  // the reference white last given to DXMT (swapchain private data)
@@ -124,6 +129,19 @@ struct State {
     ID3D11Buffer* calibCb = nullptr;
     bool calibFailed = false;
     bool calibNoUavNoted = false;
+    // advanced.hdr_calibration = probe (2026-12-01): the centre box's samples (u1), a CPU copy read a frame or more later, and
+    // what was in effect when it was taken.
+    struct Probe {
+        unsigned side = 0;
+        ID3D11Buffer* buf = nullptr;
+        ID3D11UnorderedAccessView* uav = nullptr;
+        ID3D11Buffer* stage = nullptr;
+        bool pending = false;
+        bool failed = false;
+        uint64_t lastMs = 0;
+        float scene = 0.0f, sdrWhite = 0.0f, displayPeak = 0.0f, contentPeak = 0.0f;
+        bool mapped = false, late = true;
+    } probe;
 
     // The transform, out of place: the fallback for a backbuffer that will not
     // take a UAV.
@@ -550,7 +568,19 @@ NitsMacros nitsMacros() {
 
 // edvrNits.w: 1 + 2 x hue-preserving highlights + 4 x the game's grading + 8 x the knee roll-off (hdr_output_shaders.h; 0 would
 // mean "as compiled").
-float liveFlags() { return 1.0f + (g.huePreserve ? 2.0f : 0.0f) + (g.grading ? 4.0f : 0.0f) + (g.knee ? 8.0f : 0.0f); }
+float liveFlags() {
+    return 1.0f + (g.huePreserve ? 2.0f : 0.0f) + (g.grading ? 4.0f : 0.0f) + (g.knee ? 8.0f : 0.0f) + (g.lateRelease ? 16.0f : 0.0f);
+}
+// advanced.hdr_ui_nits unset or auto: the UI's white is the scene's (since 2026-12-01; auto followed macOS's SDR white on its own
+// before). The cockpit HUD is in the 3D scene and follows scene white anyway; the game's 2D interface and F8 then match it, as in SDR.
+// A number is an ini override.
+bool uiWhiteFollowsScene(const Config& cfg) {
+    const std::string v = cfg.getString("advanced.hdr_ui_nits", "");
+    return v.empty() || _stricmp(v.c_str(), "auto") == 0;
+}
+// advanced.hdr_release: late (the default since 2026-12-01, the owner's choice on the MacBook) or midgrey (RenoDX's release at the
+// curve's inflection).
+bool releaseLate(const Config& cfg) { return _stricmp(cfg.getString("advanced.hdr_release", "late").c_str(), "midgrey") != 0; }
 
 // advanced.hdr_rolloff: knee unless it says renodx.
 bool rolloffKnee(const Config& cfg) { return _stricmp(cfg.getString("advanced.hdr_rolloff", "auto").c_str(), "renodx") != 0; }
@@ -582,21 +612,24 @@ float configuredPeakNits(const Config& cfg) {
     return cfg.getFloat("advanced.hdr_peak_nits", 0.0f);
 }
 
-// advanced.hdr_calibration: off | peak | sdr (anything else reads as off).
+// advanced.hdr_calibration: off | peak | sdr | probe (anything else reads as off).
 int calibrationModeOf(const Config& cfg) {
     const std::string v = cfg.getString("advanced.hdr_calibration", "off");
     if (_stricmp(v.c_str(), "peak") == 0) return 1;
     if (_stricmp(v.c_str(), "sdr") == 0) return 2;
+    if (_stricmp(v.c_str(), "probe") == 0) return 3;
     return 0;
 }
 
 void noteCalibration() {
-    static const char* const kWhat[3] = {
+    static const char* const kWhat[4] = {
         "off",
         "peak: twelve boxes at the F8 peak values, 250 to 2000 nits, each in a ring at 10000; the brightest box still told apart "
         "from its ring is the display's real peak (the box at the peak in effect is marked under its label)",
         "SDR comparison: the left half of the screen as the game would look in SDR (light relative to scene white, clipped, at "
-        "macOS's SDR white), the right half HDR, each labelled"};
+        "macOS's SDR white), the right half HDR, each labelled",
+        "probe: a box at the centre of the screen, marked at its corners and shown with the menu closed too, read every second and "
+        "logged (hdr probe:) as the light in it, in HDR as shown and in SDR"};
     Log::get().note("hdr: calibration patterns %s (advanced.hdr_calibration; drawn after the output transform, right of the F8 card, "
                     "at absolute brightness whatever the whites and the peak say)", kWhat[g.calibMode]);
 }
@@ -614,7 +647,7 @@ bool ensureCalibration() {
     const HRESULT hr = g.device->CreateComputeShader(cs->GetBufferPointer(), cs->GetBufferSize(), nullptr, &g.calibCs);
     cs->Release();
     D3D11_BUFFER_DESC bd = {};
-    bd.ByteWidth = 48;
+    bd.ByteWidth = 64;
     bd.Usage = D3D11_USAGE_DEFAULT;
     bd.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
     if (FAILED(hr) || FAILED(g.device->CreateBuffer(&bd, nullptr, &g.calibCb))) {
@@ -625,6 +658,295 @@ bool ensureCalibration() {
     g.calibFailed = false;
     return true;
 }
+
+void releaseProbe() {
+    if (g.probe.uav) { g.probe.uav->Release(); g.probe.uav = nullptr; }
+    if (g.probe.buf) { g.probe.buf->Release(); g.probe.buf = nullptr; }
+    if (g.probe.stage) { g.probe.stage->Release(); g.probe.stage = nullptr; }
+    g.probe.side = 0;
+    g.probe.pending = false;
+}
+
+// The probe's box: 4% of the picture's height a side (16 to 96 pixels), its samples a float4 a pixel.
+bool ensureProbe(unsigned side) {
+    if (g.probe.side == side && g.probe.uav && g.probe.stage) return true;
+    releaseProbe();
+    if (g.probe.failed || !g.device) return false;
+    D3D11_BUFFER_DESC bd = {};
+    bd.ByteWidth = side * side * 16;
+    bd.Usage = D3D11_USAGE_DEFAULT;
+    bd.BindFlags = D3D11_BIND_UNORDERED_ACCESS;
+    bd.MiscFlags = D3D11_RESOURCE_MISC_BUFFER_STRUCTURED;
+    bd.StructureByteStride = 16;
+    D3D11_UNORDERED_ACCESS_VIEW_DESC ud = {};
+    ud.Format = DXGI_FORMAT_UNKNOWN;
+    ud.ViewDimension = D3D11_UAV_DIMENSION_BUFFER;
+    ud.Buffer.NumElements = side * side;
+    D3D11_BUFFER_DESC sd = bd;
+    sd.Usage = D3D11_USAGE_STAGING;
+    sd.BindFlags = 0;
+    sd.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    if (FAILED(g.device->CreateBuffer(&bd, nullptr, &g.probe.buf)) ||
+        FAILED(g.device->CreateUnorderedAccessView(g.probe.buf, &ud, &g.probe.uav)) ||
+        FAILED(g.device->CreateBuffer(&sd, nullptr, &g.probe.stage))) {
+        releaseProbe();
+        g.probe.failed = true;
+        Log::get().note("hdr: probe: its buffers could not be created; nothing is logged");
+        return false;
+    }
+    g.probe.side = side;
+    return true;
+}
+
+// The probe's figures for one column of samples, in the box's own order (row by row): percentiles of the light, and the fine detail
+// in the brighter half of the box, as the step in stops between each pixel and its right and lower neighbours where both are at least
+// the box's median. A smooth glow steps little from pixel to pixel; grille lines step a lot. So a detail that SDR keeps and HDR loses
+// shows as a larger step in SDR's column than in HDR's, whatever the glow does.
+struct ProbeStats {
+    float pct[8] = {};
+    float stepMean = 0.0f, stepP90 = 0.0f;
+    size_t pairs = 0;
+};
+
+ProbeStats probeStats(const std::vector<float>& grid, unsigned side) {
+    ProbeStats st;
+    const size_t n = size_t(side) * side;
+    if (!n || grid.size() < n) return st;
+    std::vector<float> sorted(grid.begin(), grid.begin() + n);
+    std::sort(sorted.begin(), sorted.end());
+    static const float kPct[8] = {0.01f, 0.10f, 0.25f, 0.50f, 0.75f, 0.90f, 0.99f, 1.0f};
+    for (int i = 0; i < 8; ++i) st.pct[i] = sorted[std::min(n - 1, size_t(kPct[i] * float(n - 1) + 0.5f))];
+    const float floor = std::max(st.pct[3], 0.02f);
+    std::vector<float> steps;
+    steps.reserve(2 * n);
+    auto pair = [&](float a, float b) {
+        if (a >= floor && b >= floor) steps.push_back(std::fabs(std::log2(a / b)));
+    };
+    for (unsigned y = 0; y < side; ++y)
+        for (unsigned x = 0; x < side; ++x) {
+            const float v = grid[size_t(y) * side + x];
+            if (x + 1 < side) pair(v, grid[size_t(y) * side + x + 1]);
+            if (y + 1 < side) pair(v, grid[size_t(y + 1) * side + x]);
+        }
+    st.pairs = steps.size();
+    if (!steps.empty()) {
+        double sum = 0.0;
+        for (float s : steps) sum += s;
+        st.stepMean = float(sum / double(steps.size()));
+        std::sort(steps.begin(), steps.end());
+        st.stepP90 = steps[std::min(steps.size() - 1, size_t(0.9f * float(steps.size() - 1) + 0.5f))];
+    }
+    return st;
+}
+
+std::string probeColumn(const char* name, const ProbeStats& st) {
+    static const char* const kName[8] = {"p1", "p10", "p25", "p50", "p75", "p90", "p99", "max"};
+    std::string out = name;
+    out += ":";
+    char b[96];
+    for (int i = 0; i < 8; ++i) {
+        std::snprintf(b, sizeof b, " %s %.3f", kName[i], st.pct[i]);
+        out += b;
+    }
+    std::snprintf(b, sizeof b, "; spread p90/p10 %.2f stops; fine detail %.3f mean, %.3f p90 stops (%zu pairs)",
+                  st.pct[1] > 1e-6f ? std::log2(st.pct[5] / st.pct[1]) : 99.0f, st.stepMean, st.stepP90, st.pairs);
+    out += b;
+    return out;
+}
+
+// The samples copied last, once the GPU has them, as light relative to SDR white in each of the three columns.
+void logProbe(ID3D11DeviceContext* context) {
+    if (!g.probe.pending || !g.probe.stage) return;
+    D3D11_MAPPED_SUBRESOURCE m = {};
+    const HRESULT hr = context->Map(g.probe.stage, 0, D3D11_MAP_READ, D3D11_MAP_FLAG_DO_NOT_WAIT, &m);
+    if (hr == DXGI_ERROR_WAS_STILL_DRAWING) return;
+    g.probe.pending = false;
+    if (FAILED(hr) || !m.pData) return;
+    const auto& p = g.probe;
+    const size_t n = size_t(p.side) * p.side;
+    // Light relative to SDR white, as the screen has it: DXMT's EETF when it maps the display, else as ED-UP wrote it (its knee
+    // already fitted it); DXMT's EDR scale then puts SDR white at macOS's SDR white, so the ratio is what the eye compares.
+    const float white = p.sdrWhite > 1.0f ? p.sdrWhite : 1.0f;
+    auto shown = [&](float nits) {
+        return (p.mapped ? hdrrules::dxmtShownNits(nits, p.contentPeak, p.displayPeak, p.scene) : nits) / white;
+    };
+    std::vector<float> game(n), hdr(n), sdr(n), other(n);
+    const float* f = static_cast<const float*>(m.pData);
+    for (size_t i = 0; i < n; ++i) {
+        game[i] = f[i * 4];
+        hdr[i] = shown(f[i * 4]);
+        sdr[i] = f[i * 4 + 1];
+        other[i] = shown(f[i * 4 + 2]);
+    }
+    context->Unmap(g.probe.stage, 0);
+    std::vector<float> nits = game;
+    std::sort(nits.begin(), nits.end());
+    Log::get().note("hdr probe: HDR on, %ux%u px at the centre; scene white %.0f, SDR white %.0f, display peak %.0f, %s, highlights from "
+                    "%s; ED-UP's nits p10 %.0f p50 %.0f p90 %.0f. Brightest channel relative to SDR white, each column on its own. %s | %s | %s",
+                    p.side, p.side, p.scene, p.sdrWhite, p.displayPeak,
+                    p.mapped ? "DXMT maps the display" : "ED-UP's knee fits the display", p.late ? "60% white" : "mid grey",
+                    nits[n / 10], nits[n / 2], nits[std::min(n - 1, n * 9 / 10)],
+                    probeColumn("HDR as shown", probeStats(hdr, p.side)).c_str(),
+                    probeColumn("SDR rebuilt (Elite's curve; approximate)", probeStats(sdr, p.side)).c_str(),
+                    probeColumn(p.late ? "HDR from mid grey" : "HDR from 60% white", probeStats(other, p.side)).c_str());
+}
+
+// ---- the probe with HDR output off (2026-12-01) ----
+// advanced.hdr_calibration = probe while fix.hdr is off: the same centre box, read from the game's own SDR backbuffer by a copy (no
+// shader: the SDR backbuffer need not take a UAV), decoded with the sRGB curve as macOS shows it, and logged with the same figures,
+// so HDR can be compared with real SDR rather than with SDR rebuilt from the HDR picture. The corner marks are copies of a small
+// white texture.
+struct SdrProbe {
+    uint32_t cfgGeneration = ~0u;
+    bool on = false;
+    bool failed = false;
+    bool noted = false;
+    unsigned side = 0, thick = 0, arm = 0;
+    DXGI_FORMAT format = DXGI_FORMAT_UNKNOWN;
+    ID3D11Texture2D* stage = nullptr;
+    ID3D11Texture2D* markH = nullptr;   // arm x thick, white
+    ID3D11Texture2D* markV = nullptr;   // thick x arm, white
+    bool pending = false;
+    uint64_t lastMs = 0;
+} g_sdrProbe;
+
+void releaseSdrProbe() {
+    SdrProbe& s = g_sdrProbe;
+    if (s.stage) { s.stage->Release(); s.stage = nullptr; }
+    if (s.markH) { s.markH->Release(); s.markH = nullptr; }
+    if (s.markV) { s.markV->Release(); s.markV = nullptr; }
+    s.side = 0;
+    s.pending = false;
+}
+
+// 8-bit RGBA or BGRA, or 10-bit RGB: the formats an SDR swapchain has. All bits set is white in each.
+bool sdrProbeFormat(DXGI_FORMAT f) {
+    return f == DXGI_FORMAT_R8G8B8A8_UNORM || f == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB || f == DXGI_FORMAT_B8G8R8A8_UNORM ||
+           f == DXGI_FORMAT_B8G8R8A8_UNORM_SRGB || f == DXGI_FORMAT_R10G10B10A2_UNORM;
+}
+
+float srgbToLinear(float v) { return v <= 0.04045f ? v / 12.92f : std::pow((v + 0.055f) / 1.055f, 2.4f); }
+
+}  // namespace
+
+void hdrOutputSdrProbe(IDXGISwapChain* swapChain, ID3D11DeviceContext* context) {
+    SdrProbe& s = g_sdrProbe;
+    const Config& cfg = Config::get();
+    if (cfg.generation() != s.cfgGeneration) {
+        s.cfgGeneration = cfg.generation();
+        const bool on = calibrationModeOf(cfg) == 3;
+        if (on != s.on) {
+            s.on = on;
+            Log::get().note("hdr probe: %s with HDR output off (advanced.hdr_calibration%s)", on ? "on" : "off",
+                            on ? " = probe: the centre box of the game's SDR picture, logged every second" : "");
+            if (!on) releaseSdrProbe();
+        }
+    }
+    if (!s.on || s.failed || !swapChain || !context) return;
+    ID3D11Texture2D* back = nullptr;
+    if (FAILED(swapChain->GetBuffer(0, __uuidof(ID3D11Texture2D), reinterpret_cast<void**>(&back))) || !back) return;
+    D3D11_TEXTURE2D_DESC bd = {};
+    back->GetDesc(&bd);
+    const unsigned side = std::min(96u, std::max(16u, unsigned(0.04f * bd.Height)));
+    if (!sdrProbeFormat(bd.Format) || bd.SampleDesc.Count != 1 || bd.Width < side + 16 || bd.Height < side + 16) {
+        if (!s.noted) {
+            s.noted = true;
+            Log::get().note("hdr probe: the SDR backbuffer (format %u, %ux%u, %u samples) is not one the probe reads; nothing is logged",
+                            unsigned(bd.Format), bd.Width, bd.Height, bd.SampleDesc.Count);
+        }
+        back->Release();
+        return;
+    }
+    if (s.side != side || s.format != bd.Format) {
+        releaseSdrProbe();
+        ID3D11Device* dev = nullptr;
+        context->GetDevice(&dev);
+        s.thick = std::max(2u, side / 24);
+        s.arm = side / 4 + s.thick;
+        D3D11_TEXTURE2D_DESC sd = {};
+        sd.Width = sd.Height = side;
+        sd.MipLevels = sd.ArraySize = 1;
+        sd.Format = bd.Format;
+        sd.SampleDesc.Count = 1;
+        sd.Usage = D3D11_USAGE_STAGING;
+        sd.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+        std::vector<uint32_t> ones(size_t(s.arm) * s.arm, 0xFFFFFFFFu);
+        D3D11_SUBRESOURCE_DATA init = {ones.data(), s.arm * 4u, 0};
+        D3D11_TEXTURE2D_DESC md = sd;
+        md.Usage = D3D11_USAGE_DEFAULT;
+        md.CPUAccessFlags = 0;
+        md.Width = s.arm;
+        md.Height = s.thick;
+        D3D11_TEXTURE2D_DESC vd = md;
+        vd.Width = s.thick;
+        vd.Height = s.arm;
+        D3D11_SUBRESOURCE_DATA initV = {ones.data(), s.thick * 4u, 0};
+        const bool ok = dev && SUCCEEDED(dev->CreateTexture2D(&sd, nullptr, &s.stage)) &&
+                        SUCCEEDED(dev->CreateTexture2D(&md, &init, &s.markH)) && SUCCEEDED(dev->CreateTexture2D(&vd, &initV, &s.markV));
+        if (dev) dev->Release();
+        if (!ok) {
+            releaseSdrProbe();
+            s.failed = true;
+            Log::get().note("hdr probe: the SDR probe's textures could not be created; nothing is logged");
+            back->Release();
+            return;
+        }
+        s.side = side;
+        s.format = bd.Format;
+    }
+    const unsigned x0 = (bd.Width - side) / 2, y0 = (bd.Height - side) / 2;
+
+    // Last second's copy, once the GPU has it.
+    if (s.pending) {
+        D3D11_MAPPED_SUBRESOURCE m = {};
+        const HRESULT hr = context->Map(s.stage, 0, D3D11_MAP_READ, D3D11_MAP_FLAG_DO_NOT_WAIT, &m);
+        if (hr != DXGI_ERROR_WAS_STILL_DRAWING) {
+            s.pending = false;
+            if (SUCCEEDED(hr) && m.pData) {
+                std::vector<float> sdr(size_t(side) * side);
+                for (unsigned y = 0; y < side; ++y) {
+                    const uint32_t* row = reinterpret_cast<const uint32_t*>(static_cast<const uint8_t*>(m.pData) + size_t(y) * m.RowPitch);
+                    for (unsigned x = 0; x < side; ++x) {
+                        const uint32_t v = row[x];
+                        float c0, c1, c2;
+                        if (s.format == DXGI_FORMAT_R10G10B10A2_UNORM) {
+                            c0 = float(v & 1023u) / 1023.0f; c1 = float((v >> 10) & 1023u) / 1023.0f; c2 = float((v >> 20) & 1023u) / 1023.0f;
+                        } else {
+                            c0 = float(v & 255u) / 255.0f; c1 = float((v >> 8) & 255u) / 255.0f; c2 = float((v >> 16) & 255u) / 255.0f;
+                        }
+                        sdr[size_t(y) * side + x] = srgbToLinear(std::max(c0, std::max(c1, c2)));
+                    }
+                }
+                context->Unmap(s.stage, 0);
+                Log::get().note("hdr probe: HDR off, %ux%u px at the centre of the game's SDR picture (format %u, decoded with the sRGB "
+                                "curve). Brightest channel relative to SDR white. %s",
+                                side, side, unsigned(s.format), probeColumn("SDR measured", probeStats(sdr, side)).c_str());
+            }
+        }
+    }
+    const uint64_t now = GetTickCount64();
+    if (!s.pending && now - s.lastMs >= 1000) {
+        const D3D11_BOX box = {x0, y0, 0, x0 + side, y0 + side, 1};
+        context->CopySubresourceRegion(s.stage, 0, 0, 0, 0, back, 0, &box);
+        s.pending = true;
+        s.lastMs = now;
+    }
+    // The corner marks, just outside the box (after the copy, and never over it).
+    const unsigned t = s.thick, a = s.arm;
+    const unsigned left = x0 - t, top = y0 - t, right = x0 + side, bottom = y0 + side;
+    const unsigned lastX = right + t - a, lastY = bottom + t - a;
+    context->CopySubresourceRegion(back, 0, left, top, 0, s.markH, 0, nullptr);
+    context->CopySubresourceRegion(back, 0, lastX, top, 0, s.markH, 0, nullptr);
+    context->CopySubresourceRegion(back, 0, left, bottom, 0, s.markH, 0, nullptr);
+    context->CopySubresourceRegion(back, 0, lastX, bottom, 0, s.markH, 0, nullptr);
+    context->CopySubresourceRegion(back, 0, left, top, 0, s.markV, 0, nullptr);
+    context->CopySubresourceRegion(back, 0, right, top, 0, s.markV, 0, nullptr);
+    context->CopySubresourceRegion(back, 0, left, lastY, 0, s.markV, 0, nullptr);
+    context->CopySubresourceRegion(back, 0, right, lastY, 0, s.markV, 0, nullptr);
+    back->Release();
+}
+
+namespace {
 
 // The patterns, over the encoded backbuffer through the in-place path's view. Right of the F8 card (upper left, at most about a
 // third of the width), so the menu stays usable while they show.
@@ -638,7 +960,10 @@ void drawCalibration(ID3D11DeviceContext* context) {
         }
         return;
     }
-    if (!menuIsOpen()) return;   // the patterns go with the menu
+    const bool probe = g.calibMode == 3;
+    if (!probe) releaseProbe();
+    if (probe) logProbe(context);
+    if (!menuIsOpen() && !probe) return;   // the patterns go with the menu; the probe is aimed with it closed
     // The peak boxes measure the display's peak by eye; with the display mapped by DXMT (advanced.hdr_rolloff = display) its EETF
     // reshapes them, and DXMT reads the peak from macOS anyway (2026-12-01). Not drawn then; F8 does not offer them.
     if (g.calibMode == 1 && g.displayMap) {
@@ -651,9 +976,18 @@ void drawCalibration(ID3D11DeviceContext* context) {
     if (!ensureCalibration()) return;
     // The patterns right of the F8 card; the SDR comparison over the whole screen (it maps the left half and labels both).
     const bool split = g.calibMode == 2;
-    const float x0 = split ? 0.0f : std::floor(0.56f * g.backWidth), y0 = split ? 0.0f : std::floor(0.08f * g.backHeight);
-    const float w = split ? float(g.backWidth) : std::floor(0.40f * g.backWidth);
-    const float h = split ? float(g.backHeight) : std::floor(0.84f * g.backHeight);
+    float x0 = split ? 0.0f : std::floor(0.56f * g.backWidth), y0 = split ? 0.0f : std::floor(0.08f * g.backHeight);
+    float w = split ? float(g.backWidth) : std::floor(0.40f * g.backWidth);
+    float h = split ? float(g.backHeight) : std::floor(0.84f * g.backHeight);
+    // The probe: its box at the centre, the region around it wide enough for the corner marks.
+    const unsigned side = std::min(96u, std::max(16u, unsigned(0.04f * g.backHeight)));
+    const float thick = std::max(2.0f, std::floor(side / 24.0f)), margin = thick + 2.0f;
+    if (probe) {
+        if (!ensureProbe(side)) return;
+        x0 = std::floor(0.5f * (g.backWidth - side)) - margin;
+        y0 = std::floor(0.5f * (g.backHeight - side)) - margin;
+        w = h = side + 2.0f * margin;
+    }
     float sdrWhite = g.nits.scene;   // no reading: SDR white taken as scene white
     if (g_edrState.load(std::memory_order_acquire) == 1) {
         hdrrules::EdrReading r;
@@ -662,39 +996,54 @@ void drawCalibration(ID3D11DeviceContext* context) {
         if (hdrrules::edrUsable(r)) sdrWhite = hdrrules::edrSdrWhiteNits(r);
     }
     const float undo = !g.knee ? 0.0f : g.huePreserve ? 1.0f : 2.0f;   // the SDR side undoes ED-UP's knee (hdr_output_shaders.h)
-    const float v[12] = {float(g.calibMode), g.nits.scene, g.nits.ui, sdrWhite, g.effectivePq ? 1.0f : 0.0f, g.nits.peak, undo, 0.0f,
-                         x0, y0, w, h};
+    const float v[16] = {float(g.calibMode), g.nits.scene, g.nits.ui, sdrWhite, g.effectivePq ? 1.0f : 0.0f, g.nits.peak, undo,
+                         g.lateRelease ? 1.0f : 0.0f,
+                         x0, y0, w, h,
+                         float(side), margin, thick, 0.0f};
     context->UpdateSubresource(g.calibCb, 0, nullptr, v, 0, 0);
 
     ID3D11RenderTargetView* oldRtv[D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT] = {};
     ID3D11DepthStencilView* oldDsv = nullptr;
     ID3D11ComputeShader* oldCs = nullptr;
-    ID3D11UnorderedAccessView* oldUav = nullptr;
+    ID3D11UnorderedAccessView* oldUav[2] = {};
     ID3D11Buffer* oldCb = nullptr;
     ID3D11Predicate* oldPredicate = nullptr;
     BOOL oldPredicateValue = FALSE;
     context->OMGetRenderTargets(D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT, oldRtv, &oldDsv);
     context->CSGetShader(&oldCs, nullptr, nullptr);
-    context->CSGetUnorderedAccessViews(0, 1, &oldUav);
+    context->CSGetUnorderedAccessViews(0, 2, oldUav);
     context->CSGetConstantBuffers(0, 1, &oldCb);
     context->GetPredication(&oldPredicate, &oldPredicateValue);
     if (oldPredicate) context->SetPredication(nullptr, FALSE);
     context->OMSetRenderTargets(0, nullptr, nullptr);
-    ID3D11UnorderedAccessView* uav = g.backUav;
-    context->CSSetUnorderedAccessViews(0, 1, &uav, nullptr);
+    ID3D11UnorderedAccessView* uavs[2] = {g.backUav, probe ? g.probe.uav : nullptr};
+    context->CSSetUnorderedAccessViews(0, 2, uavs, nullptr);
     context->CSSetShader(g.calibCs, nullptr, 0);
     ID3D11Buffer* cb = g.calibCb;
     context->CSSetConstantBuffers(0, 1, &cb);
     context->Dispatch((unsigned(w) + 7) / 8, (unsigned(h) + 7) / 8, 1);
     context->CSSetConstantBuffers(0, 1, &oldCb);
     context->CSSetShader(oldCs, nullptr, 0);
-    context->CSSetUnorderedAccessViews(0, 1, &oldUav, nullptr);
+    context->CSSetUnorderedAccessViews(0, 2, oldUav, nullptr);
     context->OMSetRenderTargets(D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT, oldRtv, oldDsv);
     if (oldPredicate) context->SetPredication(oldPredicate, oldPredicateValue);
+    const uint64_t now = GetTickCount64();
+    if (probe && !g.probe.pending && now - g.probe.lastMs >= 1000) {
+        context->CopyResource(g.probe.stage, g.probe.buf);
+        g.probe.pending = true;
+        g.probe.lastMs = now;
+        g.probe.scene = g.nits.scene;
+        g.probe.sdrWhite = sdrWhite;
+        const float potential = g_edrPotential.load(std::memory_order_relaxed);
+        g.probe.displayPeak = potential > 1.0f ? 100.0f * potential : g.nits.peak;
+        g.probe.contentPeak = float(g.metaSent > 0 ? g.metaSent : 0);
+        g.probe.mapped = g.metaSent > 0;
+        g.probe.late = g.lateRelease;
+    }
     for (auto* rtv : oldRtv) if (rtv) rtv->Release();
     if (oldDsv) oldDsv->Release();
     if (oldCs) oldCs->Release();
-    if (oldUav) oldUav->Release();
+    for (auto* u : oldUav) if (u) u->Release();
     if (oldCb) oldCb->Release();
     if (oldPredicate) oldPredicate->Release();
 }
@@ -715,17 +1064,22 @@ void refreshSettings(ID3D11DeviceContext* context) {
         if (calib && readEdr(&probe)) startEdrThread();   // the macOS SDR white patch
     }
     const bool autoScene = sceneNitsAuto(cfg);
-    const bool autoUi = _stricmp(cfg.getString("advanced.hdr_ui_nits", "").c_str(), "auto") == 0;
+    const bool uiFollows = uiWhiteFollowsScene(cfg);
+    const bool autoUi = false;   // the UI follows scene white instead (uiFollows)
     const float scene = autoScene ? 0.0f : cfg.getFloat("advanced.hdr_scene_nits", 0.0f);
-    const float ui = autoUi ? 0.0f : cfg.getFloat("advanced.hdr_ui_nits", 0.0f);
+    const float ui = uiFollows ? 0.0f : cfg.getFloat("advanced.hdr_ui_nits", 0.0f);
     const float peak = configuredPeakNits(cfg);
     const bool hue = _stricmp(cfg.getString("advanced.hdr_highlights", "hue").c_str(), "channel") != 0;
     const bool grading = _stricmp(cfg.getString("advanced.hdr_grading", "game").c_str(), "off") != 0;
     const bool knee = rolloffKnee(cfg);
     const bool displayMap = rolloffDisplay(cfg) && !g.displayMapRefused;
+    const bool late = releaseLate(cfg);
     if (autoScene == g.autoScene && autoUi == g.autoUi && scene == g.cfgScene && ui == g.cfgUi && peak == g.cfgPeak &&
-        hue == g.huePreserve && grading == g.grading && knee == g.knee && displayMap == g.displayMap)
+        hue == g.huePreserve && grading == g.grading && knee == g.knee && displayMap == g.displayMap && late == g.lateRelease &&
+        uiFollows == g.uiFollowsScene)
         return;
+    g.lateRelease = late;
+    g.uiFollowsScene = uiFollows;
     g.displayMap = displayMap;
     g.autoPeak = peak <= 0.0f;
     g.autoScene = autoScene;
@@ -739,6 +1093,7 @@ void refreshSettings(ID3D11DeviceContext* context) {
     g.baseNits = hdrrules::resolveNits(scene, ui, peak, g.displayPeak);
     g.nits = hdrrules::applyAutoNits(g.baseNits, autoScene, autoUi, g.autoPeak, g.edr);
     if (displayMap) g.nits.peak = hdrrules::displayMapPeakNits(peak, g.nits.scene);
+    if (uiFollows) g.nits.ui = g.nits.scene;
     if (autoScene || autoUi || g.autoPeak) {
         hdrrules::EdrReading probe;
         if (readEdr(&probe)) startEdrThread();
@@ -808,6 +1163,7 @@ void refreshAutoWhite(ID3D11DeviceContext* context) {
     }
     hdrrules::HdrNits next = hdrrules::applyAutoNits(g.baseNits, g.autoScene, g.autoUi, g.autoPeak, r);
     if (g.displayMap) next.peak = hdrrules::displayMapPeakNits(g.cfgPeak, next.scene);
+    if (g.uiFollowsScene) next.ui = next.scene;
     if (next.scene == g.nits.scene && next.ui == g.nits.ui && next.peak == g.nits.peak) return;
     const bool peakMoved = std::fabs(next.peak - g.nits.peak) > 0.01f * g.nits.peak;
     g.nits = next;
@@ -1060,8 +1416,10 @@ void sendHdrMetadata(IDXGISwapChain* swapChain, ID3D11DeviceContext* context) {
     // Auto whites: nothing is given until macOS's reading is usable, so DXMT never keeps a white from before it (a first second
     // at 1333 nits, edvr_gfx_20261201_110454).
     if ((g.autoScene || g.autoUi) && g_edrState.load(std::memory_order_acquire) == 1 && !g.edrEverUsable) return;
-    // The reference white DXMT's EETF keeps: the scene's and the UI's, whichever is brighter. Given whenever it changes.
-    const float white = g.displayMap && dxmtMaps && g.effectivePq ? (g.nits.scene > g.nits.ui ? g.nits.scene : g.nits.ui) : 0.0f;
+    // The reference white DXMT's EETF keeps: scene white. Given whenever it changes. Not the brighter of scene and UI white (until
+    // 2026-12-01): a UI white above scene white then moved the knee, and the 3D scene's highlights between the two stopped being fitted
+    // (a blurred menu background brightened with UI white). A UI white above scene white is now fitted like a highlight.
+    const float white = g.displayMap && dxmtMaps && g.effectivePq ? g.nits.scene : 0.0f;
     if (white != g.refWhiteSent) {
         swapChain->SetPrivateData(kDxmtHdrReferenceWhite, sizeof(white), &white);
         g.refWhiteSent = white;
@@ -1095,7 +1453,7 @@ void sendHdrMetadata(IDXGISwapChain* swapChain, ID3D11DeviceContext* context) {
     g.metaSent = wanted;
     if (wanted > 0)
         Log::get().note("hdr: HDR10 metadata given (0x%08lX): content peak %d nits, BT.2020; DXMT maps the content to the display, "
-                        "leaving everything up to %.0f nits (scene or UI white) as it is", static_cast<unsigned long>(hr), wanted, white);
+                        "leaving everything up to %.0f nits (scene white) as it is", static_cast<unsigned long>(hr), wanted, white);
     else
         Log::get().note("hdr: HDR metadata cleared (0x%08lX): DXMT passes the PQ through", static_cast<unsigned long>(hr));
 }
@@ -1289,9 +1647,10 @@ void hdrOutputStartup() {
     const bool linear = _stricmp(encode.c_str(), "linear") == 0;
     g.wantPq = !linear;
     g.autoScene = sceneNitsAuto(cfg);
-    g.autoUi = _stricmp(cfg.getString("advanced.hdr_ui_nits", "").c_str(), "auto") == 0;
+    g.uiFollowsScene = uiWhiteFollowsScene(cfg);
+    g.autoUi = false;
     g.cfgScene = g.autoScene ? 0.0f : cfg.getFloat("advanced.hdr_scene_nits", 0.0f);
-    g.cfgUi = g.autoUi ? 0.0f : cfg.getFloat("advanced.hdr_ui_nits", 0.0f);
+    g.cfgUi = g.uiFollowsScene ? 0.0f : cfg.getFloat("advanced.hdr_ui_nits", 0.0f);
     g.cfgPeak = configuredPeakNits(cfg);
     g.autoPeak = g.cfgPeak <= 0.0f;
     g.calibMode = calibrationModeOf(cfg);
@@ -1326,6 +1685,7 @@ void hdrOutputStartup() {
     const std::string rolloff = cfg.getString("advanced.hdr_rolloff", "auto");
     g.knee = _stricmp(rolloff.c_str(), "renodx") != 0;
     g.displayMap = rolloffDisplay(cfg);
+    g.lateRelease = releaseLate(cfg);
     if (g.on && g.knee && !g.displayMap && _stricmp(rolloff.c_str(), "knee") != 0)
         Log::get().note("hdr: advanced.hdr_rolloff \"%s\" is not a value this reads; using knee (auto, display, knee, renodx)", rolloff.c_str());
     const std::string highlights = cfg.getString("advanced.hdr_highlights", "hue");
@@ -1537,6 +1897,7 @@ void hdrOutputAttach(ID3D11Device* device) {
                             r.reference);
     }
     if (g.displayMap) g.nits.peak = hdrrules::displayMapPeakNits(g.cfgPeak, g.nits.scene);
+    if (g.uiFollowsScene) g.nits.ui = g.nits.scene;
     if (g.calibMode) noteCalibration();
     {
         // The EDR reader runs whenever DXMT is here (2026-11-29): F8 shows what Auto would give on the whites and the peak, and
@@ -1801,6 +2162,39 @@ void hdrOutputNoteDraw(ID3D11DeviceContext* ctx) {
     if (ctx) noteToneDraw(ctx);
 }
 
+// The output copies whose pixel shader is not EDVR's copy replacement, so UI white cannot reach the game's 2D interface there (the main
+// menu, 2026-12-01: "269 output copies drew a shader that is not EDVR's copy"). Each distinct shader is named once, with its target's
+// size and format, so it can be found in the shader dumps and taught to the substitution (hdrShaderKind).
+void noteForeignOutputCopy(ID3D11DeviceContext* ctx, ID3D11PixelShader* ps) {
+    static uint64_t seen[16] = {};
+    static unsigned seenCount = 0;
+    const uint64_t hash = lookupShaderHash(ps);
+    for (unsigned i = 0; i < seenCount; ++i) if (seen[i] == hash) return;
+    if (seenCount >= 16) return;
+    seen[seenCount++] = hash;
+    unsigned w = 0, h = 0, fmt = 0;
+    ID3D11RenderTargetView* rtv = nullptr;
+    ctx->OMGetRenderTargets(1, &rtv, nullptr);
+    if (rtv) {
+        ID3D11Resource* res = nullptr;
+        rtv->GetResource(&res);
+        ID3D11Texture2D* tex = nullptr;
+        if (res) res->QueryInterface(__uuidof(ID3D11Texture2D), reinterpret_cast<void**>(&tex));
+        if (tex) {
+            D3D11_TEXTURE2D_DESC d = {};
+            tex->GetDesc(&d);
+            w = d.Width; h = d.Height; fmt = unsigned(d.Format);
+            tex->Release();
+        }
+        if (res) res->Release();
+        rtv->Release();
+    }
+    const uint64_t vs = lookupShaderHash(bindingGet(BindSlot::Vs));
+    Log::get().note("hdr: the game's output copy drew vs_%016llX / ps_%016llX into a %ux%u format %u target, not EDVR's copy replacement: "
+                    "UI white does not reach the game's 2D interface on this screen (%u such shader(s) so far)",
+                    static_cast<unsigned long long>(vs), static_cast<unsigned long long>(hash), w, h, fmt, seenCount);
+}
+
 bool hdrOutputNitsBind(ID3D11DeviceContext* ctx, ID3D11Buffer** saved, bool outputCopy) {
     *saved = nullptr;
     if (!ctx || !g.nitsCb) return false;
@@ -1819,6 +2213,7 @@ bool hdrOutputNitsBind(ID3D11DeviceContext* ctx, ID3D11Buffer** saved, bool outp
             ++g_nitsBinds.copyByContext;
         } else {
             ++g_nitsBinds.copyOther;
+            noteForeignOutputCopy(ctx, bound);
         }
     }
     if (!ps || (ps != g.tonePs && ps != g.toneNoBloomPs && ps != g.copyPs)) return false;
@@ -1982,6 +2377,8 @@ void hdrOutputShutdown() {
     g_edrStop.store(true, std::memory_order_relaxed);
     if (g.calibCs) { g.calibCs->Release(); g.calibCs = nullptr; }
     if (g.calibCb) { g.calibCb->Release(); g.calibCb = nullptr; }
+    releaseProbe();
+    releaseSdrProbe();
     if (g.encodeCs) { g.encodeCs->Release(); g.encodeCs = nullptr; }
     if (g.drawVs) { g.drawVs->Release(); g.drawVs = nullptr; }
     if (g.drawPs) { g.drawPs->Release(); g.drawPs = nullptr; }
