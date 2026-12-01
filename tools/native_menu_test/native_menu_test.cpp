@@ -457,7 +457,7 @@ int wmain(int argc, wchar_t** argv) {
                 c.capPx = fs.capPx;
                 c.compact = true;
                 c.tabCount = 5;
-                const char* tabs[5] = {"Performance", "Visual", "Hotkeys", "Status", "Debug"};
+                const char* tabs[5] = {"Performance", "Visual", "Controls", "Status", "Debug"};
                 for (int i = 0; i < 5; ++i) std::snprintf(c.tabs[i], sizeof(c.tabs[i]), "%s", tabs[i]);
                 c.activeTab = 3;
                 int em = edvr::flatStatusEmPx(fs.capPx);
@@ -505,7 +505,7 @@ int wmain(int argc, wchar_t** argv) {
         // The flat tab strip (menu_tab_strip.h): the five flat tabs, measured in the bold tab face, fit the card's row at every flat size with no
         // window and no arrows, at or above the floor of the face; and each tab's rect is at least its name's width (the raster draws a name in its rect).
         {
-            const char* flatTabs[5] = {"Performance", "Visual", "Hotkeys", "Status", "Debug"};
+            const char* flatTabs[5] = {"Performance", "Visual", "Controls", "Status", "Debug"};
             for (const int outH : {720, 1080, 1440, 2160}) {
                 const edvr::FlatCardSize fs = edvr::flatCardSize(outH * 16 / 9, outH, edvr::kFlatMenuCardHeightFrac);
                 const int room = fs.cardPx - 2 * (fs.capPx * 8 / 10);

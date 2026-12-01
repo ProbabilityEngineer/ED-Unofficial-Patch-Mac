@@ -37,7 +37,9 @@ inline constexpr MenuPageDef kMenuPages[] = {
     {"Fixes", false, true, false, MenuPageSource::Settings, MenuPageTier::Fix, "fixes", true, MenuPagePost::None},
     {"Visual", false, true, false, MenuPageSource::Settings, MenuPageTier::Fix, "visual", true, MenuPagePost::None},
     {"Native on foot", false, true, false, MenuPageSource::Settings, MenuPageTier::Fix, "native_on_foot", true, MenuPagePost::AimChoiceAfterLookToAim},
-    {"Hotkeys", true, true, false, MenuPageSource::Hotkeys, MenuPageTier::Fix, nullptr, false, MenuPagePost::None},
+    // Flat calls the page Controls (2026-12-01): its key rows and the input settings (kFlatControlsRows: Mouse recentre). VR keeps Hotkeys.
+    {"Controls", true, false, false, MenuPageSource::Hotkeys, MenuPageTier::Fix, nullptr, false, MenuPagePost::None},
+    {"Hotkeys", false, true, false, MenuPageSource::Hotkeys, MenuPageTier::Fix, nullptr, false, MenuPagePost::None},
     {"Plugins", false, true, false, MenuPageSource::Plugins, MenuPageTier::Fix, nullptr, false, MenuPagePost::None},
     // Flat shows the Monitor as a panel of its own (hotkey.monitor_panel; menu_policy.h monitorPanel), not as a tab.
     {"Monitor", false, true, false, MenuPageSource::Monitor, MenuPageTier::Fix, nullptr, false, MenuPagePost::None},
