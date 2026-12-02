@@ -43,6 +43,9 @@ inline constexpr FlatPageRow kFlatPageRows[] = {
     {"fix", "station_window_distance", FlatRowRead::Allowlist},
     // Under it, and dimmed while Optimized stations is off (menu.cpp): the rooms behind a carrier's shut doors; also `menu performance`, on VR's page.
     {"fix", "skip_rooms_behind_doors", FlatRowRead::Allowlist},
+    // Fast login (2026-12-02): fix.fast_login, the loading pumps keep their libcurl connection (net_keepalive.cpp). Takes a restart: the hooks go in once,
+    // at start-up; the menu marks a change pending. After the [fix] rows above in edvr.ini, so it sits under Sharpening.
+    {"fix", "fast_login", FlatRowRead::Allowlist},
     // The frame-rate readout and its copy in the menu card (2026-11-16): `menu performance`, so VR's page has them too (the yaw and pitch rows mean nothing on a
     // screen and stay VR's). They sit after the [fix] rows: the tab's order is edvr.ini's.
     {"menu", "fps_overlay", FlatRowRead::Allowlist},

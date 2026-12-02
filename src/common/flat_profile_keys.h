@@ -75,6 +75,8 @@ inline bool flatProfileReadsKey(const char* key) {
         std::strcmp(key, "fix.station_window_distance") == 0 ||
         // The rooms behind a carrier's shut bulkhead doors (optimized_station.cpp, the door rule; the Skip rooms behind doors row).
         std::strcmp(key, "fix.skip_rooms_behind_doors") == 0 ||
+        // Fast login (net_keepalive.cpp): the loading pumps keep their libcurl connection. Read once at start-up; off by default.
+        std::strcmp(key, "fix.fast_login") == 0 ||
         // TEMPORARY (the concourse cull and its glass panes, optimized_station.cpp and concourse_pane.cpp, docs\concourse-cull-2026-11-05.md): flat and VR alike.
         // Unlisted, getString answers "off" here (the cull and the pane mode stay off, a hotkey reads empty and binds nothing) and the keys log nothing. Remove with the arc.
         std::strcmp(key, "diag.concourse_cull") == 0 ||
