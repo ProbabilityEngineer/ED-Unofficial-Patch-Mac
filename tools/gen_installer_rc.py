@@ -4,7 +4,7 @@
 --version-header writes edvr_version.h (EDVR_VERSION_STRING, the `git describe`
 string the log's first lines print); --version-rc writes a standalone .rc
 holding only a VERSIONINFO. build.bat runs both. flat_ini_bytes() is the
-default edvr-flat.ini that tools/install_edvr.py writes.
+default edup-flat.ini that tools/install_edup.py writes.
 
 The name is historical: until 2026-11-21 this also generated the Windows
 installer's and launcher's resource scripts (payload, manifest, icon). Those
@@ -24,7 +24,7 @@ import sys
 
 
 def flat_ini_bytes():
-    """The shipped edvr-flat.ini: the flat profile's own default settings."""
+    """The shipped edup-flat.ini: the flat profile's own default settings."""
     return (b'# Experimental flat temporal profile: visual qualification in progress.\r\n'
             b'# F8 opens the AA menu: Off / TAA / DLSS / FSR3 / XeSS-SR and DLSS model presets.\r\n'
             b'# temporal_aa: off, on (TAA), dlaa (native SS), dlss, fsr, xess. Game SS controls render scale.\r\n'
@@ -43,7 +43,7 @@ def flat_ini_bytes():
             b'flat_origin_capture = off\r\n\r\n'
             b'[log]\r\nenabled = 1\r\n\r\n'
             b'[advanced]\r\n'
-            b'# The mod EDVR chains through (EDHM, ReShade) is set once, in edvr.ini, and applies to the flat profile too.\r\n'
+            b'# The mod ED-UP chains through (EDHM, ReShade) is set once, in edup.ini, and applies to the flat profile too.\r\n'
             b'# Leave this empty to use that. A file name here overrides it for flat; none runs flat without the chain.\r\n'
             b'real_dll =\r\n')
 
@@ -79,7 +79,7 @@ def origin_url_https():
     """The origin remote as an https://github.com/... link with no trailing
     .git, for a Comments string that gives someone skeptical of an unsigned
     binary somewhere to check it. `git remote get-url origin` rather than a
-    hand-typed constant for the same reason EDVR_VER is `git describe`: a
+    hand-typed constant for the same reason EDUP_VER is `git describe`: a
     repo that moves keeps a hand-typed URL that is quietly wrong. No git, no
     repo, or no `origin` remote falls back to the project's known home rather
     than failing a build over a Comments string.
@@ -262,7 +262,7 @@ def self_test():
     assert parse_version_tuple('v0.22.3-mfx-32-g5818a391') == (0, 22, 3, 32)
     assert parse_version_tuple('linux-v0.23.0') == (0, 0, 0, 0)
 
-    # The default edvr-flat.ini install_edvr.py writes (and aa_compare_test pins the F7 line of).
+    # The default edup-flat.ini install_edup.py writes (and aa_compare_test pins the F7 line of).
     flat_ini = flat_ini_bytes()
     assert b'temporal_aa = off' in flat_ini and b'menu = F8' in flat_ini
     assert b'[diag]\r\n' in flat_ini and b'flat_origin_capture = off\r\n' in flat_ini

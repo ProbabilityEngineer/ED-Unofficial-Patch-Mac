@@ -9,7 +9,7 @@
 //       (four pointers and two floats on the stack): ONLY arguments 5 and 6 change, the other four registers and the return value are the caller's; no tangents, a frustum
 //       the cull already covers and a flat session pass through bit for bit; the first call that had the frusta and the ten-minute heartbeat are what the log says (and nothing
 //       else is written); a refusal is one line
-//   C6  tools\terrain_cover_fixture.log is what the production hook writes for the scripted session (python tools\edvr_log.py --tally cover reads it)
+//   C6  tools\terrain_cover_fixture.log is what the production hook writes for the scripted session (python tools\edup_log.py --tally cover reads it)
 //   C7  the wiring, read as text
 //
 //   terrain_cover_test --self-test <repo root> | --dry-run | --print-fixture
@@ -728,7 +728,7 @@ int main(int argc, char** argv) {
         const std::string built = fixtureLog();
         const std::string fixture = slurp(root + "\\tools\\terrain_cover_fixture.log");
         check(!fixture.empty(), "C6 tools\\terrain_cover_fixture.log is readable");
-        check(fixture == built, "C6 the log tool's fixture file is what the production hook writes for the scripted session, byte for byte (python tools\\edvr_log.py --tally cover reads it; regenerate with --print-fixture)");
+        check(fixture == built, "C6 the log tool's fixture file is what the production hook writes for the scripted session, byte for byte (python tools\\edup_log.py --tally cover reads it; regenerate with --print-fixture)");
         check(occurrences(built, "hook live at exe+0x44414E0") == 1 && occurrences(built, "terrain cull cover: first call: ") == 1 && occurrences(built, "terrain cull cover: armed; ") == 3 &&
                   occurrences(built, "\n") == 5 && occurrences(built, "armed; 60000 of 60001 calls widened") == 1 && occurrences(built, "armed; 0 of 0 calls widened") == 1 && occurrences(built, "armed; 0 of 60000 calls widened") == 1,
               "C6 ...and it carries the live line, one first call, and three heartbeats: 60000 of 60001 widened, 0 of 0 and 0 of 60000, and no other line");
@@ -741,7 +741,7 @@ int main(int argc, char** argv) {
         const std::string hook = slurp(root + "\\src\\d3d11\\terrain_cull_cover_hook.cpp");
         const std::string core = slurp(root + "\\src\\d3d11\\terrain_cull_cover_core.h");
         const std::string build = slurp(root + "\\build.bat");
-        const std::string ini = slurp(root + "\\edvr.ini");
+        const std::string ini = slurp(root + "\\edup.ini");
         check(occurrencesLive(device, "terrainCullCoverInstall(!runtimeScopeIncludesVr());") == 1 && precedes(device, "vertexResyncInstall();", "terrainCullCoverInstall(!runtimeScopeIncludesVr());"),
               "C7.a device_hook.cpp installs the cover once, with the install scope, in the startup block");
         check(occurrencesLive(device, "terrainCullCoverPoll(stampMs());") == 1 && precedes(device, "vScreenRefreshConfig();", "terrainCullCoverPoll(stampMs());"), "C7.b ...and polls it once a second after the config reload");
@@ -755,7 +755,7 @@ int main(int argc, char** argv) {
         check(occurrences(hook, "return forward(a, b, c, d, r.vfov, r.aspect);") == 1 && occurrences(hook, "BuilderFn = uintptr_t (__fastcall*)(uintptr_t, uintptr_t, uintptr_t, uintptr_t, float, float);") == 1,
               "C7.d the detour forwards the four register arguments untouched and only the two floats it computed");
         check(!has(hook, "Config::") && !has(hook, "getBool(") && !has(hook, "getString(") && !has(core, "terrain_cull_cover =") && !has(ini, "terrain_cull_cover"),
-              "C7.e there is no key: the hook reads no config and edvr.ini documents none");
+              "C7.e there is no key: the hook reads no config and edup.ini documents none");
         check(occurrences(build, "\"src\\d3d11\\terrain_cull_cover_hook.cpp\"") >= 1 && occurrences(build, ":rig_terrain_cover_test") == 1, "C7.f build.bat compiles the hook into the DLL and has this rig");
     }
     std::printf("terrain_cover_test: %u checks, 0 failures\n", checks);

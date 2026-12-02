@@ -99,8 +99,9 @@ Installation is manual for now. Quit Elite first.
    for the Frontier launcher, or the game's folder under
    `Program Files (x86)/Steam/steamapps/common/Elite Dangerous/Products/`
    for Steam. It is the folder with `EliteDangerous64.exe` in it.
-3. Copy `d3d11.dll` and `edvr-flat.ini` from the release zip into it. Keep
-   your own `edvr-flat.ini` if you already have one.
+3. Copy `d3d11.dll` and `edup-flat.ini` from the release zip into it. Keep
+   your own settings file if you already have one: `edup-flat.ini`, or
+   `edvr-flat.ini` from an earlier version (see Settings).
 4. Start the game and press **F8** for the settings menu.
 
 Frontier's launcher may remove `d3d11.dll` when it verifies the game files;
@@ -127,14 +128,20 @@ To undo it, put the backup back.
 
 ### Checking it worked
 
-The game folder gets an `edvr_logs` folder, and each session writes an
-`edvr_gfx_*.log` there. Its first line names the version.
+The game folder gets an `edup_logs` folder (`edvr_logs` before the ED-UP
+rename), and each session writes an `edvr_gfx_*.log` there. Its first line
+names the version.
 
 ## Settings
 
-Settings are in `edvr-flat.ini` next to the game; F8 changes them in the game.
-[edvr.ini](edvr.ini) in this repository documents every setting. The settings
-files keep their ED-UP (formerly EDVR) names, so existing ones keep working.
+Settings are in `edup-flat.ini` next to the game; F8 changes them in the game.
+[edup.ini](edup.ini) in this repository documents every setting.
+
+Before the ED-UP rename the file was `edvr-flat.ini`. An existing
+`edvr-flat.ini` keeps working, and F8 keeps saving to it, as long as there is no
+`edup-flat.ini` beside it. To move to the new name, rename it to
+`edup-flat.ini`; do not copy the release's `edup-flat.ini` in beside it, or that
+one is read instead and your settings seem to vanish.
 
 Keys (each can be changed or turned off in the `[hotkey]` section):
 
@@ -146,7 +153,7 @@ Keys (each can be changed or turned off in the `[hotkey]` section):
 ## Running alongside other mods
 
 EDHM also installs itself as `d3d11.dll`. Rename EDHM's file and name it in
-`edvr-flat.ini` as `real_dll`; ED-UP for Mac then passes everything through
+`edup-flat.ini` as `real_dll`; ED-UP for Mac then passes everything through
 EDHM. [docs/manual-install.md](docs/manual-install.md#running-alongside-edhm-by-hand)
 has the procedure.
 

@@ -22,7 +22,7 @@
 // edit a copy and must trip the pin.
 //
 // FIXTURES (tools/orbital_width_test/fixtures; game assets, kept as the other rigs keep theirs):
-//   vs_C7FA0C0F5DD49180.dxbc       edvr_logs/shaders of the Frontier install, FNV-1a 64 C7FA0C0F5DD49180
+//   vs_C7FA0C0F5DD49180.dxbc       edup_logs/shaders of the Frontier install, FNV-1a 64 C7FA0C0F5DD49180
 //   draw_180540_23650.bin          the draw of frame 23650, ordinal 346 of the 2026-10-06 18:05:40 eye run (the file layout is
 //                                  in the scratch script that made it, summarised at loadDraw): VS b1 rows 0..332, vertex
 //                                  buffer 0 (8194 x float4), vertex buffer 1 (5 instances x 15 floats), the 2016x1949 target.
@@ -468,7 +468,7 @@ static void bindingCases(const std::vector<BYTE>& game, ID3D11VertexShader* orig
         check(result.retried && !result.restored && b.needsRestore(), "a restore that failed twice is retried once and still owed");
         ComPtr<ID3D11VertexShader> stuck;
         g_ctx->VSGetShader(&stuck, nullptr, nullptr);
-        check(stuck.Get() == patched, "...and EDVR's shader is still bound until it is settled (the buffer slot, whose setter worked, is the game's again)");
+        check(stuck.Get() == patched, "...and ED-UP's shader is still bound until it is settled (the buffer slot, whose setter worked, is the game's again)");
         stuck.Reset();  // a reference of the test's own would read as a leak below
         check(!b.begin(g_ctx.Get(), patched, constants.Get(), acceptAll), "no new draw begins while one is owed");
         check(!b.settle(g_ctx.Get(), failingSetVs) && b.needsRestore(), "a settle whose setter faults changes nothing and is still owed");

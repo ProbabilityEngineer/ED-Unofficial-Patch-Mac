@@ -105,9 +105,9 @@ Useful initial commands, run in the active worktree:
 
 ```powershell
 $game = 'C:\Users\seanm\AppData\Local\Frontier_Developments\Products\elite-dangerous-odyssey-64'
-python tools/edvr_log.py --target $game --expect-build 22cabf3c --version
-python tools/edvr_log.py --target $game --expect-build 22cabf3c --grep 'native preview camera:|CodeHook native-preview'
-python tools/edvr_log.py --target $game --expect-build 22cabf3c --health
+python tools/edup_log.py --target $game --expect-build 22cabf3c --version
+python tools/edup_log.py --target $game --expect-build 22cabf3c --grep 'native preview camera:|CodeHook native-preview'
+python tools/edup_log.py --target $game --expect-build 22cabf3c --health
 python tools/eye_bmp_to_png.py --help
 ```
 
@@ -277,7 +277,7 @@ Installed code validation:
 - `build/rc1-followups/flight5/promote-native.log`: clean promotion, 41.1 s.
 
 Follow AGENTS for full validation, commit, merge/push and clean DLL promotion.
-Set `EDVR_XESS_SDK` to the main checkout's `third_party\xess`. The machine-wide
+Set `EDUP_XESS_SDK` to the main checkout's `third_party\xess`. The machine-wide
 build lock is shared with other worktrees; do not bypass it. Install Frontier
 with `--scope both --dlss --xess`, dry-run then actual then `--verify-only`,
 without `--ini`. No new RC tag or release is requested.

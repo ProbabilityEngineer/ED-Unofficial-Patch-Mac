@@ -230,7 +230,7 @@ inline void renameTone(edvr::FlatTraceEvent& e, void* context) {
 }  // namespace copy_structure_test
 
 // ---- the fixture: tools\flat_upscale_fixture.log, a good flight below the output and three episodes, held to what the formatters write --
-// edvr_log.py --flat-upscale's own self-test reads the checked-in file. Regenerate it with `flat_temporal_test.exe --write-fixture <path>`
+// edup_log.py --flat-upscale's own self-test reads the checked-in file. Regenerate it with `flat_temporal_test.exe --write-fixture <path>`
 // after a deliberate change to a line's text; the check in flatCopyStructureTests fails the build until the file says what the formatters
 // say. The lines the DLL writes inline (the key's, the route's, the runtime's counters) are copied from real logs (the rc.5 user's of
 // 2026-10-01 and Sean's of 2026-09-30) and held to the runtime's source by the pins there. The base is a good flight: a startup of
@@ -1097,7 +1097,7 @@ inline int flatCopyStructureTests() {
         // The panel's inputs: published bits, the sizes, and the stand-down lines that carry them.
         expect(count(runtime, "(s.hdrKey == FlatHdrKey::Auto ? 4u : 0u) | (taaAbove ? 8u : 0u)") == 1 &&
                    count(runtime, "const bool taaAbove = known && s.engine == FlatMonoResolveMode::Taa && rw > ow && rh > oh;") == 1,
-               "the refusal word carries the key (bit 2) and EDVR's TAA above the output (bit 3)");
+               "the refusal word carries the key (bit 2) and ED-UP's TAA above the output (bit 3)");
         expect(count(runtime, "flatStandDownFormatEntered(text, sizeof(text), frame, s.standDown, renderSize);") == 1 &&
                    count(runtime, "flatStandDownFormatStill(text, sizeof(text), frame, s.standDown, now, renderSize);") == 1 &&
                    count(runtime, "flatRenderSizeWords(sizes, sizeof(sizes), rw, rh, ow, oh);") == 1,

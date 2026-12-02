@@ -893,7 +893,7 @@ struct State {
     // the whole frame, first game draw to Present, and the resolver's dispatches plus
     // backend call. A timer is owned until its sample is read; with none free the
     // frame is skipped and counted.
-    flatcpu::Census census{flatcpu::kRenderPeriod, false};   // off until advanced.flat_cpu_timing (or EDVR_FLAT_CPU_CLOCKS=1) says otherwise
+    flatcpu::Census census{flatcpu::kRenderPeriod, false};   // off until advanced.flat_cpu_timing (or EDUP_FLAT_CPU_CLOCKS=1) says otherwise
     flatcpu::OffWindow offWindow;                 // the present interval while no temporal mode runs (F7), owner thread
     FlatPairFactsMemo pairFacts;                  // what a draw's shader pair alone says (flat_pair_facts.h), owner thread
     FlatOffscreenMemo offscreen;                  // the previous verified class-4 draw of the frame (flat_offscreen_fast.h), owner thread
@@ -3452,7 +3452,7 @@ const char* witnessModuleBrief(void* p, char* buf, size_t bufLen) {
                            reinterpret_cast<LPCSTR>(&witnessModuleBrief), &self);
     }
     _snprintf_s(buf, bufLen, _TRUNCATE, "%s%s+0x%llX",
-                (self && mbi.AllocationBase == self) ? "EDVR's own " : "", leaf,
+                (self && mbi.AllocationBase == self) ? "ED-UP's own " : "", leaf,
                 static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(p) -
                                                 reinterpret_cast<uintptr_t>(mbi.AllocationBase)));
     return buf;
@@ -3468,7 +3468,7 @@ bool witnessWalk(const void* buffer) {
         if (!isExecutableAddress(frames[i])) continue;
         char briefBuf[96];
         const char* brief = witnessModuleBrief(frames[i], briefBuf, sizeof(briefBuf));
-        if (std::strncmp(brief, "EDVR's own ", 11) == 0) continue;
+        if (std::strncmp(brief, "ED-UP's own ", 12) == 0) continue;
         site = frames[i]; break;
     }
     if (!site) { ++w.dedupHits; return false; }
@@ -4004,12 +4004,12 @@ static void hdrReadKey(State& s, uint64_t frame) {
     const FlatHdrKey key = FlatHdrKey::Auto;
     s.hdrKey = key; s.hdrKeyRead = true;
     Log::get().note("flat late overlay blend diagnostic: event=armed ready=1 sample-limit=1-per-5s-window; actual bindings and GetDesc only on dual-source-blend refusal; acceptance unchanged");
-    // The crash-safe trail's first line (flat_hdr_crumbs.h): proof, in edvr_breadcrumbs.txt itself, that this build has the
+    // The crash-safe trail's first line (flat_hdr_crumbs.h): proof, in edup_breadcrumbs.txt itself, that this build has the
     // crumbs and that the route is on, so a trail without an "admitted" after it is a session that ended before the route
     // took a frame, and a file without it came from a build that has none or from a device that is not DXMT's (the gate: this
     // writes nothing, and the log says nothing, off DXMT). The log says so too, for whoever reads it first.
     if (hdrCrumbArmed(flatHdrKeyName(key)))
-        Log::get().note("flat hdr route: crash-safe trail on: edvr_breadcrumbs.txt gets a line before and after every step of the first "
+        Log::get().note("flat hdr route: crash-safe trail on: edup_breadcrumbs.txt gets a line before and after every step of the first "
                         "%u frames that reach the resolver, at most %u lines a session; if the process ends inside the treatment, the last "
                         "'gfx: hdr-treat' line there names the step",
             static_cast<unsigned>(kHdrCrumbFrames), static_cast<unsigned>(kHdrCrumbCap));
@@ -4875,7 +4875,14 @@ void flatRuntimePresent(IDXGISwapChain* swap, uint64_t frame, HRESULT hr, UINT f
             if (timingChanged || !s.cpuTimingRead) {
                 s.cpuTimingRead = true;
                 Log::get().note("flat runtime: CPU timing in the log %s (advanced.flat_cpu_timing = %s%s)", timingWanted ? "on" : "off",
-                                timingKey ? "on" : "off", timingEnv ? "; EDVR_FLAT_CPU_CLOCKS decides it" : "");
+                                timingKey ? "on" : "off", timingEnv ? "; EDUP_FLAT_CPU_CLOCKS decides it" : "");
+                if (flatcpu::clocksEnvLegacy()) {
+                    static bool saidLegacy = false;   // this block runs on the render thread only
+                    if (!saidLegacy) {
+                        saidLegacy = true;
+                        Log::get().note("[edup] WARNING: EDVR_FLAT_CPU_CLOCKS is deprecated; set EDUP_FLAT_CPU_CLOCKS instead");
+                    }
+                }
             }
         }
         // fix.character_motion (Visual tab), live: the second skin gives skinned characters (on-foot NPCs) their own motion in the
@@ -8345,7 +8352,7 @@ bool FlatRuntimeDrawScope::treatNoScene(bool stoodDown) {
 void FlatRuntimeDrawScope::treatHdr(const FlatMonoFrame& selected, uint32_t srvSlot) {
     auto& s = state();
     const FlatMonoResolveMode effectiveMode=s.engine;
-    // Crash-safe breadcrumbs (flat_hdr_crumbs.h, edvr_breadcrumbs.txt): the route took this frame. The first frames that
+    // Crash-safe breadcrumbs (flat_hdr_crumbs.h, edup_breadcrumbs.txt): the route took this frame. The first frames that
     // reach the resolver write a crumb before and after every step from here to the frame's Present, so a session that
     // ends inside the treatment names the step; after the third, this is one compare. They change nothing the route does.
     hdrCrumbAdmit(s.prefix.frame, flatMonoResolveModeName(effectiveMode));

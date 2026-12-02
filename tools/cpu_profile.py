@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Bounded WPR CPU capture for an installed EDVR game; never edits the game.
+"""Bounded WPR CPU capture for an installed ED-UP game; never edits the game.
 
 Run --self-test without elevation. Capture requires an administrator token.
 --dry-run validates and prints the plan without creating files or sessions.
@@ -16,7 +16,7 @@ the queue events for GPU analysis. --gpu cannot be combined with --memory-ring.
 --status-json samples Status.json at 4 Hz while recording (on by default when
 the Frontier Saved Games copy exists) into <output>\\status_samples.jsonl.
 
-Once recording starts, each installed EDVR DLL's embedded CodeView record is
+Once recording starts, each installed ED-UP DLL's embedded CodeView record is
 matched, by PDB name and GUID+age, against build\\ and the install receipt's
 own source directory; a match is copied into <output>\\symbols\\ so a later
 rebuild of build\\ can never orphan an already-captured trace. Unmatched is
@@ -34,6 +34,8 @@ import json
 import math
 import os
 from pathlib import Path, PureWindowsPath
+
+import edup_env
 import shutil
 import struct
 import subprocess
@@ -45,8 +47,8 @@ import xml.etree.ElementTree as ET
 from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
-PROFILE = ROOT / "tools" / "cpu_profile" / "edvr_cpu.wprp"
-ANALYZER = ROOT / "build" / "cpu_profile" / "EdvrCpuProfile.dll"
+PROFILE = ROOT / "tools" / "cpu_profile" / "edup_cpu.wprp"
+ANALYZER = ROOT / "build" / "cpu_profile" / "EdupCpuProfile.dll"
 SMOKE = ROOT / "build" / "openxr_trace_test.exe"
 GAME = "EliteDangerous64.exe"
 
@@ -56,9 +58,9 @@ def source_hashes():
     # a new one must invalidate the validated-build stamp like Program.cs does.
     sources = sorted("tools/cpu_profile/" + path.name
                      for path in (ROOT / "tools" / "cpu_profile").glob("*.cs"))
-    names = (*sources, "tools/cpu_profile/EdvrCpuProfile.csproj",
+    names = (*sources, "tools/cpu_profile/EdupCpuProfile.csproj",
              "tools/cpu_profile/Directory.Build.props",
-             "tools/cpu_profile/edvr_cpu.wprp", "src/common/native_cpu_trace_events.h")
+             "tools/cpu_profile/edup_cpu.wprp", "src/common/native_cpu_trace_events.h")
     # Normalize source line endings so git's Windows checkout conversion is inert.
     return {name: hashlib.sha256((ROOT / name).read_text(encoding="utf-8").encode("utf-8")).hexdigest()
             for name in names}
@@ -77,7 +79,7 @@ def build_analyzer(args):
     dotnet = shutil.which("dotnet")
     if not dotnet:
         raise ValueError("The optional profiling analyzer requires the .NET 8 SDK")
-    selected = args.trace_event_directory or os.environ.get("EDVR_TRACE_EVENT_DIR")
+    selected = args.trace_event_directory or edup_env.get("EDUP_TRACE_EVENT_DIR")
     if selected:
         candidates = [Path(selected)]
     else:
@@ -89,14 +91,14 @@ def build_analyzer(args):
         raise ValueError("TraceEvent assemblies were not found; supply --trace-event-directory. No download is performed.")
     output = ANALYZER.parent
     intermediate = str(output / "obj") + os.sep
-    command = [dotnet, "build", str(ROOT / "tools/cpu_profile/EdvrCpuProfile.csproj"),
+    command = [dotnet, "build", str(ROOT / "tools/cpu_profile/EdupCpuProfile.csproj"),
                "-c", "Release", "--nologo", "--output", str(output),
                "-p:TraceEventDirectory=" + str(dependency),
                "-p:BaseIntermediateOutputPath=" + intermediate,
                "-p:MSBuildProjectExtensionsPath=" + intermediate]
     if args.dry_run:
         print(json.dumps(dict(command=command, self_test=[dotnet, str(ANALYZER), "--self-test"]), indent=2))
-        print("[edvr] dry run: wrote nothing; no compiler or analyzer was started.")
+        print("[edup] dry run: wrote nothing; no compiler or analyzer was started.")
         return 0
     print(invoke(command, timeout=180), flush=True)
     print(invoke([dotnet, str(ANALYZER), "--self-test"]), flush=True)
@@ -162,7 +164,7 @@ def invoke(command, timeout=120, preserve_on_interrupt=False, on_progress=None):
             def defer_interrupt():
                 nonlocal interrupted
                 interrupted += 1
-                print("[edvr] Ctrl+C deferred while saving; keep this window open. "
+                print("[edup] Ctrl+C deferred while saving; keep this window open. "
                       "The same WPR stop continues within its original timeout; closing the window cannot be protected.",
                       flush=True)
             def progress(phase):
@@ -172,7 +174,7 @@ def invoke(command, timeout=120, preserve_on_interrupt=False, on_progress=None):
                     except KeyboardInterrupt:
                         defer_interrupt()
                     except Exception as exc:
-                        print("[edvr] save progress unavailable: " + type(exc).__name__, flush=True)
+                        print("[edup] save progress unavailable: " + type(exc).__name__, flush=True)
             progress("started")
             while True:
                 try:
@@ -208,7 +210,7 @@ def write_status(directory, state, **values):
     temporary = directory / "status.pending"
     temporary.write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
     temporary.replace(path)
-    print("[edvr] cpu profile: " + state, flush=True)
+    print("[edup] cpu profile: " + state, flush=True)
 
 
 def session_command(wpr, operation, *arguments, instance):
@@ -254,7 +256,7 @@ def record(wpr, profile, output, instance, workload, runner=invoke, filemode=Fal
     except BaseException as exc:
         failure = exc
     try:
-        print("[edvr] saving trace (up to 180 seconds); keep this window open. "
+        print("[edup] saving trace (up to 180 seconds); keep this window open. "
               "Ctrl+C is deferred during saving; closing the window cannot be protected.", flush=True)
         runner(stop, timeout=180, preserve_on_interrupt=True, on_progress=on_save_progress)
     except KeyboardInterrupt:
@@ -506,17 +508,17 @@ def native_log_time(line):
 
 def flight_version(target, pid, expected, process_created):
     # Keep all flight-log discovery/reading in the sanctioned log module.
-    import edvr_log
-    for directory in edvr_log.log_dirs_for(str(target), "openxr"):
-        for _, _, path in edvr_log.find_logs(directory, "openxr"):
+    import edup_log
+    for directory in edup_log.log_dirs_for(str(target), "openxr"):
+        for _, _, path in edup_log.find_logs(directory, "openxr"):
             if Path(path).name.endswith("_%d.log" % pid):
-                line, actual, _ = edvr_log.version_line(edvr_log.read_text(path))
+                line, actual, _ = edup_log.version_line(edup_log.read_text(path))
                 logged = native_log_time(line)
                 # Native timestamps truncate to milliseconds; allow that precision
                 # only, so a recent old log cannot pass after PID reuse.
                 if logged is None or logged < process_created - 0.001:
                     continue
-                if not edvr_log.version_matches(actual, expected):
+                if not edup_log.version_matches(actual, expected):
                     raise ValueError("Captured flight build %r does not match %r" % (actual, expected))
                 return dict(log=path, version=actual)
     raise FileNotFoundError("No fresh native flight log found for captured PID %d" % pid)
@@ -531,13 +533,13 @@ def wait_for_flight_version(target, process, expected, timeout=30, finder=flight
             verified = finder(target, process.pid, expected, created)
         except FileNotFoundError:
             if process.exited():
-                raise RuntimeError("Elite exited before its native EDVR log appeared")
+                raise RuntimeError("Elite exited before its native ED-UP log appeared")
             if clock() >= end:
-                raise TimeoutError("No fresh native EDVR log appeared within %d seconds" % timeout)
+                raise TimeoutError("No fresh native ED-UP log appeared within %d seconds" % timeout)
             sleep(min(0.25, max(0.0, end - clock())))
             continue
         if process.exited():
-            raise RuntimeError("Elite exited during native EDVR build verification")
+            raise RuntimeError("Elite exited during native ED-UP build verification")
         return verified
 
 
@@ -556,7 +558,7 @@ def gpu_profile_details(wpr, profile, runner=None):
     details = runner(command)
     required = ("EDVRCPU.Verbose.File", "GPU.Verbose.File", "Microsoft-Windows-DxgKrnl")
     if not all(value in details for value in required):
-        raise ValueError("Combined EDVR CPU + built-in GPU file profile is unavailable")
+        raise ValueError("Combined ED-UP CPU + built-in GPU file profile is unavailable")
     return dict(enabled=True, profile="GPU", preflight_command=command, profile_details=details,
                 qualification="Provider event counts are coverage only, not GPU busy time; "
                               "GPU queues/preemption require ETL analysis.")
@@ -572,7 +574,7 @@ def validate_gpu_smoke_report(report):
 
 
 def installed_receipt(target):
-    import install_edvr
+    import install_edup
     primary = target / "edvr_native_receipt.json"
     # Reinstalls preserve earlier receipts and write a new uniquely named sibling.
     candidates = [primary, *target.glob("edvr_native_receipt.json.pre-*.bak*")]
@@ -580,7 +582,7 @@ def installed_receipt(target):
     errors = []
     for path in candidates:
         try:
-            return install_edvr.verify_native_receipt(str(path), str(target)), str(path)
+            return install_edup.verify_native_receipt(str(path), str(target)), str(path)
         except (OSError, ValueError) as exc:
             errors.append(str(exc))
     raise ValueError("No receipt verifies the active native install: " + (errors[0] if errors else str(target)))
@@ -788,14 +790,14 @@ def plan(args):
     gpu = getattr(args, "gpu", False)
     if gpu and args.memory_ring:
         raise ValueError("--gpu requires file mode; --memory-ring is not supported")
-    import install_edvr
-    import edvr_log
-    target = Path(install_edvr.resolve_target(args.target)).resolve()
+    import install_edup
+    import edup_log
+    target = Path(install_edup.resolve_target(args.target)).resolve()
     executable = target / GAME
     if not executable.is_file():
         raise ValueError("Game executable is missing: " + str(executable))
     receipt, receipt_path = installed_receipt(target)
-    expected = edvr_log.expected_version(args.expect_build, str(ROOT))
+    expected = edup_log.expected_version(args.expect_build, str(ROOT))
     dotnet = shutil.which("dotnet")
     wpr = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32" / "wpr.exe"
     for path in (PROFILE, ANALYZER, wpr, *([SMOKE] if args.smoke_first else [])):
@@ -874,14 +876,14 @@ def capture_symbols(p, directory):
     try:
         matches = match_symbols(p["installed_files"], [ROOT / "build"])
     except (OSError, ValueError, KeyError, TypeError) as exc:
-        print("[edvr] cpu profile: symbols: match failed: %s" % exc, flush=True)
+        print("[edup] cpu profile: symbols: match failed: %s" % exc, flush=True)
         write_status(directory, "recording", symbols=dict(error=str(exc)))
         return []
     symbols_dir = directory / "symbols"
     copied = []
     for entry in matches:
         label = "matched" if entry["matched"] else "unmatched (game may be running an older build)"
-        print("[edvr] cpu profile: symbols %s: %s guid=%s age=%s" %
+        print("[edup] cpu profile: symbols %s: %s guid=%s age=%s" %
              (label, entry["key"], entry["guid"], entry["age"]), flush=True)
         if entry["matched"]:
             try:
@@ -890,7 +892,7 @@ def capture_symbols(p, directory):
                 shutil.copy2(entry["pdb"], destination)
                 copied.append(str(destination))
             except OSError as exc:
-                print("[edvr] cpu profile: symbols: copy failed for %s: %s" % (entry["key"], exc), flush=True)
+                print("[edup] cpu profile: symbols: copy failed for %s: %s" % (entry["key"], exc), flush=True)
     write_status(directory, "recording", symbols=dict(matches=matches, copied=copied))
     return copied
 
@@ -899,7 +901,7 @@ def capture(args, key_reader=key_is_down):
     p = plan(args)
     if args.dry_run:
         print(json.dumps(p, indent=2))
-        print("[edvr] dry run: wrote nothing; started no workload or trace session.")
+        print("[edup] dry run: wrote nothing; started no workload or trace session.")
         return 0
     if os.name != "nt" or not ctypes.windll.shell32.IsUserAnAdmin():
         raise PermissionError("CPU scheduling capture requires a Windows administrator process (UAC approval).")
@@ -921,14 +923,14 @@ def capture(args, key_reader=key_is_down):
         write_status(directory, "starting", flight=verified)
 
         if p["start_vk"] is not None or p["start_after_seconds"] is not None:
-            print("[edvr] cpu profile: armed at " + utc_now_iso_ms(), flush=True)
+            print("[edup] cpu profile: armed at " + utc_now_iso_ms(), flush=True)
             write_status(directory, "armed")
             wait_for_start_trigger(p["start_vk"], p["start_after_seconds"], key_reader)
 
         def on_started():
             nonlocal sampler_thread
             now = utc_now_iso_ms()
-            print("[edvr] cpu profile: recording started at " + now, flush=True)
+            print("[edup] cpu profile: recording started at " + now, flush=True)
             journal_path = newest_journal(Path(p["status_json"]).parent) if p["status_json"] else None
             write_status(directory, "recording", recording_started_utc=now, journal_path=journal_path)
             if p["status_json"]:
@@ -941,7 +943,7 @@ def capture(args, key_reader=key_is_down):
 
         def on_stopped():
             now = utc_now_iso_ms()
-            print("[edvr] cpu profile: recording stopped at " + now, flush=True)
+            print("[edup] cpu profile: recording stopped at " + now, flush=True)
             write_status(directory, "saving", recording_stopped_utc=now)
 
         def workload():
@@ -1405,7 +1407,7 @@ def self_test():
 
     with tempfile.TemporaryDirectory() as tmp:
         directory = Path(tmp)
-        import edvr_log
+        import edup_log
         process_created = datetime(2026, 1, 2, 3, 4, 5, tzinfo=timezone.utc).timestamp()
         stale = directory / "stale_321.log"
         stale.write_text("2025-01-02 03:04:05.000 UTC pid=321 tid=1 "
@@ -1416,21 +1418,21 @@ def self_test():
         fresh_good = directory / "good_321.log"
         fresh_good.write_text("2026-01-02 03:04:05.200 UTC pid=321 tid=1 "
                               "module_init,version=fixture,durable_log=1\n", encoding="utf-8")
-        with mock.patch.object(edvr_log, "log_dirs_for", return_value=[str(directory)]):
-            with mock.patch.object(edvr_log, "find_logs", return_value=[("", "openxr", str(stale))]):
+        with mock.patch.object(edup_log, "log_dirs_for", return_value=[str(directory)]):
+            with mock.patch.object(edup_log, "find_logs", return_value=[("", "openxr", str(stale))]):
                 try:
                     flight_version(directory, 321, "fixture", process_created)
                     check(False)
                 except FileNotFoundError:
                     check(True)
-            with mock.patch.object(edvr_log, "find_logs", return_value=[
+            with mock.patch.object(edup_log, "find_logs", return_value=[
                     ("", "openxr", str(fresh_bad)), ("", "openxr", str(stale))]):
                 try:
                     flight_version(directory, 321, "fixture", process_created)
                     check(False)
                 except ValueError:
                     check(True)
-            with mock.patch.object(edvr_log, "find_logs", return_value=[
+            with mock.patch.object(edup_log, "find_logs", return_value=[
                     ("", "openxr", str(fresh_good)), ("", "openxr", str(stale))]):
                 check(flight_version(directory, 321, "fixture", process_created)["log"] == str(fresh_good))
 
@@ -1462,16 +1464,16 @@ def self_test():
                                   output=str(directory / "absent"), wait_seconds=10,
                                   max_seconds=10, smoke_first=False, start_key=None, stop_key=None,
                                   start_after_seconds=None, memory_ring=False, status_json=None)
-        import install_edvr
+        import install_edup
         sibling_receipt = target / "edvr_native_receipt.json.pre-fixture-20260918-120000.bak"
         sibling_receipt.write_text("{}", encoding="utf-8")
-        with mock.patch.object(install_edvr, "verify_native_receipt", side_effect=lambda path, _: {"files": []}
+        with mock.patch.object(install_edup, "verify_native_receipt", side_effect=lambda path, _: {"files": []}
                                if path == str(sibling_receipt) else (_ for _ in ()).throw(ValueError("stale"))):
             check(installed_receipt(target)[1] == str(sibling_receipt))
         before = snapshot()
-        with mock.patch.object(install_edvr, "resolve_target", return_value=str(target)):
-            with mock.patch.object(install_edvr, "verify_native_receipt", return_value={"files": []}):
-                with mock.patch.object(edvr_log, "expected_version", return_value="fixture"):
+        with mock.patch.object(install_edup, "resolve_target", return_value=str(target)):
+            with mock.patch.object(install_edup, "verify_native_receipt", return_value={"files": []}):
+                with mock.patch.object(edup_log, "expected_version", return_value="fixture"):
                     with mock.patch(__name__ + ".PROFILE", profile), \
                             mock.patch(__name__ + ".ANALYZER", analyzer), \
                             mock.patch(__name__ + ".invoke",
@@ -1844,7 +1846,7 @@ def self_test():
         check(False)
     except ValueError:
         check(True)
-    print("[edvr] CPU profile self-test: %d checks passed" % checks)
+    print("[edup] CPU profile self-test: %d checks passed" % checks)
     return 0
 
 
@@ -1879,7 +1881,7 @@ def main(argv=None):
         try:
             return build_analyzer(args)
         except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
-            print("[edvr] ERROR: " + str(exc), file=sys.stderr)
+            print("[edup] ERROR: " + str(exc), file=sys.stderr)
             return 1
     if not args.capture:
         parser.error("choose --capture, --build-analyzer or --self-test")
@@ -1890,7 +1892,7 @@ def main(argv=None):
     try:
         return capture(args)
     except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
-        print("[edvr] ERROR: " + str(exc), file=sys.stderr)
+        print("[edup] ERROR: " + str(exc), file=sys.stderr)
         return 1
 
 

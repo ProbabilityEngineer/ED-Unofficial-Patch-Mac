@@ -137,10 +137,10 @@ Python and the pinned SDKs. The Build Tools are under Microsoft's licence:
 using them needs a valid Visual Studio licence, and they must never be shared,
 published or committed. `--accept-license` says you have read and accept those
 terms; without it `setup` stops before downloading. Everything lives in the
-Git-ignored `.toolchains/windows/` of the main checkout (`EDVR_TOOLCHAIN_HOME`
+Git-ignored `.toolchains/windows/` of the main checkout (`EDUP_TOOLCHAIN_HOME`
 moves it) and serves every worktree. A tree's output, a worktree's included, is
 `build/compile-build` in that tree, with a `compile_only_receipt.json` that
-`install_edvr.py --compile-only` checks (`tools/compile_only.py`).
+`install_edup.py --compile-only` checks (`tools/compile_only.py`).
 
 It differs from CI's build in a few ways: the MSVC (14.44.35207) and Windows
 SDK (10.0.26100) are CI's own; shaders compile with the SDK's own
@@ -345,7 +345,7 @@ python tools\fetch_ngx.py
 
 fetches one pinned commit of NVIDIA's public SDK repository into
 `%LOCALAPPDATA%\ED-UP\ngx-sdk` and checks the runtime's hash against the pin in
-the script. `EDVR_NGX_SDK` points the build at a copy somewhere else.
+the script. `EDUP_NGX_SDK` points the build at a copy somewhere else.
 
 Generating the installer's resources needs the native pair and the bundled
 loader; there is no legacy OpenVR-only package. `package.bat <version>

@@ -616,7 +616,7 @@ void panelTable(const std::string& root, const std::string& gen) {
         check(schemaHasRow(schema, r.section, r.key),
               (std::string("the generated schema has the Visual tab's ") + r.section + "." + r.key).c_str());
     }
-    // The Visual rows as generated, Fix tier, each once, in edvr.ini order. Intro movie and Star glow are `menu visual`, the page VR's menu builds too (2026-10-27; the
+    // The Visual rows as generated, Fix tier, each once, in edup.ini order. Intro movie and Star glow are `menu visual`, the page VR's menu builds too (2026-10-27; the
     // headset reads the Star glow since the VR port, so its row moved off `flat_visual`). The tab is built from the table, whatever the page.
     {
         const std::string movie = schemaRow(schema, "visual", "intro_video");

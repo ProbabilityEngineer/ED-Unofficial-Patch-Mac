@@ -1400,7 +1400,7 @@ void tickHotkeys() {
         ++g_state->missedDumpNotes;
         Log::get().note(
             "the camera history key was pressed, but another window had "
-            "focus, so nothing was written. EDVR only acts on its hotkeys "
+            "focus, so nothing was written. ED-UP only acts on its hotkeys "
             "while Elite itself is the active window -- otherwise a key "
             "typed in a browser would reach it. Click on the game window "
             "(the flat one on your desktop) and press it again. Said at most "
@@ -1581,7 +1581,7 @@ void tickMtSample() {
                     "multithread protection CHANGED to %s (change #%u, "
                     "frame %llu). Every one of these makes Windows re-lay "
                     "the context's entire function table, which is what "
-                    "removes EDVR's hooks from it. Reported for the first "
+                    "removes ED-UP's hooks from it. Reported for the first "
                     "few and then at doublings.",
                     now ? "ON" : "off", n,
                     static_cast<unsigned long long>(g_state->mtFrames));
@@ -1618,10 +1618,10 @@ void tickFrameFlagPeer() {
                 Log::get().note(
                     "frame_flag: LAYOUT MISMATCH -- this d3d11.dll was built with the "
                     "shared channel's v%u, the VR runtime half beside it with v%u. They "
-                    "come from different EDVR builds, so the channel between them is "
+                    "come from different ED-UP builds, so the channel between them is "
                     "refused: everything that crosses it (the transition-flash hold, "
                     "the on-foot camera, the intro recentre, the "
-                    "settings menu's door) is absent this session. Reinstall EDVR so "
+                    "settings menu's door) is absent this session. Reinstall ED-UP so "
                     "both halves match.",
                     kFrameFlagVersion, theirs);
             }
@@ -2206,7 +2206,7 @@ void configureDiagnosticHotkeys() {
         {&s.gpuPassKey, &s.gpuPassKeyText, gpuPassProfileKeyPart(Config::get().getString("hotkey.gpu_pass_profile", "")),
          "hotkey.gpu_pass_profile", "GPU pass profile",
          "hotkey: gpu_pass_profile is set but bound nothing, so the GPU pass profile cannot be armed this session.",
-         " Measures the next 30 whole frames (or the COUNT after the key) to edvr_logs\\gpu_pass_profile_<stamp>.csv. Costs nothing until pressed."},
+         " Measures the next 30 whole frames (or the COUNT after the key) to edup_logs\\gpu_pass_profile_<stamp>.csv. Costs nothing until pressed."},
         // TEMPORARY (blend probe, 2026-10-14; blend_probe.h, docs/dlss-blur-elements-2026-10-14.md): default unbound; a press captures 3 frames
         // of the blend-enabled or no-depth-write eye draws that reach a window at the view centre, and a grid of the temporal pass's
         // decisions over it, to the log. Remove with the arc.
@@ -2221,7 +2221,7 @@ void configureDiagnosticHotkeys() {
          "dump_eyes", "eye dump",
          "hotkey: dump_eyes is set but bound nothing, so the eye dump cannot be armed this session "
          "(the settings menu's row still can).",
-         " Both eyes go to edvr_logs\\eyes as BMP on each press, one hitch each."},
+         " Both eyes go to edup_logs\\eyes as BMP on each press, one hitch each."},
         // F213: the on-foot flight recorder's mark. Bound by default (F9 is in none of Elite's stock control schemes); a press only counts, writes one mark record when the
         // recorder is running and says so in the log either way. It does not touch the eye dump, which stalls a frame.
         {&s.onFootMarkKey, &s.onFootMarkKeyText, std::string(),
@@ -2274,7 +2274,7 @@ State& ensureState() {
                            "So a moment you noticed can be found in the log afterwards.",
                            &menuActionMarker, nullptr);
         menuRegisterAction("Dump both eyes as seen",
-                           "The dump_eyes key's job: the treated frame, both eyes, to edvr_logs\\eyes as BMP.",
+                           "The dump_eyes key's job: the treated frame, both eyes, to edup_logs\\eyes as BMP.",
                            &menuActionDumpEyes, nullptr);
         menuConfigure(Config::get());
         // The FSS keys come from the GAME's own key configuration, and only
@@ -2436,7 +2436,7 @@ void logContextTableVariants(void** table, size_t span, const char* who) {
     Log::get().note(
         "context table at install (%s): slot 12 (DrawIndexed) = %s; slot 50 "
         "(ClearRenderTargetView) = %s. These are the entries the runtime had "
-        "selected when EDVR arrived -- quote them beside any later line about "
+        "selected when ED-UP arrived -- quote them beside any later line about "
         "entries changing, because a changed entry only means something next to "
         "the one it changed FROM.",
         who ? who : "?", vtableOwnerModuleName(drawIndexed, a, sizeof(a)),
@@ -2700,7 +2700,7 @@ void hookDevice(ID3D11Device* device) {
         if (++extra <= 4) {
             D3D_FEATURE_LEVEL fl = device->GetFeatureLevel();
             Log::get().note(
-                "a SECOND D3D11 device (%p, featureLevel=0x%04X) was created; EDVR "
+                "a SECOND D3D11 device (%p, featureLevel=0x%04X) was created; ED-UP "
                 "hooks the first one only (%p) and this one is not hooked. Ordinary "
                 "for a capability probe or another tool. If the game renders through "
                 "it, every fix in d3d11.dll is blind to that rendering -- the "
@@ -2753,7 +2753,7 @@ void hookDevice(ID3D11Device* device) {
                 "all inert, and the game renders as it would without this half "
                 "installed. What is still hooked is the swapchain's Present and "
                 "the DXGI factory, which carry the frame boundary the openvr half "
-                "runs on. Submit-side graphics processing and the EDVR menu are "
+                "runs on. Submit-side graphics processing and the ED-UP menu are "
                 "also disabled. If a crash survives this setting, please report "
                 "both logs. Set it back to 1 and restart to try the fixes again.");
         }
@@ -2780,7 +2780,7 @@ void hookDevice(ID3D11Device* device) {
             "d3d11.dll is off for THIS session only, on every device, and it will try again next "
             "launch: the black void, the panel distance, the exposure share, the "
             "transition flash fix and native on foot. The game "
-            "renders without EDVR's graphics treatments; the EDVR menu is unavailable "
+            "renders without ED-UP's graphics treatments; the ED-UP menu is unavailable "
             "until the next launch. The OpenVR half has its own recovery guard.\n"
             "  If this keeps happening, the hooks really are crashing and the log is "
             "worth reporting. To force them on anyway, set ignore_sentinel = 1 under "
@@ -2810,7 +2810,7 @@ void hookDevice(ID3D11Device* device) {
         Log::get().note("flat shader capture: armed targets=%u stages=VS,PS directory=%ls; watching successful creations, one attempt per exact stage/hash per device; absent attempted lines mean no capture attempt", unsigned(kFlatShaderCaptureCount), s.shaderDumpDir.c_str());
     if (s.shaderDump) {
         Log::get().note("shader dump ARMED: every vertex and pixel shader "
-                        "the game creates is written to edvr_logs\\shaders "
+                        "the game creates is written to edup_logs\\shaders "
                         "by hash. Set glare_shader_dump = 0 afterwards -- "
                         "this costs file writes during loading.");
     }
@@ -2954,7 +2954,7 @@ void hookDevice(ID3D11Device* device) {
                     "of two complete sets of context methods this device "
                     "dispatches through -- the protected set takes the "
                     "runtime's lock in every call -- and switching it makes "
-                    "Windows rewrite the context's whole function table. EDVR "
+                    "Windows rewrite the context's whole function table. ED-UP "
                     "only reads it; every change is reported below. If it never "
                     "changes and the table is still being rewritten, the cause "
                     "is something else and that is worth knowing.",
@@ -3025,10 +3025,10 @@ void hookDevice(ID3D11Device* device) {
                 Log::get().note(
                     swapped
                         ? "LIVE-ONLY PROBE: the immediate context now dispatches "
-                          "through a private table of EDVR's in which every entry "
+                          "through a private table of ED-UP's in which every entry "
                           "is a jump stub that reads the context's OWN slot at "
                           "the moment of the call. Nothing is patched, neither "
-                          "context installer ran, and no EDVR code is in the path "
+                          "context installer ran, and no ED-UP code is in the path "
                           "of any context call -- so every d3d11 fix is off this "
                           "session. The only thing not stock is WHERE the vptr "
                           "points. If this dies the way the private-copy mode "
@@ -3047,7 +3047,7 @@ void hookDevice(ID3D11Device* device) {
                         ? "SWAP-ONLY PROBE: the immediate context now dispatches "
                           "through a byte-identical private copy of its table, with "
                           "NOTHING patched in it and neither context installer run. "
-                          "No EDVR code is in the path of any context call. Every "
+                          "No ED-UP code is in the path of any context call. Every "
                           "d3d11 fix is therefore off this session. If this session "
                           "dies the way the normal private-copy mode does, the vptr "
                           "swap is fatal on its own; if it survives, the swap is "

@@ -251,7 +251,7 @@ static void offAaTests() {
     check(hitFar.escaped, "F202: a surface 0.7 m from the eye, depth 0.025 / 0.7, is not the frame");
 }
 static void wiringTests() {
-    const std::string layer = readFile("src/d3d11/ui_layer.cpp"), temporal = readFile("src/d3d11/temporal_pass.cpp"), native = readFile("src/d3d11/native_on_foot.cpp"), ini = readFile("edvr.ini");
+    const std::string layer = readFile("src/d3d11/ui_layer.cpp"), temporal = readFile("src/d3d11/temporal_pass.cpp"), native = readFile("src/d3d11/native_on_foot.cpp"), ini = readFile("edup.ini");
     check(!layer.empty() && !temporal.empty() && !native.empty() && !ini.empty(), "the sources the wiring scans read are readable from the repository root");
     check(wiredDoor(layer), "the lens is at the door, after the ripple, before the weapons/HUD composite, for the right eye, over the upscaler's picture");
     check(!wiredDoor(replaced(layer, "if (eye == 1 && scopeZoomWanted())", "if (eye == 0 && scopeZoomWanted())")), "control: the lens in the left eye is not the wiring");
@@ -823,7 +823,7 @@ void lensTests(Fx& f) {
         in.inPlace = false;
         const Run r = runDoor(f, ring, orig, in);
         const Verdict v = compare(r.image, orig, expectedLens(ring, orig, in.m, cx, cy, 1.0, 0.0), 1);
-        check(r.gotCopy && v.insideBad == 0 && v.outsideBad == 0 && v.insideChanged * 10 > v.inside * 9, "a frame that is not EDVR's to rewrite comes back as the lens's copy, magnified as in place");
+        check(r.gotCopy && v.insideBad == 0 && v.outsideBad == 0 && v.insideChanged * 10 > v.inside * 9, "a frame that is not ED-UP's to rewrite comes back as the lens's copy, magnified as in place");
         check(sameImage(r.original, orig), "and the original frame is not written");
     }
 

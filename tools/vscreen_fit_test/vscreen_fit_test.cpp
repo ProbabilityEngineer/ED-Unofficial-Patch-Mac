@@ -21,7 +21,7 @@
 //       interpolation, an even thinning that keeps the median and the p10 across a long session)
 //   R8  the stored record: the codec round trip, the est=p10 tag, and what it refuses (an older build's median record, which has no tag)
 //   R9  the log's text: the `vScreen resolution:` line names the rule and why, the menu hint fits its buffer, the 30 s line's
-//       tokens (the reader, tools\edvr_log.py --vscreen-fit, parses exactly these), the save-failed token (only after a failed save)
+//       tokens (the reader, tools\edup_log.py --vscreen-fit, parses exactly these), the save-failed token (only after a failed save)
 //       and the SAVE FAILED line
 //   R10 the setting parse (keyTextIsAuto)
 //   R11 the state files on disk (vscreen_auto_state.cpp): the footprint's round trip beside the eye width's, in a temp directory,
@@ -39,7 +39,7 @@
 //
 // Usage: --self-test [<repo root>] [--only R1,R3,...] [--root <dir>] | --dry-run (does nothing) | --write-fixture <path> [--dry-run]
 // (regenerates tools\vscreen_fit_fixture.log from the formatters; with --dry-run it says what it would write and writes nothing).
-// Run from the repo root (the pins read src\ and edvr.ini). Exit 0 and "PASS" only when every check holds; the first failing label is
+// Run from the repo root (the pins read src\ and edup.ini). Exit 0 and "PASS" only when every check holds; the first failing label is
 // printed as `FAIL: <label>`.
 #include <windows.h>
 
@@ -208,9 +208,9 @@ void caseR2() {
     {
         fit::RouteFacts f = goodRoute();
         f.runtime = fit::RuntimeKind::EdvrOpenXr;
-        check(fit::routeVerdict(f).runs, "R2c: EDVR's own OpenXR (the module list says so) runs the route");
+        check(fit::routeVerdict(f).runs, "R2c: ED-UP's own OpenXR (the module list says so) runs the route");
         f.runtime = fit::RuntimeKind::NotLoadedYet;
-        check(fit::routeVerdict(f).runs, "R2c: a runtime not loaded yet at launch is undecided, not a failure (the eye width on record came from EDVR's OpenXR)");
+        check(fit::routeVerdict(f).runs, "R2c: a runtime not loaded yet at launch is undecided, not a failure (the eye width on record came from ED-UP's OpenXR)");
     }
     struct One { const char* label; void (*apply)(fit::RouteFacts&); const char* phrase; };
     const One singles[] = {
@@ -218,7 +218,7 @@ void caseR2() {
         {"R2b: the key not auto: no route", [](fit::RouteFacts& f) { f.keyAuto = false; }, "the on-foot world route is off"},
         {"R2b: the UI layer not live: no route", [](fit::RouteFacts& f) { f.layerWhy = "fix.ui_quality is off"; }, "fix.ui_quality is off"},
         {"R2b: Elite's native Oculus back end: no route", [](fit::RouteFacts& f) { f.runtime = fit::RuntimeKind::OculusNative; }, "native Oculus"},
-        {"R2b: a foreign openvr_api.dll: no route", [](fit::RouteFacts& f) { f.runtime = fit::RuntimeKind::ForeignOpenvr; }, "not EDVR's"},
+        {"R2b: a foreign openvr_api.dll: no route", [](fit::RouteFacts& f) { f.runtime = fit::RuntimeKind::ForeignOpenvr; }, "not ED-UP's"},
     };
     for (const One& one : singles) {
         fit::RouteFacts f = goodRoute();
@@ -653,7 +653,7 @@ void caseR8() {
 }
 
 // ---- R9: the log's text --------------------------------------------------------------------------------------------------
-// The tokens before " -- " of a line: key=value pairs, the way edvr_log.py reads them.
+// The tokens before " -- " of a line: key=value pairs, the way edup_log.py reads them.
 std::vector<std::pair<std::string, std::string>> tokensOf(const std::string& line, const char* from) {
     std::vector<std::pair<std::string, std::string>> out;
     size_t at = from ? line.find(from) : 0;
@@ -679,7 +679,7 @@ std::string tok(const std::vector<std::pair<std::string, std::string>>& v, const
 }
 
 // ---- the fixture: tools\vscreen_fit_fixture.log, what a good flight on Sean's rig writes, held to exactly what the formatters write ----
-// edvr_log.py --vscreen-fit's own self-test reads the checked-in file. Regenerate it with `vscreen_fit_test.exe --write-fixture <path>`
+// edup_log.py --vscreen-fit's own self-test reads the checked-in file. Regenerate it with `vscreen_fit_test.exe --write-fixture <path>`
 // after a deliberate change to a line's text; the check below fails the build until the file says what the formatters say.
 std::vector<fit::WindowLine> fixtureWindows() {
     std::vector<fit::WindowLine> out;
@@ -1067,7 +1067,7 @@ void caseR12() {
     const std::string layer = readFile("src\\d3d11\\ui_layer.cpp");
     const std::string vs = readFile("src\\d3d11\\vscreen.cpp");
     const std::string fp = readFile("src\\d3d11\\vscreen_footprint.cpp");
-    const std::string ini = readFile("edvr.ini");
+    const std::string ini = readFile("edup.ini");
     const std::string flatRuntime = readFile("src\\d3d11\\flat_runtime.cpp");
     const std::string authState = readFile("src\\common\\vscreen_auto_state.cpp");
     check(!res.empty() && !route.empty() && !layer.empty() && !vs.empty() && !fp.empty() && !ini.empty() && !authState.empty(),
@@ -1185,7 +1185,7 @@ void caseR12() {
         const std::string block = (at == std::string::npos || from == std::string::npos) ? std::string() : ini.substr(from, at - from);
         check(!block.empty() && has(block, "world route") && has(block, "fitted") && has(block, "125%") && has(block, "Needs a game restart") &&
                   has(block, "fix.panel_curvature, does not stop it") && !has(block, "fix.panel_curvature at 0"),
-              "R12o: edvr.ini's text for the key names both rules, the route's conditions that matter to a user (a curved screen does not stop it), and the restart");
+              "R12o: edup.ini's text for the key names both rules, the route's conditions that matter to a user (a curved screen does not stop it), and the restart");
         std::string flat;   // the block as running prose: each line break and its comment marker become one space
         for (size_t i = 0; i < block.size(); ++i) {
             if (block[i] != '\n') { flat += block[i]; continue; }
@@ -1230,8 +1230,8 @@ void caseR13() {
         vrss::formatToast(toast, sizeof(toast));
         vrss::formatStatusHint(hint, sizeof(hint));
         const std::string l = log;
-        check(std::strncmp(log, "vr supersampling: Elite draws the 3D world at 2112x2304, 75% of the 2816x3072 eye texture, and scales it up before EDVR sees it:", 128) == 0 &&
-                  has(l, "Elite's Supersampling is below 1") && has(l, "HMD Image Quality") && has(l, "EDVR's DLSS upscales from that") &&
+        check(std::strncmp(log, "vr supersampling: Elite draws the 3D world at 2112x2304, 75% of the 2816x3072 eye texture, and scales it up before ED-UP sees it:", 129) == 0 &&
+                  has(l, "Elite's Supersampling is below 1") && has(l, "HMD Image Quality") && has(l, "ED-UP's DLSS upscales from that") &&
                   has(l, "Measured from the render sizes, not read from Elite's settings file") && l.size() < 1000,
               "R13c: the log line names the measurement, the cause, what it does to DLSS and the holograms, what to set, and that it is measured");
         check(has(l, "holograms") && has(l, "already upscaled") && has(l, "Supersampling to 1"), "R13c: ...and says why it hurts and what Supersampling should be");

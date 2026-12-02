@@ -102,7 +102,7 @@ void breadcrumb(const char* stage) {
     }
     // Built by hand rather than with a formatting call: this runs under loader
     // lock and must not touch the CRT locale or heap.
-    static const wchar_t kName[] = L"\\edvr_breadcrumbs.txt";
+    static const wchar_t kName[] = L"\\edup_breadcrumbs.txt";
     if (wcslen(path) + wcslen(kName) >= MAX_PATH) return;
     wcscat_s(path, MAX_PATH, kName);
 
@@ -469,12 +469,12 @@ void breadcrumbHeartbeatClose() {
 }
 
 void writeFatalNote(const std::wstring& dir, const wchar_t* text) {
-    OutputDebugStringW(L"[edvr] ");
+    OutputDebugStringW(L"[edup] ");
     OutputDebugStringW(text);
     OutputDebugStringW(L"\n");
 
     wchar_t path[MAX_PATH];
-    _snwprintf_s(path, _TRUNCATE, L"%s\\edvr_FATAL.txt", dir.c_str());
+    _snwprintf_s(path, _TRUNCATE, L"%s\\edup_FATAL.txt", dir.c_str());
     HANDLE f = CreateFileW(path, FILE_APPEND_DATA, FILE_SHARE_READ, nullptr,
                            OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (f == INVALID_HANDLE_VALUE) return;
@@ -541,7 +541,7 @@ HMODULE loadRealModule(const std::wstring& moduleDir, const std::string& configu
             //
             // The d3d11 chain loader refuses this for itself; doing it here
             // covers both proxies through the shared helper.
-            Log::get().note("real %S: the configured path %S is edvr itself; refusing, "
+            Log::get().note("real %S: the configured path %S is ed-up itself; refusing, "
                             "because loading it would make every export jump to itself",
                             what, p.c_str());
             FreeLibrary(m);
@@ -579,7 +579,7 @@ HMODULE loadRealModule(const std::wstring& moduleDir, const std::string& configu
     wchar_t msg[512];
     _snwprintf_s(msg, _TRUNCATE,
                  L"FATAL: no real %s could be loaded. The game will not work "
-                 L"correctly. Remove the edvr proxy from the game directory.",
+                 L"correctly. Remove the ed-up proxy from the game directory.",
                  what);
     writeFatalNote(moduleDir, msg);
     return nullptr;

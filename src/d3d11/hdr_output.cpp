@@ -422,18 +422,21 @@ hdrrules::TextureShape shapeOf(const D3D11_TEXTURE2D_DESC& d) {
                                   d.SampleDesc.Count, d.ArraySize};
 }
 
-// Next to the settings file: edvr_hdr_tone_targets.txt.
-std::wstring toneShapePath() {
+// Next to the settings file: edup_hdr_tone_targets.txt. Read from the name it had before the ED-UP rename,
+// edvr_hdr_tone_targets.txt, while the new one does not exist yet, so an update does not relearn; always written
+// under the new name.
+std::wstring toneShapeDir() {
     std::wstring path = Config::get().path();
     const size_t slash = path.find_last_of(L"\\/");
-    path = slash == std::wstring::npos ? std::wstring() : path.substr(0, slash + 1);
-    return path + L"edvr_hdr_tone_targets.txt";
+    return slash == std::wstring::npos ? std::wstring() : path.substr(0, slash + 1);
 }
 
 void loadToneShapes() {
-    g_toneShapePath = toneShapePath();
+    const std::wstring dir = toneShapeDir();
+    g_toneShapePath = dir + L"edup_hdr_tone_targets.txt";
     g_toneShapeCount = 0;
     FILE* f = _wfopen(g_toneShapePath.c_str(), L"rb");
+    if (!f) f = _wfopen((dir + L"edvr_hdr_tone_targets.txt").c_str(), L"rb");
     if (f) {
         char line[256];
         while (std::fgets(line, sizeof line, f) && g_toneShapeCount < hdrrules::kMaxToneShapes) {
@@ -448,7 +451,7 @@ void loadToneShapes() {
 // Caller holds g_wideMutex.
 bool saveToneShapes() {
     std::string text = "# fix.hdr: the shapes of the texture Elite's tone shader draws into, most recent\n"
-                       "# first (width height bind mips misc samples array). Written by EDVR; only these\n"
+                       "# first (width height bind mips misc samples array). Written by ED-UP; only these\n"
                        "# are created 16-bit float. Delete the file to relearn on the next launch.\n";
     char buf[128];
     for (unsigned i = 0; i < g_toneShapeCount; ++i) {
@@ -2284,7 +2287,7 @@ ID3D11PixelShader* hdrOutputReplacementPs(const void* bytecode, size_t length) {
     static unsigned notes = 0;
     if (++notes <= 4)
         Log::get().note("hdr: the game's %s pixel shader (len %zu crc 0x%08X) was handed "
-                        "the HDR replacement; EDVR still records the original hash, so "
+                        "the HDR replacement; ED-UP still records the original hash, so "
                         "every recogniser sees the draw it expects", which, length,
                         hdrShaderIdentity(bytecode, length).crc);
     return replacement;
@@ -2438,7 +2441,7 @@ void noteForeignOutputCopy(ID3D11DeviceContext* ctx, ID3D11PixelShader* ps) {
         rtv->Release();
     }
     const uint64_t vs = lookupShaderHash(bindingGet(BindSlot::Vs));
-    Log::get().note("hdr: the game's output copy drew vs_%016llX / ps_%016llX into a %ux%u format %u target, not EDVR's copy replacement: "
+    Log::get().note("hdr: the game's output copy drew vs_%016llX / ps_%016llX into a %ux%u format %u target, not ED-UP's copy replacement: "
                     "UI white does not reach the game's 2D interface on this screen (%u such shader(s) so far)",
                     static_cast<unsigned long long>(vs), static_cast<unsigned long long>(hash), w, h, fmt, seenCount);
 }
@@ -2624,7 +2627,7 @@ void hdrOutputBeforePresent(IDXGISwapChain* swapChain, ID3D11DeviceContext* cont
         if (!g_nitsBinds.sinceMs) g_nitsBinds.sinceMs = now;
         if (now - g_nitsBinds.sinceMs >= 30000) {
             Log::get().note("hdr: live nits over %.0f s: bound for %llu tone, %llu tone (no bloom) and %llu final-copy draws (%llu of them "
-                            "found by the bound shader where the binding shadow missed; %llu output copies drew a shader that is not EDVR's "
+                            "found by the bound shader where the binding shadow missed; %llu output copies drew a shader that is not ED-UP's "
                             "copy; %llu other draws of the copy replacement left unscaled; %llu output copies known by their target, the "
                             "backbuffer). A tone replacement drawn without them uses the "
                             "values compiled at attach; final-copy 0 while the game draws means its scene-to-UI scale (hdr_scene_nits / "
