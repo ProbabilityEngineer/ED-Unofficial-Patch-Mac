@@ -1616,7 +1616,7 @@ std::wstring lowerW(std::wstring s) {
     return s;
 }
 
-// The settings mirror for this install, %LOCALAPPDATA%\EDVR\<leaf>-<store>: a
+// The settings mirror for this install, %LOCALAPPDATA%\EDUP\<leaf>-<store>: a
 // safety copy of the ini outside the game folder, so a launcher's file check
 // or a reinstall that wipes the folder cannot lose the settings. The Windows
 // installer (removed 2026-11-21) made and restored it; a Mac installer is to
@@ -1626,7 +1626,7 @@ std::wstring lowerW(std::wstring s) {
 std::wstring mirrorDir() {
     wchar_t env[MAX_PATH] = {};
     if (!GetEnvironmentVariableW(L"LOCALAPPDATA", env, MAX_PATH)) return std::wstring();
-    const std::wstring root = std::wstring(env) + L"\\EDVR";
+    const std::wstring root = std::wstring(env) + L"\\EDUP";
     const std::wstring exeDir = executableDirectory();
     const size_t slash = exeDir.find_last_of(L"\\/");
     const std::wstring leaf = slash == std::wstring::npos ? exeDir : exeDir.substr(slash + 1);
@@ -1668,8 +1668,8 @@ bool g_mirrorFailNoted = false;
 
 bool menuIniWritePairs(const std::vector<std::pair<std::string, std::string>>& pairs, std::string* err) {
     const std::wstring path = Config::get().path();
-    // The file this process reads and this write replaces: edvr-flat.ini under the
-    // flat profile, edvr.ini otherwise (Config::iniName names it for the messages).
+    // The file this process reads and this write replaces: edup-flat.ini under the
+    // flat profile, edup.ini otherwise (Config::iniName names it for the messages).
     // Its own name, both for the safety copies below and for what a failure says.
     const std::string fileName = Config::get().iniName();
     const size_t leafAt = path.find_last_of(L"\\/");
@@ -1684,11 +1684,11 @@ bool menuIniWritePairs(const std::vector<std::pair<std::string, std::string>>& p
     }
     if (!g_backedUp) {
         g_backedUp = true;   // tried once; a failure must not block editing
-        const std::wstring root = executableDirectory() + L"\\edvr_backup";
+        const std::wstring root = executableDirectory() + L"\\edup_backup";
         if (!dirExistsW(root)) CreateDirectoryW(root.c_str(), nullptr);
         const std::wstring dir = root + L"\\menu-" + stampName();
         if (CreateDirectoryW(dir.c_str(), nullptr) || GetLastError() == ERROR_ALREADY_EXISTS) {
-            // Named for the file copied: the flat profile's settings are not an edvr.ini,
+            // Named for the file copied: the flat profile's settings are not an edup.ini,
             // and a copy called that could be restored over the VR profile's.
             CopyFileW(path.c_str(), (dir + L"\\" + leaf).c_str(), FALSE);
         }
@@ -1707,9 +1707,9 @@ bool menuIniWritePairs(const std::vector<std::pair<std::string, std::string>>& p
     // The mirror of last resort, refreshed so an update that wipes the
     // folder cannot lose an evening's tuning. A change made just now, not a
     // checkpoint: it replaces the newest copy in place and leaves the older
-    // generations (edvr.ini.1, edvr.ini.2) alone. Named for
-    // the file actually written, so the flat profile's edvr-flat.ini lands in
-    // the mirror's edvr-flat.ini rather than over the VR profile's edvr.ini.
+    // generations (edup.ini.1, edup.ini.2) alone. Named for
+    // the file actually written, so the flat profile's edup-flat.ini lands in
+    // the mirror's edup-flat.ini rather than over the VR profile's edup.ini.
     const std::wstring mdir = mirrorDir();
     if (!mdir.empty()) {
         std::wstring mirrorWhy;
@@ -2063,7 +2063,7 @@ Page makeAimPromptPage() {
     return p;
 }
 
-// The flat profile's three tabs (menu_flat_rows.h). Each walks the generated schema (edvr.ini order) and keeps the rows its table names.
+// The flat profile's three tabs (menu_flat_rows.h). Each walks the generated schema (edup.ini order) and keeps the rows its table names.
 // Performance: the flat settings the panel always had. The rows are the table in menu_flat_rows.h, which a rig checks
 // against the flat profile's key gate: a row listed there whose key is refused fails the build instead of reading a silent 0.
 void addFlatPerformanceRows(Page& p) {
@@ -2077,10 +2077,10 @@ void addFlatPerformanceRows(Page& p) {
     }
 }
 
-// Visual (2026-10-22): the [visual] options that do something in flat, for everyone. The rows are the table in menu_flat_rows.h, kept in edvr.ini
+// Visual (2026-10-22): the [visual] options that do something in flat, for everyone. The rows are the table in menu_flat_rows.h, kept in edup.ini
 // order whatever page their `menu` token names: Intro movie and Star glow are `menu visual`, which VR's Visual page lists too; a row only this tab
 // shows would be `menu flat_visual`, a page VR builds none of. The generator fails the build for a row the table lists that the schema has no row for.
-// ed-metalfx: in the table's order (kFlatVisualRows), not edvr.ini's, so a row lives beside the one it belongs to whatever section its key
+// ed-metalfx: in the table's order (kFlatVisualRows), not edup.ini's, so a row lives beside the one it belongs to whatever section its key
 // is in: the HDR whites ([advanced]) sit under HDR output ([fix]).
 void addFlatVisualRows(Page& p) {
     // The HDR probe row is a diagnostic: shown only while advanced.hdr_probe_row is on (read here, so at the next F8 open).
@@ -2122,7 +2122,7 @@ MenuTier menuTierOf(MenuPageTier t) {
 // One page of the table (menu_pages.h): its name and its entries from its source.
 // Notes on the sources, kept from the pages' own history:
 //  - Mirror window (2026-10-28 as "Desktop window"; renamed F173): the `menu desktop_window` rows, no group headings, the page is the group.
-//  - Native on foot (2026-10-14): the `menu native_on_foot` rows of edvr.ini, in file order; compatibility settings without that tag stay out. Grouped (F127).
+//  - Native on foot (2026-10-14): the `menu native_on_foot` rows of edup.ini, in file order; compatibility settings without that tag stay out. Grouped (F127).
 //  - Visual (2026-10-27): the `menu visual` rows, under the ini's own heading blocks. The flat Visual tab is the same name and another list (kFlatVisualRows).
 //  - Hotkeys: the rows the generator made from [hotkey]'s annotations; a `# ui:` row always, a `# dev:` row only with developer mode on (hotkeyPageRowsFor says which,
 //    and a rig pins it; the flat page is the Fix rows whose key the flat profile reads: the Menu key and the AA comparison key). No group headings: the [hotkey] block's own title is a paragraph.
@@ -2333,7 +2333,7 @@ void buildStatus(MenuContent& c) {
     } else {
         // The worn headset as the native host named it: the raw names for
         // eyes, the sanitised key (at most 61 bytes, never cut) for a user
-        // with edvr.ini open, and the recommendation the widths are
+        // with edup.ini open, and the recommendation the widths are
         // measured against. `unknown` before the first query.
         NativeRenderLabels labels{};
         EdvrNativeRenderSizing sizing{};

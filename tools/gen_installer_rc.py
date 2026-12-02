@@ -24,7 +24,7 @@ import sys
 
 
 def flat_ini_bytes():
-    """The shipped edvr-flat.ini: the flat profile's own default settings."""
+    """The shipped edup-flat.ini: the flat profile's own default settings."""
     return (b'# Experimental flat temporal profile: visual qualification in progress.\r\n'
             b'# F8 opens the AA menu: Off / TAA / DLSS / FSR3 / XeSS-SR and DLSS model presets.\r\n'
             b'# temporal_aa: off, on (TAA), dlaa (native SS), dlss, fsr, xess. Game SS controls render scale.\r\n'
@@ -43,7 +43,7 @@ def flat_ini_bytes():
             b'flat_origin_capture = off\r\n\r\n'
             b'[log]\r\nenabled = 1\r\n\r\n'
             b'[advanced]\r\n'
-            b'# The mod EDVR chains through (EDHM, ReShade) is set once, in edvr.ini, and applies to the flat profile too.\r\n'
+            b'# The mod ED-UP chains through (EDHM, ReShade) is set once, in edup.ini, and applies to the flat profile too.\r\n'
             b'# Leave this empty to use that. A file name here overrides it for flat; none runs flat without the chain.\r\n'
             b'real_dll =\r\n')
 
@@ -262,7 +262,7 @@ def self_test():
     assert parse_version_tuple('v0.22.3-mfx-32-g5818a391') == (0, 22, 3, 32)
     assert parse_version_tuple('linux-v0.23.0') == (0, 0, 0, 0)
 
-    # The default edvr-flat.ini install_edvr.py writes (and aa_compare_test pins the F7 line of).
+    # The default edup-flat.ini install_edvr.py writes (and aa_compare_test pins the F7 line of).
     flat_ini = flat_ini_bytes()
     assert b'temporal_aa = off' in flat_ini and b'menu = F8' in flat_ini
     assert b'[diag]\r\n' in flat_ini and b'flat_origin_capture = off\r\n' in flat_ini
