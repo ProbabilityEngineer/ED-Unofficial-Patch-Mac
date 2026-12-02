@@ -61,6 +61,8 @@ inline bool flatProfileReadsKey(const char* key) {
         std::strcmp(key, "visual.haze") == 0 ||
         std::strcmp(key, "visual.light_cones") == 0 ||
         std::strcmp(key, "advanced.haze_count") == 0 ||
+        // The HDR tone pass's scene-light measurement (hdr_output.cpp sceneLightTick), the Debug tab's row.
+        std::strcmp(key, "advanced.hdr_scene_log") == 0 ||
         // Character motion (2026-11-14): the second skin in the flat profile (engine_velocity.cpp engineVelocitySetFlatSkin).
         std::strcmp(key, "fix.character_motion") == 0 ||
         // The hidden cursor kept off the display's edge (input_gate.cpp inputGateMouseRecentreTick), to-do 10.
