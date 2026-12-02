@@ -6344,7 +6344,7 @@ void readCensusSkip(Config& cfg, State* s) {
     }
 
     // advanced.census_skip_quad = WIDTHxHEIGHT:KIND:COUNT:LO[-HI]
-    const std::string quad = std::string("off");
+    const std::string quad;   // unset: removed in strip stage 2d ("off" until 2026-12-02 was parsed as a malformed spec and refused, logged)
     {
         State::QuadSkip q = {};
         bool armed = false;
