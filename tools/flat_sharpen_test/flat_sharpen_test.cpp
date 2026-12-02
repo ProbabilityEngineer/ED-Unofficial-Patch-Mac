@@ -514,7 +514,7 @@ void panelTable(const std::string& root, const std::string& gen) {
               flatVisualHasRow("visual", "star_glow") && flatVisualHasRow("visual", "cockpit_glass") && flatVisualHasRow("visual", "cockpit_glass_dirt") &&
               !flatVisualHasRow("fix", "particle_billboard") && !flatVisualHasRow("fix", "temporal_aa") && !flatProfileReadsKey("fix.particle_billboard") &&
               flatProfileReadsKey("visual.cockpit_glass_dirt") && flatVisualHasRow("visual", "cockpit_glass_lights") && flatProfileReadsKey("visual.cockpit_glass_lights"),
-          "the Visual tab has the Intro movie, the Star glow, the Cockpit glass, its Legacy glass dirt and lights, and no Billboards row since 2026-11-19 (the tab follows the table's order since 2026-11-18, so HDR scene white, HDR highlights from, HDR calibration and HDR probe sit under HDR output), and the flat gate reads the dirt, lights and HDR keys");
+          "the Visual tab has the Intro movie, the Star glow, the Cockpit glass, its Legacy glass dirt and lights, and no Billboards row since 2026-11-19 (the tab follows the table's order since 2026-11-18, so HDR scene white, HDR highlights, HDR calibration and HDR probe sit under HDR output), and the flat gate reads the dirt, lights and HDR keys");
     check(!flatPageHasRow("fix", "particle_billboard") && !flatDebugHasRow("fix", "particle_billboard"), "the Billboards row is gone from every tab (always steady)");
     check(!flatPageHasRow("visual", "star_glow") && !flatDebugHasRow("visual", "star_glow") && !flatVisualHasRow("advanced", "flat_cpu_timing"),
           "no key is on two tabs");
