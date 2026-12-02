@@ -205,6 +205,9 @@ cbuffer edvrHdrNits : register(b13) { float4 edvrNits; };
 #define NATURAL_RELEASE_EXP2_NUM    0.0386582117104f
 #define SHOULDER_COMPRESSION        1.5f
 #define ANCHOR                      INFLECTION_Y
+// Scene light, no curve (advanced.hdr_release = scene, 2026-12-02): y = SCENE_GAIN x, the line through 0 and Elite's mid grey
+// (INFLECTION_X -> INFLECTION_Y), so mid grey is as bright as in SDR and every other value is in proportion to the scene's light.
+#define SCENE_GAIN                  (INFLECTION_Y / INFLECTION_X)
 
 // Elite's display transfer exponent. RenoDX's gamma::EncodeSafe/DecodeSafe are
 // called with 2.2 throughout its tone chain, GameScaleAndGrain and
@@ -365,12 +368,14 @@ float4 m(float3 v0 : TEXCOORD1) : SV_Target {
     // release, from advanced.hdr_highlights, hdr_grading, hdr_rolloff and hdr_release, live. Uniform across the draw, so the branches
     // cost nothing per pixel.
     const uint liveFlags = (uint)(edvrNits.w + 0.5);
-    float3 y = (liveFlags & 16) != 0 ? vanillaPlusLate(sceneLin) : vanillaPlus(sceneLin);
+    const bool sceneLight = (liveFlags & 32) != 0;
+    float3 y = sceneLight ? sceneLin * SCENE_GAIN : (liveFlags & 16) != 0 ? vanillaPlusLate(sceneLin) : vanillaPlus(sceneLin);
 #else
     float3 y = vanillaPlus(sceneLin);
 #endif
 #ifdef EDVR_LIVE_NITS
-    const bool doGrading = liveFlags != 0 ? (liveFlags & 4) != 0 : HDR_TONE_GRADING != 0;
+    // Scene light leaves the game's grading out: it is made for the curve's output, 0 to 1.
+    const bool doGrading = liveFlags != 0 ? (liveFlags & 4) != 0 && !sceneLight : HDR_TONE_GRADING != 0;
     const bool doHue = liveFlags != 0 ? (liveFlags & 2) != 0 : HDR_TONE_HUE_PRESERVE != 0;
     const bool doKnee = liveFlags != 0 ? (liveFlags & 8) != 0 : HDR_TONE_KNEE != 0;
 #else
@@ -675,7 +680,10 @@ float sdrCurveGamma(float x) {
     const float den = (((x * 8.3604002 + 1.82270002) * x + 0.218899995) * x - 0.00211700005) * x + 3.67300017e-5;
     return max(num / den, 0.0);
 }
-float extendedLinear(float x, bool late) {
+// rel: advanced.hdr_release, 0 mid grey, 1 late, 2 scene light (no curve: a line through 0 and mid grey).
+float extendedLinear(float x, int rel) {
+    if (rel == 2) return max(x, 0.0) * (0.163979921774 / 0.119121851127);
+    const bool late = rel == 1;
     const float vanilla = pow(sdrCurveGamma(x), 2.2);
     const float d = max(x - (late ? 0.450302 : 0.119121851127), 0.0);
     const float tangent = late ? 0.734137 * d + 0.6 : 1.95752308422 * d + 0.163979921774;
@@ -685,17 +693,18 @@ float extendedLinear(float x, bool late) {
 // The game's SDR light for ED-UP's extended light y (scene-white units): the scene value x with extendedLinear(x) = y (it rises
 // monotonically), then Elite's curve on x. Below the inflection the two curves agree, so y is returned as it is.
 // The scene value x with extendedLinear(x, late) = y (it rises monotonically).
-float sceneFromExtended(float y, bool late) {
+float sceneFromExtended(float y, int rel) {
+    if (rel == 2) return max(y, 0.0) * (0.119121851127 / 0.163979921774);
     float lo = 0.0, hi = y + 1.0;
     [loop] for (int i = 0; i < 28; ++i) {
         const float mid = 0.5 * (lo + hi);
-        if (extendedLinear(mid, late) < y) lo = mid; else hi = mid;
+        if (extendedLinear(mid, rel) < y) lo = mid; else hi = mid;
     }
     return 0.5 * (lo + hi);
 }
-float sdrFromExtended(float y, bool late) {
-    if (y <= (late ? 0.59 : 0.16)) return y;
-    return min(pow(sdrCurveGamma(sceneFromExtended(y, late)), 2.2), 1.0);
+float sdrFromExtended(float y, int rel) {
+    if (rel != 2 && y <= (rel == 1 ? 0.59 : 0.16)) return y;   // below the release the two curves agree; scene light never does
+    return min(pow(sdrCurveGamma(sceneFromExtended(y, rel)), 2.2), 1.0);
 }
 static const float3x3 kTo2020 = float3x3(0.627403896, 0.329283038, 0.043313066,
                                          0.069097289, 0.919540395, 0.011362316,
@@ -829,8 +838,8 @@ void m(uint3 id : SV_DispatchThreadID) {
             // The game's own SDR curve, channel by channel, where ED-UP's HDR had replaced its top with a straight line: cutting each
             // channel off at white instead turned a green hologram's rim white, which real SDR does not (2026-12-01). The game's
             // colour grading (applied after either curve) is not undone.
-            const bool late = c1.w > 0.5;   // advanced.hdr_release = late
-            float3 sdr = float3(sdrFromExtended(x.r, late), sdrFromExtended(x.g, late), sdrFromExtended(x.b, late)) * c0.w;
+            const int rel = (int)(c1.w + 0.5);   // advanced.hdr_release: 0 midgrey, 1 late, 2 scene
+            float3 sdr = float3(sdrFromExtended(x.r, rel), sdrFromExtended(x.g, rel), sdrFromExtended(x.b, rel)) * c0.w;
             if (c1.x > 0.5) sdr = mul(kTo2020, sdr);
             colour = float4(c1.x > 0.5 ? pqEncode3(sdr) : sdr / 80.0, hdr.a);
         }
@@ -845,11 +854,12 @@ void m(uint3 id : SV_DispatchThreadID) {
             const float4 hdr = target[px];
             const float3 n2020 = c1.x > 0.5 ? pqDecodeNits(hdr.rgb) : mul(kTo2020, max(hdr.rgb, 0.0) * 80.0);
             const float3 x = extendedFromNits(mul(kFrom2020, n2020));
-            const bool late = c1.w > 0.5;
-            const float3 sdr = float3(sdrFromExtended(x.r, late), sdrFromExtended(x.g, late), sdrFromExtended(x.b, late));
-            const float3 other = float3(extendedLinear(sceneFromExtended(x.r, late), !late),
-                                        extendedLinear(sceneFromExtended(x.g, late), !late),
-                                        extendedLinear(sceneFromExtended(x.b, late), !late)) * c0.y;
+            const int rel = (int)(c1.w + 0.5);
+            const int otherRel = rel == 1 ? 0 : 1;   // late against mid grey; mid grey and scene light against late
+            const float3 sdr = float3(sdrFromExtended(x.r, rel), sdrFromExtended(x.g, rel), sdrFromExtended(x.b, rel));
+            const float3 other = float3(extendedLinear(sceneFromExtended(x.r, rel), otherRel),
+                                        extendedLinear(sceneFromExtended(x.g, rel), otherRel),
+                                        extendedLinear(sceneFromExtended(x.b, rel), otherRel)) * c0.y;
             probeOut[(uint)q.y * (uint)side + (uint)q.x] = float4(max3(n2020), max3(sdr), max3(mul(kTo2020, other)), 0.0);
             return;
         }

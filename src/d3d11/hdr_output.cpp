@@ -101,7 +101,7 @@ struct State {
     bool huePreserve = true;     // advanced.hdr_highlights: hue (default since 2026-11-16) | channel
     bool knee = true;            // advanced.hdr_rolloff: knee (default since 2026-11-29) | renodx | display
     bool displayMap = false;
-    bool lateRelease = true;     // advanced.hdr_release: late (60% of SDR white, the default) | midgrey (RenoDX's)
+    int release = 1;             // advanced.hdr_release: 0 midgrey (RenoDX's), 1 late (60% of SDR white, the default), 2 scene (no curve)
     bool uiFollowsScene = true;  // advanced.hdr_ui_nits unset or auto (2026-12-01): UI white is scene white; no F8 row    // advanced.hdr_release: midgrey (RenoDX's, default) | late (60% of SDR white)     // advanced.hdr_rolloff = display: DXMT maps the content to the display (hdrrules::displayMapPeakNits)
     int metaSent = -1;           // the HDR10 metadata's peak last given to the swapchain: -1 not yet, 0 none
     float refWhiteSent = -1.0f;
@@ -142,7 +142,8 @@ struct State {
         bool failed = false;
         uint64_t lastMs = 0;
         float scene = 0.0f, sdrWhite = 0.0f, displayPeak = 0.0f, contentPeak = 0.0f;
-        bool mapped = false, late = true;
+        bool mapped = false;
+        int release = 1;   // as g.release
     } probe;
 
     // The transform, out of place: the fallback for a backbuffer that will not
@@ -569,10 +570,11 @@ NitsMacros nitsMacros() {
     return m;
 }
 
-// edvrNits.w: 1 + 2 x hue-preserving highlights + 4 x the game's grading + 8 x the knee roll-off (hdr_output_shaders.h; 0 would
-// mean "as compiled").
+// edvrNits.w: 1 + 2 x hue-preserving highlights + 4 x the game's grading + 8 x the knee roll-off + 16 x the late release + 32 x scene
+// light, no curve (hdr_output_shaders.h; 0 would mean "as compiled").
 float liveFlags() {
-    return 1.0f + (g.huePreserve ? 2.0f : 0.0f) + (g.grading ? 4.0f : 0.0f) + (g.knee ? 8.0f : 0.0f) + (g.lateRelease ? 16.0f : 0.0f);
+    return 1.0f + (g.huePreserve ? 2.0f : 0.0f) + (g.grading ? 4.0f : 0.0f) + (g.knee ? 8.0f : 0.0f) + (g.release == 1 ? 16.0f : 0.0f) +
+           (g.release == 2 ? 32.0f : 0.0f);
 }
 // advanced.hdr_ui_nits unset or auto: the UI's white is the scene's (since 2026-12-01; auto followed macOS's SDR white on its own
 // before). The cockpit HUD is in the 3D scene and follows scene white anyway; the game's 2D interface and F8 then match it, as in SDR.
@@ -581,9 +583,14 @@ bool uiWhiteFollowsScene(const Config& cfg) {
     const std::string v = cfg.getString("advanced.hdr_ui_nits", "");
     return v.empty() || _stricmp(v.c_str(), "auto") == 0;
 }
-// advanced.hdr_release: late (the default since 2026-12-01, the owner's choice on the MacBook) or midgrey (RenoDX's release at the
-// curve's inflection).
-bool releaseLate(const Config& cfg) { return _stricmp(cfg.getString("advanced.hdr_release", "late").c_str(), "midgrey") != 0; }
+// advanced.hdr_release: late (the default since 2026-12-01, the owner's choice on the MacBook), midgrey (RenoDX's release at the
+// curve's inflection) or scene (2026-12-02: no curve at all, the scene's light in proportion, anchored so mid grey is SDR's mid grey,
+// the game's grading left out). Anything else reads as late.
+int releaseOf(const Config& cfg) {
+    const std::string v = cfg.getString("advanced.hdr_release", "late");
+    return _stricmp(v.c_str(), "midgrey") == 0 ? 0 : _stricmp(v.c_str(), "scene") == 0 ? 2 : 1;
+}
+const char* releaseName(int r) { return r == 0 ? "mid grey" : r == 2 ? "scene light (no curve)" : "60% white"; }
 
 // advanced.hdr_rolloff: knee unless it says renodx.
 bool rolloffKnee(const Config& cfg) { return _stricmp(cfg.getString("advanced.hdr_rolloff", "auto").c_str(), "renodx") != 0; }
@@ -789,11 +796,11 @@ void logProbe(ID3D11DeviceContext* context) {
     Log::get().note("hdr probe: HDR on, %ux%u px at the centre; scene white %.0f, SDR white %.0f, display peak %.0f, %s, highlights from "
                     "%s; ED-UP's nits p10 %.0f p50 %.0f p90 %.0f. Brightest channel relative to SDR white, each column on its own. %s | %s | %s",
                     p.side, p.side, p.scene, p.sdrWhite, p.displayPeak,
-                    p.mapped ? "DXMT maps the display" : "ED-UP's knee fits the display", p.late ? "60% white" : "mid grey",
+                    p.mapped ? "DXMT maps the display" : "ED-UP's knee fits the display", releaseName(p.release),
                     nits[n / 10], nits[n / 2], nits[std::min(n - 1, n * 9 / 10)],
                     probeColumn("HDR as shown", probeStats(hdr, p.side)).c_str(),
                     probeColumn("SDR rebuilt (Elite's curve; approximate)", probeStats(sdr, p.side)).c_str(),
-                    probeColumn(p.late ? "HDR from mid grey" : "HDR from 60% white", probeStats(other, p.side)).c_str());
+                    probeColumn(p.release == 1 ? "HDR from mid grey" : "HDR from 60% white", probeStats(other, p.side)).c_str());
 }
 
 // ---- the probe with HDR output off (2026-12-01) ----
@@ -1002,7 +1009,7 @@ void drawCalibration(ID3D11DeviceContext* context) {
     }
     const float undo = !g.knee ? 0.0f : g.huePreserve ? 1.0f : 2.0f;   // the SDR side undoes ED-UP's knee (hdr_output_shaders.h)
     const float v[16] = {float(g.calibMode), g.nits.scene, g.nits.ui, sdrWhite, g.effectivePq ? 1.0f : 0.0f, g.nits.peak, undo,
-                         g.lateRelease ? 1.0f : 0.0f,
+                         float(g.release),
                          x0, y0, w, h,
                          float(side), margin, thick, 0.0f};
     context->UpdateSubresource(g.calibCb, 0, nullptr, v, 0, 0);
@@ -1043,7 +1050,7 @@ void drawCalibration(ID3D11DeviceContext* context) {
         g.probe.displayPeak = potential > 1.0f ? 100.0f * potential : g.nits.peak;
         g.probe.contentPeak = float(g.metaSent > 0 ? g.metaSent : 0);
         g.probe.mapped = g.metaSent > 0;
-        g.probe.late = g.lateRelease;
+        g.probe.release = g.release;
     }
     for (auto* rtv : oldRtv) if (rtv) rtv->Release();
     if (oldDsv) oldDsv->Release();
@@ -1078,12 +1085,12 @@ void refreshSettings(ID3D11DeviceContext* context) {
     const bool grading = _stricmp(cfg.getString("advanced.hdr_grading", "game").c_str(), "off") != 0;
     const bool knee = rolloffKnee(cfg);
     const bool displayMap = rolloffDisplay(cfg) && !g.displayMapRefused;
-    const bool late = releaseLate(cfg);
+    const int release = releaseOf(cfg);
     if (autoScene == g.autoScene && autoUi == g.autoUi && scene == g.cfgScene && ui == g.cfgUi && peak == g.cfgPeak &&
-        hue == g.huePreserve && grading == g.grading && knee == g.knee && displayMap == g.displayMap && late == g.lateRelease &&
+        hue == g.huePreserve && grading == g.grading && knee == g.knee && displayMap == g.displayMap && release == g.release &&
         uiFollows == g.uiFollowsScene)
         return;
-    g.lateRelease = late;
+    g.release = release;
     g.uiFollowsScene = uiFollows;
     g.displayMap = displayMap;
     g.autoPeak = peak <= 0.0f;
@@ -1774,7 +1781,7 @@ void hdrOutputStartup() {
     const std::string rolloff = cfg.getString("advanced.hdr_rolloff", "auto");
     g.knee = _stricmp(rolloff.c_str(), "renodx") != 0;
     g.displayMap = rolloffDisplay(cfg);
-    g.lateRelease = releaseLate(cfg);
+    g.release = releaseOf(cfg);
     if (g.on && g.knee && !g.displayMap && _stricmp(rolloff.c_str(), "knee") != 0)
         Log::get().note("hdr: advanced.hdr_rolloff \"%s\" is not a value this reads; using knee (auto, display, knee, renodx)", rolloff.c_str());
     const std::string highlights = cfg.getString("advanced.hdr_highlights", "hue");
