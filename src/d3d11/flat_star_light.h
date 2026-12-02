@@ -58,6 +58,11 @@ struct StarLightHazeRestore {
     bool bound = false;
     ID3D11Buffer* ps = nullptr;   // held references to put back at VS and PS b1
     ID3D11Buffer* vs = nullptr;
+    // TEMPORARY (diag.dust_light_probe, 2026-12-02): the asteroid-field dust's buffers replaced for its draw, put back with their views.
+    static constexpr int kLp = 8;
+    struct Lp { int stage = 0; UINT slot = 0, first = 0, num = 0; ID3D11Buffer* old = nullptr; };
+    Lp lp[kLp];
+    int lpCount = 0;
 };
 // TEMPORARY (diag.dust_hunt, 2026-12-02): the ring dust's light row made pure red on its two draws, to tell whether the dust seen
 // through an outpost's windows is that draw. Set by the dust hunt (concourse_pane.cpp).
@@ -69,7 +74,7 @@ public:
     StarLightHazeScope(ID3D11DeviceContext* ctx, bool armed, uint64_t vs, uint64_t ps) : ctx_(ctx) {
         if (armed) starLightHazeBind(ctx, vs, ps, &restore_);
     }
-    ~StarLightHazeScope() { if (restore_.bound) starLightHazeRestore(ctx_, &restore_); }
+    ~StarLightHazeScope() { if (restore_.bound || restore_.lpCount > 0) starLightHazeRestore(ctx_, &restore_); }
     StarLightHazeScope(const StarLightHazeScope&) = delete;
     StarLightHazeScope& operator=(const StarLightHazeScope&) = delete;
 private:

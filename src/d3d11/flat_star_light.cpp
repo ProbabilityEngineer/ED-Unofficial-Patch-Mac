@@ -7,6 +7,7 @@
 #include "flat_star_light_math.h"
 
 #include "../common/config.h"
+#include "../common/hotkey.h"        // TEMPORARY (diag.dust_light_probe): its keys
 #include "../common/log.h"
 #include "../common/runtime_profile.h"
 #include "journal_watch.h"         // the in-flight test for the ring dust's ambient
@@ -502,9 +503,277 @@ bool hazeBindCopy(ID3D11DeviceContext* ctx, ComPtr<ID3D11Buffer>& copy, StarLigh
     r->bound = true; r->ps = curPs; r->vs = curVs;
     return true;
 }
+
+// ---- TEMPORARY (diag.dust_light_probe, 2026-12-02): where the asteroid-field dust takes its light colour ----
+// The dust seen through an asteroid-field outpost's windows is a ray-marched volume, ps 94106BE6A6ADBF21 / vs 4AEC439CEC7FFDCE (the dust
+// hunt, 10:16), not the ring dust: its light is not b1 row 293. Scan: at its first draw, every constant buffer bound to its VS and PS (slots
+// 0..13, with the bound view's offset) is copied and read back; every row whose colour is the game's light colour (the sun write's, before
+// the fix; within 0.6%, else within 3%) is a candidate. Probe: half of the candidates are made pure red on that draw only (copies bound for
+// the draw, the game's buffers put back after): Ctrl+F9 the dust went red, Ctrl+F11 it did not; halving to one. Ctrl+F12 scans again.
+namespace lp {
+constexpr uint64_t kPs = 0x94106BE6A6ADBF21ull;
+constexpr int kSlots = 14;
+struct Slot {
+    ID3D11Buffer* src = nullptr;   // identity only (not held): the buffer bound when copied
+    UINT first = 0, num = 0;       // the bound view (num 0: the whole buffer)
+    ComPtr<ID3D11Buffer> staging, probe;
+    UINT size = 0;
+    std::vector<uint8_t> bytes;
+    bool copied = false, have = false;
+};
+Slot g_slot[2][kSlots];   // 0 VS, 1 PS
+struct Cand { int stage, slot; unsigned row; float v[4]; bool tight; };
+std::vector<Cand> g_cand;
+enum class Phase { Off, Scan, Probe, Done };
+Phase g_phase = Phase::Off;
+bool g_on = false, g_copyNow = false;
+unsigned g_wait = 0, g_frame = 0;
+size_t g_lo = 0, g_hi = 0;
+unsigned g_step = 0;
+Hotkey g_yes, g_no, g_restart;
+bool g_keys = false;
+uint64_t g_lastMs = 0;
+uint64_t g_draws = 0;
+
+void copySlots(ID3D11DeviceContext* ctx) {
+    ComPtr<ID3D11DeviceContext1> c1;
+    ctx->QueryInterface(IID_PPV_ARGS(&c1));
+    ComPtr<ID3D11Device> dev;
+    ctx->GetDevice(&dev);
+    if (!c1 || !dev) return;
+    for (int st = 0; st < 2; ++st) {
+        ID3D11Buffer* b[kSlots] = {};
+        UINT first[kSlots] = {}, num[kSlots] = {};
+        if (st == 0) c1->VSGetConstantBuffers1(0, kSlots, b, first, num);
+        else c1->PSGetConstantBuffers1(0, kSlots, b, first, num);
+        for (int i = 0; i < kSlots; ++i) {
+            Slot& s = g_slot[st][i];
+            if (!b[i]) { s.src = nullptr; continue; }
+            D3D11_BUFFER_DESC d{};
+            b[i]->GetDesc(&d);
+            if (!s.staging || s.size != d.ByteWidth) {
+                D3D11_BUFFER_DESC sd{};
+                sd.ByteWidth = d.ByteWidth;
+                sd.Usage = D3D11_USAGE_STAGING;
+                sd.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+                s.staging.Reset();
+                s.probe.Reset();
+                s.have = false;
+                if (FAILED(dev->CreateBuffer(&sd, nullptr, &s.staging))) { b[i]->Release(); continue; }
+                s.size = d.ByteWidth;
+            }
+            {
+                FlatComputeInternalScope internal;
+                ctx->CopyResource(s.staging.Get(), b[i]);
+            }
+            s.src = b[i];
+            s.first = first[i];
+            s.num = num[i];
+            s.copied = true;
+            b[i]->Release();
+        }
+    }
+}
+
+void readSlots(ID3D11DeviceContext* ctx) {
+    for (int st = 0; st < 2; ++st)
+        for (int i = 0; i < kSlots; ++i) {
+            Slot& s = g_slot[st][i];
+            if (!s.copied) continue;
+            s.copied = false;
+            FlatComputeInternalScope internal;
+            D3D11_MAPPED_SUBRESOURCE m{};
+            if (FAILED(ctx->Map(s.staging.Get(), 0, D3D11_MAP_READ, 0, &m)) || !m.pData) continue;
+            s.bytes.assign(static_cast<const uint8_t*>(m.pData), static_cast<const uint8_t*>(m.pData) + s.size);
+            ctx->Unmap(s.staging.Get(), 0);
+            s.have = true;
+        }
+}
+
+void scan() {
+    g_cand.clear();
+    const float* L = g_factorLight;
+    const float lm = std::fmax(L[0], std::fmax(L[1], L[2]));
+    if (!(lm > 0.f)) {
+        Log::get().note("dust light probe: no game light colour known yet (no sun write seen); scanning again");
+        return;
+    }
+    for (int pass = 0; pass < 2 && g_cand.empty(); ++pass) {
+        const float tol = pass == 0 ? 0.006f : 0.03f;
+        for (int st = 0; st < 2; ++st)
+            for (int i = 0; i < kSlots; ++i) {
+                const Slot& s = g_slot[st][i];
+                if (!s.have || !s.src) continue;
+                const unsigned base = s.num ? s.first : 0u;
+                const unsigned rows = s.num ? std::min<unsigned>(s.num, s.size / 16u - std::min<unsigned>(base, s.size / 16u)) : s.size / 16u;
+                for (unsigned r = 0; r < rows && g_cand.size() < 64; ++r) {
+                    const float* v = reinterpret_cast<const float*>(s.bytes.data() + (base + r) * 16u);
+                    bool ok = true;
+                    for (int k = 0; k < 3 && ok; ++k) ok = std::isfinite(v[k]) && v[k] > 0.f;
+                    if (!ok) continue;
+                    const float vm = std::fmax(v[0], std::fmax(v[1], v[2]));
+                    for (int k = 0; k < 3 && ok; ++k) ok = std::fabs(v[k] / vm - L[k] / lm) < tol;
+                    if (!ok) continue;
+                    g_cand.push_back({st, i, r, {v[0], v[1], v[2], v[3]}, pass == 0});
+                }
+            }
+    }
+    Log::get().note("dust light probe: scan: game light (%.3f, %.3f, %.3f); %zu row(s) of its colour in the dust's constant buffers%s",
+                    L[0], L[1], L[2], g_cand.size(), g_cand.empty() ? "" : (g_cand[0].tight ? " (within 0.6%)" : " (within 3%: none within 0.6%)"));
+    for (size_t i = 0; i < g_cand.size(); ++i) {
+        const Cand& c = g_cand[i];
+        Log::get().note("dust light probe: candidate %zu: %s b%d row %u: (%.4f, %.4f, %.4f, %.4f)", i, c.stage ? "PS" : "VS", c.slot, c.row, c.v[0],
+                        c.v[1], c.v[2], c.v[3]);
+    }
+}
+
+void announce() {
+    const size_t mid = g_hi - g_lo > 1 ? (g_lo + g_hi) / 2 : g_hi;
+    Log::get().note("dust light probe: step %u: candidates %zu..%zu are red now (of %zu..%zu). Did the dust go red? Ctrl+F9 red, Ctrl+F11 not",
+                    g_step, g_lo, mid - 1, g_lo, g_hi - 1);
+}
+
+bool isRed(size_t i) {
+    const size_t mid = g_hi - g_lo > 1 ? (g_lo + g_hi) / 2 : g_hi;
+    return i >= g_lo && i < mid;
+}
+}  // namespace lp
+
+// The dust volume's draw: copy its buffers for the scan, or bind the red copies for the probe.
+void lpDraw(ID3D11DeviceContext* ctx, StarLightHazeRestore* r) {
+    ++lp::g_draws;
+    if (lp::g_copyNow) {
+        lp::g_copyNow = false;
+        lp::copySlots(ctx);
+        lp::g_wait = 3;
+    }
+    if (lp::g_phase != lp::Phase::Probe) return;
+    ComPtr<ID3D11DeviceContext1> c1;
+    ctx->QueryInterface(IID_PPV_ARGS(&c1));
+    ComPtr<ID3D11Device> dev;
+    ctx->GetDevice(&dev);
+    if (!c1 || !dev) return;
+    for (int st = 0; st < 2; ++st)
+        for (int i = 0; i < lp::kSlots && r->lpCount < StarLightHazeRestore::kLp; ++i) {
+            bool any = false;
+            for (size_t c = 0; c < lp::g_cand.size(); ++c) any = any || (lp::isRed(c) && lp::g_cand[c].stage == st && lp::g_cand[c].slot == i);
+            if (!any) continue;
+            lp::Slot& s = lp::g_slot[st][i];
+            ID3D11Buffer* cur = nullptr;
+            UINT first = 0, num = 0;
+            if (st == 0) c1->VSGetConstantBuffers1(i, 1, &cur, &first, &num);
+            else c1->PSGetConstantBuffers1(i, 1, &cur, &first, &num);
+            if (!cur || cur != s.src || !s.have) { if (cur) cur->Release(); continue; }
+            const bool exact = cur == g_hazeB1.Get() && g_hazeShadowOk && g_hazeShadow.size() == s.size;
+            std::vector<uint8_t> data = exact ? g_hazeShadow : s.bytes;
+            const unsigned base = num ? first : 0u;
+            for (size_t c = 0; c < lp::g_cand.size(); ++c) {
+                const lp::Cand& k = lp::g_cand[c];
+                if (!lp::isRed(c) || k.stage != st || k.slot != i) continue;
+                float* v = reinterpret_cast<float*>(data.data() + (base + k.row) * 16u);
+                const float m = std::fmax(std::fabs(v[0]), std::fmax(std::fabs(v[1]), std::fabs(v[2])));
+                v[0] = m > 0.f ? m : 1.f;
+                v[1] = v[2] = 0.f;
+            }
+            if (!s.probe) {
+                D3D11_BUFFER_DESC d{};
+                d.ByteWidth = s.size;
+                d.Usage = D3D11_USAGE_DYNAMIC;
+                d.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+                d.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+                if (FAILED(dev->CreateBuffer(&d, nullptr, &s.probe))) { cur->Release(); continue; }
+            }
+            {
+                FlatComputeInternalScope internal;
+                D3D11_MAPPED_SUBRESOURCE m{};
+                if (FAILED(ctx->Map(s.probe.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &m)) || !m.pData) { cur->Release(); continue; }
+                std::memcpy(m.pData, data.data(), s.size);
+                ctx->Unmap(s.probe.Get(), 0);
+            }
+            ID3D11Buffer* mine = s.probe.Get();
+            if (st == 0) { if (num) c1->VSSetConstantBuffers1(i, 1, &mine, &first, &num); else ctx->VSSetConstantBuffers(i, 1, &mine); }
+            else { if (num) c1->PSSetConstantBuffers1(i, 1, &mine, &first, &num); else ctx->PSSetConstantBuffers(i, 1, &mine); }
+            StarLightHazeRestore::Lp& e = r->lp[r->lpCount++];
+            e.stage = st; e.slot = static_cast<UINT>(i); e.first = first; e.num = num; e.old = cur;
+        }
+}
+
+// Once a frame (starLightFrameBoundary).
+void lpFrame(ID3D11DeviceContext* ctx) {
+    using namespace lp;
+    if (!g_on) {
+        if (g_phase != Phase::Off) Log::get().note("dust light probe: off");
+        g_phase = Phase::Off;
+        return;
+    }
+    if (!g_keys) {
+        g_keys = true;
+        g_yes.setKey(VK_F9, kHotkeyCtrl);
+        g_no.setKey(VK_F11, kHotkeyCtrl);
+        g_restart.setKey(VK_F12, kHotkeyCtrl);
+    }
+    ++g_frame;
+    if (g_phase == Phase::Off) {
+        g_phase = Phase::Scan;
+        g_copyNow = true;
+        g_draws = 0;
+        Log::get().note("dust light probe: on: waiting for the dust volume (ps 94106BE6A6ADBF21) to draw (keep the dust in view; Star light colour above 0)");
+    }
+    if (g_wait > 0 && --g_wait == 0 && ctx) {
+        readSlots(ctx);
+        if (g_phase == Phase::Scan) {
+            scan();
+            if (g_cand.empty()) {
+                g_copyNow = true;   // again at its next draw
+            } else {
+                g_phase = Phase::Probe;
+                g_lo = 0;
+                g_hi = g_cand.size();
+                g_step = 1;
+                announce();
+            }
+        }
+    }
+    if (g_phase == Phase::Probe && (g_frame % 4) == 0) g_copyNow = true;   // the copies stay a few frames fresh
+    bool yes = g_yes.pressed(), no = g_no.pressed(), restart = g_restart.pressed();
+    const uint64_t now = GetTickCount64();
+    if (yes || no || restart) {
+        if (now - g_lastMs < 600) yes = no = restart = false;
+        else g_lastMs = now;
+    }
+    if (restart) {
+        g_phase = Phase::Scan;
+        g_copyNow = true;
+        Log::get().note("dust light probe: scanning again");
+        return;
+    }
+    if (g_phase == Phase::Done) {
+        if (yes || no) Log::get().note("dust light probe: confirmation: with candidate %zu alone red the dust %s", g_lo, yes ? "is RED" : "is not red");
+        return;
+    }
+    if (g_phase != Phase::Probe || (!yes && !no)) return;
+    const size_t mid = g_hi - g_lo > 1 ? (g_lo + g_hi) / 2 : g_hi;
+    Log::get().note("dust light probe: step %u answer: %s", g_step, yes ? "red" : "not red");
+    if (g_hi - g_lo <= 1) {
+        g_phase = Phase::Done;
+        Log::get().note(yes ? "dust light probe: RESULT: candidate %zu is the dust's light" : "dust light probe: candidate %zu was not it either: none of the "
+                              "candidates is the dust's light (Ctrl+F12 scans again)", g_lo);
+        return;
+    }
+    if (yes) g_hi = mid; else g_lo = mid;
+    ++g_step;
+    if (g_hi - g_lo == 1) {
+        const Cand& c = g_cand[g_lo];
+        Log::get().note("dust light probe: candidate %zu (%s b%d row %u) alone is red now: Ctrl+F9 red, Ctrl+F11 not", g_lo, c.stage ? "PS" : "VS", c.slot, c.row);
+        return;
+    }
+    announce();
+}
+
 }  // namespace
 
 void starLightHazeBind(ID3D11DeviceContext* ctx, uint64_t vs, uint64_t ps, StarLightHazeRestore* r) {
+    if (ps == lp::kPs && lp::g_phase != lp::Phase::Off) { lpDraw(ctx, r); return; }   // TEMPORARY (diag.dust_light_probe)
     if (!(vs == kHazeVolumeVs && ps == kHazeVolumePs) && !(vs == kHazeRibbonVs && ps == kHazeRibbonPs)) return;
     hazeWatchB1(ctx);
     const bool red = g_dustRedTest.load(std::memory_order_relaxed);
@@ -552,11 +821,29 @@ void hazeUpdate(const void* data, uint32_t left, uint32_t right, bool boxed) {
 }  // namespace
 
 void starLightHazeRestore(ID3D11DeviceContext* ctx, StarLightHazeRestore* r) {
-    ctx->PSSetConstantBuffers(1, 1, &r->ps);
-    ctx->VSSetConstantBuffers(1, 1, &r->vs);
-    if (r->ps) r->ps->Release();
-    if (r->vs) r->vs->Release();
-    r->bound = false;
+    if (r->bound) {
+        ctx->PSSetConstantBuffers(1, 1, &r->ps);
+        ctx->VSSetConstantBuffers(1, 1, &r->vs);
+        if (r->ps) r->ps->Release();
+        if (r->vs) r->vs->Release();
+        r->bound = false;
+    }
+    if (r->lpCount > 0) {   // TEMPORARY (diag.dust_light_probe): the game's buffers, with their views, back
+        ComPtr<ID3D11DeviceContext1> c1;
+        ctx->QueryInterface(IID_PPV_ARGS(&c1));
+        for (int i = 0; i < r->lpCount; ++i) {
+            StarLightHazeRestore::Lp& e = r->lp[i];
+            if (e.num && c1) {
+                if (e.stage == 0) c1->VSSetConstantBuffers1(e.slot, 1, &e.old, &e.first, &e.num);
+                else c1->PSSetConstantBuffers1(e.slot, 1, &e.old, &e.first, &e.num);
+            } else {
+                if (e.stage == 0) ctx->VSSetConstantBuffers(e.slot, 1, &e.old);
+                else ctx->PSSetConstantBuffers(e.slot, 1, &e.old);
+            }
+            if (e.old) e.old->Release();
+        }
+        r->lpCount = 0;
+    }
 }
 
 void starLightDraw(ID3D11DeviceContext* ctx, uint64_t vs, uint64_t ps) {
@@ -638,6 +925,7 @@ void starLightFrameBoundary(ID3D11DeviceContext* ctx) {
             Log::get().note("star light: visual.star_light_colour = %d%%%s", v, v ? "" : " (off: the game's light as it ships)");
             g_strength = v;
         }
+        lp::g_on = runtimeFlatProfile() && Config::get().getBool("diag.dust_light_probe", false);   // TEMPORARY
         g_starLightLive.store(v > 0, std::memory_order_relaxed);
         if (v <= 0) {
             setSunBuffer(nullptr, kRow * 16u);
@@ -648,6 +936,7 @@ void starLightFrameBoundary(ID3D11DeviceContext* ctx) {
             g_starCount = 0;
         }
     }
+    lpFrame(ctx);   // TEMPORARY (diag.dust_light_probe)
     if (!ctx || g_strength <= 0) return;
     ++g_framesSinceRead;
     ++g_frameCounter;
