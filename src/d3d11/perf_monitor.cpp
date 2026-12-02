@@ -1466,8 +1466,9 @@ uint64_t nativeGpuAge(const GpuFrameSnapshot& gpu) {
 }
 
 // The once-a-second samplers' four tiles, in the order the VR page lays them out: CPU load, GPU load and temperature, VRAM, RAM. Shared by the VR Monitor
-// (perfMonitorTiles) and the flat one (perfMonitorFlatTiles). `flat`: with no NVIDIA driver (every Mac) the flat GPU tile shows EDVR's own GPU timing,
-// the census's frame span (2026-11-21), instead of "n/a"; the VR page has its own GPU TIME tile for that.
+// (perfMonitorTiles) and the flat one (perfMonitorFlatTiles). `flat`: when NvAPI gives no GPU load (nvOk false) the flat GPU tile shows EDVR's own GPU
+// timing, the census's frame span (2026-11-21), instead of "n/a"; the VR page has its own GPU TIME tile for that. Decided by the load call, not by an
+// nvapi64.dll being there: CrossOver bottles have one (DXMT's, for DLSS over MetalFX), but it has no GPU load or temperature call, so a Mac lands here.
 template <class Tile>
 void appendSlowTiles(Tile&& tile, bool flat) {
     State& s = g_s;
