@@ -157,7 +157,7 @@ inline bool flatProfileReadsKey(const char* key) {
         std::strcmp(key, "advanced.hdr_rolloff") == 0 ||
         // Where the HDR curve leaves Elite's own (hdr_output_shaders.h vanillaPlusLate), 2026-12-01: midgrey | late. The Visual tab's row.
         std::strcmp(key, "advanced.hdr_release") == 0 ||
-        // The cockpit HUD's own HDR cap (hdr_output.cpp hudPeakOf, 2026-12-02): off | a multiple of scene white, 1.5 by default. The Visual tab's row.
+        // The cockpit HUD's own HDR cap (hdr_output.cpp hudPeakOf, 2026-12-02): off | a multiple of scene white, 1.25 by default. The Visual tab's row.
         std::strcmp(key, "advanced.hdr_hud_peak") == 0 ||
         // fix.hdr's calibration patterns (hdr_output.cpp, 2026-11-29): off | peak | white | black, off by default.
         std::strcmp(key, "advanced.hdr_calibration") == 0 ||

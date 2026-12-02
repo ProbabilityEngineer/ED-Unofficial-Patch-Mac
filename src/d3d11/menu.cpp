@@ -109,8 +109,9 @@ constexpr int kRowDefCount = static_cast<int>(sizeof(kMenuRows) / sizeof(kMenuRo
 // How many rows a page shows at once; the rest scroll.
 constexpr int kVisibleRows = 9;
 // ed-metalfx: the flat card asks for more; menuPanelEntryRows keeps only what fits the card at this output, so a short screen still scrolls.
-// At 9 the Visual tab's two HDR white rows (its 10th and 11th) were below the window with nothing saying so.
-constexpr int kFlatVisibleRows = 14;
+// At 9 the Visual tab's two HDR white rows (its 10th and 11th) were below the window with nothing saying so. 16 since 2026-12-02: at 14
+// HDR HUD highlights, the Visual tab's 15th row, was below the window the same way.
+constexpr int kFlatVisibleRows = 16;
 // The fade, in and out.
 constexpr uint64_t kFadeMs = 150;
 // (Hold-to-repeat's timings and the tracker live in menu_keys.h now, so
