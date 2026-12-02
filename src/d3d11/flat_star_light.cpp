@@ -438,7 +438,9 @@ constexpr uint64_t kHazeRibbonVs = 0xB12F7A618E1BDE98ull, kHazeRibbonPs = 0x42AC
 // The asteroid-field dust (2026-12-02): a ray-marched volume, seen through the windows of an asteroid-field outpost. Found by hiding
 // shaders by halves at the window (ps alone hidden, the dust went), and its light by making each row of the game's light colour in its
 // constant buffers red in turn: PS b1 row 293 turned it red (VS b1 26, 159, 293 and PS b1 26, 159 did nothing). The same row as the ring's.
-constexpr uint64_t kHazeFieldVs = 0x4AEC439CEC7FFDCEull, kHazeFieldPs = 0x94106BE6A6ADBF21ull;
+// Its second pass, the same vertex shader with ps 87EF79B19297B8C4, draws a fine layer over it (crazing, grey against the tinted dust until
+// it was tinted too): found the same way, hidden together with the volume and then by its PS b1 row 293 made red.
+constexpr uint64_t kHazeFieldVs = 0x4AEC439CEC7FFDCEull, kHazeFieldPs = 0x94106BE6A6ADBF21ull, kHazeFieldLayerPs = 0x87EF79B19297B8C4ull;
 constexpr unsigned kHazeRow = 293;
 bool g_inFlight = false;
 uint64_t g_hazeBound = 0, g_hazeSkipped = 0, g_hazeRefused = 0;
@@ -507,7 +509,7 @@ bool hazeBindCopy(ID3D11DeviceContext* ctx, ComPtr<ID3D11Buffer>& copy, StarLigh
 
 void starLightHazeBind(ID3D11DeviceContext* ctx, uint64_t vs, uint64_t ps, StarLightHazeRestore* r) {
     if (!(vs == kHazeVolumeVs && ps == kHazeVolumePs) && !(vs == kHazeRibbonVs && ps == kHazeRibbonPs) &&
-        !(vs == kHazeFieldVs && ps == kHazeFieldPs)) return;
+        !(vs == kHazeFieldVs && (ps == kHazeFieldPs || ps == kHazeFieldLayerPs))) return;
     hazeWatchB1(ctx);
     if (!g_factorValid || g_strength <= 0) { ++g_hazeSkipped; return; }
     const float lp = std::fmax(g_factorLight[0], std::fmax(g_factorLight[1], g_factorLight[2]));
