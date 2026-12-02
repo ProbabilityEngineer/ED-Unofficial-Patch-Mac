@@ -393,6 +393,12 @@ ULONGLONG g_resizeStartMs = 0;
 // 06:14:50.156, 1088x612), after a 1 s hold had ended on the old target, so the new one was made 8-bit.
 constexpr ULONGLONG kResizeHoldMs = 3000;
 hdrrules::TextureShape g_lastToneShape{};  // the shape of the tone shader's last target (g_wideMutex)
+// What the tone shader last drew into, for the same-session recovery (recoverNarrowTone): -1 not seen yet, 0 8-bit, 1 wide; and its size.
+std::atomic<int> g_toneSeenWide{-1};
+std::atomic<uint32_t> g_toneSeenW{0}, g_toneSeenH{0};
+// True while the recovery has the window 2 px shorter: the tone target the game makes at that size is not learned (it would sit in the
+// shapes file for a size the window never really had).
+std::atomic<bool> g_recoverNudged{false};
 
 hdrrules::TextureShape shapeOf(const D3D11_TEXTURE2D_DESC& d) {
     return hdrrules::TextureShape{d.Width, d.Height, d.BindFlags, d.MipLevels, d.MiscFlags,
@@ -2089,12 +2095,15 @@ void noteToneDraw(ID3D11DeviceContext* ctx) {
                       desc.Format == DXGI_FORMAT_R32G32B32A32_TYPELESS || desc.Format == DXGI_FORMAT_R32G32B32A32_FLOAT ||
                       desc.Format == DXGI_FORMAT_R32G32B32_TYPELESS || desc.Format == DXGI_FORMAT_R32G32B32_FLOAT;
     const hdrrules::TextureShape shape = shapeOf(desc);
+    g_toneSeenW.store(desc.Width, std::memory_order_relaxed);
+    g_toneSeenH.store(desc.Height, std::memory_order_relaxed);
+    g_toneSeenWide.store(wide ? 1 : 0, std::memory_order_release);
     bool learned = false, saved = false, wasLearning = false, learningEnded = false, firstSight = false;
     {
         std::lock_guard<std::mutex> lock(g_wideMutex);
         wasLearning = g_toneLearning;
         if (g.widenMode == rules::WidenMode::Auto) {
-            learned = hdrrules::rememberShape(g_toneShapes, &g_toneShapeCount, shape);
+            learned = !g_recoverNudged.load(std::memory_order_acquire) && hdrrules::rememberShape(g_toneShapes, &g_toneShapeCount, shape);
             if (learned) saved = saveToneShapes();
             // A miss means the shape changed (a resolution or render-scale change): widen every candidate, so the game's next
             // re-create is wide, and the next launch narrows to the new shape. That re-create is the end of it: once the tone shader
@@ -2310,6 +2319,121 @@ void unwatchWindowSize() {
     g_sizeHookWindow.store(nullptr, std::memory_order_relaxed);
 }
 
+// ---- the same-session recovery of an 8-bit tone target (2026-12-02) ----
+// A launch at a render size the shapes file does not have (a new Supersampling or window size) makes the game create its tone target, and
+// the targets after it, before ED-UP knows the shape: they are 8-bit, so HDR is clipped to SDR (edvr_gfx_20261202_012112: 1285x834, every
+// light above SDR white one flat 605 nits). noteToneDraw learns the shape at once, but the game keeps those targets until it re-creates them;
+// a Supersampling change and back did that by hand. This asks the game to re-create them, at most twice a session:
+//   1. a WM_SIZE at the window's own size, which changes nothing on screen if the game re-creates on it;
+//   2. if the tone target is still 8-bit 3 s later (and the swap chain is not exclusive fullscreen), the window 2 px shorter until the game has
+//      re-created at that size (or 2 s), then back: a real resize, which the game is known to re-create on, at the cost of a hitch.
+// Every re-create is wide: the shape is learned, and the learning widens every candidate meanwhile. The log says which step worked, or that
+// neither did (then a Supersampling change and back, or a restart, does it).
+enum class Recover : uint8_t { Idle, Waiting, Posted, Nudged, Restored, Done };
+struct RecoverState {
+    Recover state = Recover::Idle;
+    ULONGLONG at = 0, began = 0;
+    unsigned runs = 0;
+    uint32_t w = 0, h = 0;  // the 8-bit tone target's size
+    RECT window = {};       // the window before the nudge
+};
+RecoverState g_recover;
+
+void recoverNarrowTone(IDXGISwapChain* swapChain) {
+    RecoverState& r = g_recover;
+    const ULONGLONG now = GetTickCount64();
+    const int wide = g_toneSeenWide.load(std::memory_order_acquire);
+    const uint32_t seenW = g_toneSeenW.load(std::memory_order_relaxed), seenH = g_toneSeenH.load(std::memory_order_relaxed);
+    HWND window = g_gameWindow.load(std::memory_order_acquire);
+    constexpr UINT kAsync = SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS;
+    switch (r.state) {
+    case Recover::Idle:
+        if (wide != 0 || r.runs >= 2 || !window) return;
+        r.state = Recover::Waiting;
+        r.at = r.began = now;
+        r.w = seenW;
+        r.h = seenH;
+        return;
+    case Recover::Waiting: {
+        // A second for the game to settle, and longer while a resize of its own is under way (it may re-create wide by itself).
+        if (wide == 1) { r.state = Recover::Idle; return; }
+        bool resizing = false;
+        {
+            std::lock_guard<std::mutex> lock(g_wideMutex);
+            resizing = g_resizeLearning.load(std::memory_order_relaxed) && now - g_resizeStartMs < kResizeHoldMs + 1000;
+        }
+        if (resizing || IsIconic(window)) { r.at = now; return; }
+        if (now - r.at < 1000) return;
+        ++r.runs;
+        r.w = seenW;
+        r.h = seenH;
+        RECT client = {};
+        GetClientRect(window, &client);
+        startResizeLearning();
+        PostMessageW(window, WM_SIZE, SIZE_RESTORED, MAKELPARAM(client.right - client.left, client.bottom - client.top));
+        Log::get().note("hdr: recovery: the tone shader draws into an 8-bit %ux%u target, so HDR is clipped to SDR this session (its shape is "
+                        "learned now, but the game made the target before). Asking the game to re-create its targets: a WM_SIZE at the window's "
+                        "own size (%ldx%ld), which changes nothing on screen",
+                        r.w, r.h, client.right - client.left, client.bottom - client.top);
+        r.state = Recover::Posted;
+        r.at = now;
+        return;
+    }
+    case Recover::Posted: {
+        if (wide == 1) {
+            Log::get().note("hdr: recovery: the game re-created its targets after the WM_SIZE; the tone target is wide (%ux%u) %llu ms later: "
+                            "HDR is back", seenW, seenH, static_cast<unsigned long long>(now - r.at));
+            r.state = Recover::Done;
+            return;
+        }
+        if (now - r.at < 3000) return;
+        BOOL fullscreen = FALSE;
+        if (swapChain) swapChain->GetFullscreenState(&fullscreen, nullptr);
+        if (fullscreen || IsIconic(window) || !GetWindowRect(window, &r.window) || r.window.bottom - r.window.top < 64) {
+            Log::get().note("hdr: recovery: the WM_SIZE did not make the game re-create its targets, and the window cannot be resized for it (%s): "
+                            "HDR stays clipped to SDR this session. Change Supersampling and back, or restart the game",
+                            fullscreen ? "exclusive fullscreen" : "minimised or unreadable");
+            r.state = Recover::Done;
+            return;
+        }
+        g_recoverNudged.store(true, std::memory_order_release);
+        SetWindowPos(window, nullptr, 0, 0, r.window.right - r.window.left, r.window.bottom - r.window.top - 2, kAsync | SWP_NOMOVE);
+        Log::get().note("hdr: recovery: the WM_SIZE did not make the game re-create its targets in 3 s; the window goes 2 px shorter until the "
+                        "game re-creates at that size, then back (%ldx%ld)",
+                        r.window.right - r.window.left, r.window.bottom - r.window.top);
+        r.state = Recover::Nudged;
+        r.at = now;
+        return;
+    }
+    case Recover::Nudged:
+        if ((seenW == r.w && seenH == r.h) && now - r.at < 2000) return;
+        SetWindowPos(window, nullptr, r.window.left, r.window.top, r.window.right - r.window.left, r.window.bottom - r.window.top, kAsync);
+        r.state = Recover::Restored;
+        r.at = now;
+        return;
+    case Recover::Restored:
+        if (wide == 1 && seenW == r.w && seenH == r.h) {
+            g_recoverNudged.store(false, std::memory_order_release);
+            Log::get().note("hdr: recovery: the window is back and the game re-created its targets wide (%ux%u), %llu ms after the 8-bit one was "
+                            "first acted on: HDR is back", seenW, seenH, static_cast<unsigned long long>(now - r.began));
+            r.state = Recover::Done;
+            return;
+        }
+        if (now - r.at < 4000) return;
+        g_recoverNudged.store(false, std::memory_order_release);
+        Log::get().note("hdr: recovery: the window is back, but the tone target is %s %ux%u: %s",
+                        wide == 1 ? "wide at" : "still 8-bit at", seenW, seenH,
+                        wide == 1 ? "HDR reaches the output (at a size other than before)"
+                                  : "HDR stays clipped to SDR this session. Change Supersampling and back, or restart the game");
+        r.state = Recover::Done;
+        return;
+    case Recover::Done:
+        // Back to watching once the tone target is wide, so a later 8-bit one (a second run) is acted on too.
+        if (wide == 1) r.state = Recover::Idle;
+        return;
+    }
+}
+
 void hdrOutputNitsRestore(ID3D11DeviceContext* ctx, ID3D11Buffer* saved) {
     if (ctx) ctx->PSSetConstantBuffers(kNitsSlot, 1, &saved);
     if (saved) saved->Release();
@@ -2322,6 +2446,7 @@ void hdrOutputBeforePresent(IDXGISwapChain* swapChain, ID3D11DeviceContext* cont
         if (SUCCEEDED(swapChain->GetDesc(&d)) && d.OutputWindow) g_gameWindow.store(d.OutputWindow, std::memory_order_release);
     }
     if (g.on && !g_sizeHook && g.widenMode == rules::WidenMode::Auto) watchWindowSize(g_gameWindow.load(std::memory_order_acquire));
+    if (g.on && g.widenMode == rules::WidenMode::Auto) recoverNarrowTone(swapChain);
     if (!g.on || g.encodeFailed || g.shadersFailed || !swapChain || !context) return;
     prepareDomain(swapChain);
     sendHdrMetadata(swapChain, context);
