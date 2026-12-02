@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The Linux toolchain: Microsoft's compiler under Wine, for compile-only test flights.
 
-EDVR's DLLs are built with MSVC.  On Linux (the Steam Deck, Proton) this tool
+ED-UP's DLLs are built with MSVC.  On Linux (the Steam Deck, Proton) this tool
 keeps a device-local copy of VS 2022's build tools and the Windows SDK, a
 Windows Python and a Wine prefix under <main checkout>/.toolchains/windows/
 (git-ignored; EDUP_TOOLCHAIN_HOME overrides it), and runs
@@ -576,7 +576,7 @@ def build_dlls(layout, root, clean=False):
 
 
 def self_test():
-    temporary = Path(tempfile.mkdtemp(prefix="edvr-linux-toolchain-"))
+    temporary = Path(tempfile.mkdtemp(prefix="edup-linux-toolchain-"))
     saved = {name: globals()[name] for name in ("_run", "_run_build", "_tree_lock", "_wine_version", "checks")}
     calls = []
 

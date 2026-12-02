@@ -448,7 +448,7 @@ void loadToneShapes() {
 // Caller holds g_wideMutex.
 bool saveToneShapes() {
     std::string text = "# fix.hdr: the shapes of the texture Elite's tone shader draws into, most recent\n"
-                       "# first (width height bind mips misc samples array). Written by EDVR; only these\n"
+                       "# first (width height bind mips misc samples array). Written by ED-UP; only these\n"
                        "# are created 16-bit float. Delete the file to relearn on the next launch.\n";
     char buf[128];
     for (unsigned i = 0; i < g_toneShapeCount; ++i) {
@@ -2284,7 +2284,7 @@ ID3D11PixelShader* hdrOutputReplacementPs(const void* bytecode, size_t length) {
     static unsigned notes = 0;
     if (++notes <= 4)
         Log::get().note("hdr: the game's %s pixel shader (len %zu crc 0x%08X) was handed "
-                        "the HDR replacement; EDVR still records the original hash, so "
+                        "the HDR replacement; ED-UP still records the original hash, so "
                         "every recogniser sees the draw it expects", which, length,
                         hdrShaderIdentity(bytecode, length).crc);
     return replacement;
@@ -2438,7 +2438,7 @@ void noteForeignOutputCopy(ID3D11DeviceContext* ctx, ID3D11PixelShader* ps) {
         rtv->Release();
     }
     const uint64_t vs = lookupShaderHash(bindingGet(BindSlot::Vs));
-    Log::get().note("hdr: the game's output copy drew vs_%016llX / ps_%016llX into a %ux%u format %u target, not EDVR's copy replacement: "
+    Log::get().note("hdr: the game's output copy drew vs_%016llX / ps_%016llX into a %ux%u format %u target, not ED-UP's copy replacement: "
                     "UI white does not reach the game's 2D interface on this screen (%u such shader(s) so far)",
                     static_cast<unsigned long long>(vs), static_cast<unsigned long long>(hash), w, h, fmt, seenCount);
 }
@@ -2624,7 +2624,7 @@ void hdrOutputBeforePresent(IDXGISwapChain* swapChain, ID3D11DeviceContext* cont
         if (!g_nitsBinds.sinceMs) g_nitsBinds.sinceMs = now;
         if (now - g_nitsBinds.sinceMs >= 30000) {
             Log::get().note("hdr: live nits over %.0f s: bound for %llu tone, %llu tone (no bloom) and %llu final-copy draws (%llu of them "
-                            "found by the bound shader where the binding shadow missed; %llu output copies drew a shader that is not EDVR's "
+                            "found by the bound shader where the binding shadow missed; %llu output copies drew a shader that is not ED-UP's "
                             "copy; %llu other draws of the copy replacement left unscaled; %llu output copies known by their target, the "
                             "backbuffer). A tone replacement drawn without them uses the "
                             "values compiled at attach; final-copy 0 while the game draws means its scene-to-UI scale (hdr_scene_nits / "
