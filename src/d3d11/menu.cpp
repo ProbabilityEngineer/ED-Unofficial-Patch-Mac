@@ -1621,7 +1621,7 @@ std::wstring lowerW(std::wstring s) {
 // or a reinstall that wipes the folder cannot lose the settings. The Windows
 // installer (removed 2026-11-21) made and restored it; a Mac installer is to
 // restore from it. Found rather than invented where it can be: the store slug
-// derived from the path (the same rule as tools/install_edvr.py), else the one
+// derived from the path (the same rule as tools/install_edup.py), else the one
 // folder that already carries this leaf, else made fresh.
 std::wstring mirrorDir() {
     wchar_t env[MAX_PATH] = {};

@@ -304,7 +304,7 @@ gfx log.
   Licence: the port's MIT notice goes into `third_party\ffx-dx11\` and the
   README's third-party section, as `src\d3d11\fsr\README.md` does for FSR
   1. Nothing new is shipped: the installer manifest
-  (install_edvr.py:884-896) and payload (payload.h:18-23) are untouched.
+  (install_edup.py:884-896) and payload (payload.h:18-23) are untouched.
 
 ### 3.3 The input mapping
 
@@ -374,7 +374,7 @@ gfx log.
 
 ## 4. Flights, in order
 
-Read each with `python tools\edvr_log.py --target <t> --expect-build <sha>
+Read each with `python tools\edup_log.py --target <t> --expect-build <sha>
 --grep "fsr3|temporal aa"`.
 
 - **Flight 1: Sean, RTX 5090, Pimax at the eye-mask flights' resolution,
@@ -432,7 +432,7 @@ class of upscaler): that is route 2's go/no-go.
   with fences in place of the mutex.
 - Shipping: two AMD DLLs beside the game's exe by the `nvngx_dlss.dll`
   pattern (conditional RCDATA in tools\gen_installer_rc.py:200-203,
-  payload.h and payload.cpp, plan.cpp:417-467, install_edvr.py:945-946)
+  payload.h and payload.cpp, plan.cpp:417-467, install_edup.py:945-946)
   and their licence file. Whether the signed DLLs carry terms beyond the
   SDK's MIT is unverified and must be read before shipping. Whether the
   DLL's 3.1.5 path runs on NVIDIA and Intel is unverified (believed yes:

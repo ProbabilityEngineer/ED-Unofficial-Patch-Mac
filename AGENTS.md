@@ -65,16 +65,16 @@ silently fixing them; no unrelated refactoring.
   the main test rig. **Intel bottle:** `Elite`. Bottles live in
   `~/Library/Application Support/CrossOver/Bottles/`.
 - **Game folder:** `drive_c/Program Files (x86)/Frontier/EDLaunch/Products/elite-dangerous-odyssey-64`.
-  Logs: `edvr_logs/edvr_gfx_*.log` there. The first line names the build
+  Logs: `edup_logs/edvr_gfx_*.log` there. The first line names the build
   (`git describe`) and link time: establish which build produced a log before
-  attributing behaviour to it. `tools/edvr_log.py` reads them.
+  attributing behaviour to it. `tools/edup_log.py` reads them.
 - **DXMT in use:** CrossOver Preview `Contents/SharedSupport/CrossOver/lib/dxmt`.
   Stock is kept as `lib/dxmt-orig`; other builds sit beside it. The log says
   `discard workaround off` when the DXMT reports the write-mask fix.
 - **Is Elite running?** `pgrep -f EliteDangerous >/dev/null; echo $?`. Never
   print `pgrep -fl` output or the game's command line: it carries auth tokens.
   Installs need only Elite closed; the launcher may stay open.
-- Live `edvr-flat.ini` (CRLF) is the owner's state: read it freely, change it
+- Live `edup-flat.ini` (CRLF) is the owner's state: read it freely, change it
   only when asked, key by key, and show the diff.
 
 ## Building
@@ -93,9 +93,9 @@ silently fixing them; no unrelated refactoring.
   forge build gates or receipts.
 - DXMT: build in `~/git/forks/dxmt` (`build/<name>-x64` with `toolchains/wine`,
   `build/<name>-arm64ec` with the Wine build installed in `~/Library/Developer/Toolchains/wine-prefix`).
-- Run a tool's own `--self-test` when changing it. `edvr_log.py --self-test`
+- Run a tool's own `--self-test` when changing it. `edup_log.py --self-test`
   skips, by name, pins on sources the flat-only port removed.
-- Line endings: `build.bat` is CRLF (edit byte-safely), the repo `edvr.ini` is
+- Line endings: `build.bat` is CRLF (edit byte-safely), the repo `edup.ini` is
   LF.
 
 ## Git

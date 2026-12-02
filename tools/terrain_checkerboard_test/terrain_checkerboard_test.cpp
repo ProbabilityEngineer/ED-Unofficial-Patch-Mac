@@ -25,7 +25,7 @@
 //       when, the three log lines) and the source pins that keep it one parser
 //
 // Usage: --self-test [<repo root>] [--only T1,T3,...] [--root <dir>] | --dry-run (does nothing). Run from the repo root (the pins read src\
-// and T5 runs python tools\edvr_log.py). Exit 0 and "PASS" only when every check holds; the first failing label is printed as `FAIL: <label>`.
+// and T5 runs python tools\edup_log.py). Exit 0 and "PASS" only when every check holds; the first failing label is printed as `FAIL: <label>`.
 #include <windows.h>
 
 #include <cstdarg>

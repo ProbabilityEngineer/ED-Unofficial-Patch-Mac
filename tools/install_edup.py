@@ -1,16 +1,16 @@
 #!/usr/bin/env python3
 """Put a freshly built EDVR next to the game, and prove it landed.
 
-    python tools/install_edvr.py --target steam --dry-run
-    python tools/install_edvr.py --target steam
-    python tools/install_edvr.py --target frontier --openvr --tag stepped
-    python tools/install_edvr.py --target steam --verify-only
-    python tools/install_edvr.py --target steam --scope flat --dry-run
-    python tools/install_edvr.py --target steam --scope both --ini
-    python tools/install_edvr.py --target steam --scope both --xess --dry-run
-    python tools/install_edvr.py --target frontier --native-openxr --dll \
+    python tools/install_edup.py --target steam --dry-run
+    python tools/install_edup.py --target steam
+    python tools/install_edup.py --target frontier --openvr --tag stepped
+    python tools/install_edup.py --target steam --verify-only
+    python tools/install_edup.py --target steam --scope flat --dry-run
+    python tools/install_edup.py --target steam --scope both --ini
+    python tools/install_edup.py --target steam --scope both --xess --dry-run
+    python tools/install_edup.py --target frontier --native-openxr --dll \
         --native-receipt C:\\temp\\edvr-native.json
-    python tools/install_edvr.py --restore-native C:\\temp\\edvr-native.json
+    python tools/install_edup.py --restore-native C:\\temp\\edvr-native.json
 
 This is the sanctioned replacement for the copy-and-hope one-liner. That
 one-liner is why both game directories on this rig carry dozens of backups
@@ -1196,7 +1196,7 @@ def compile_only_build(root, require_current=True, out=print):
     except (OSError, subprocess.SubprocessError):
         dirty = ""
     if dirty:
-        out("[edvr] WARNING: the tree is dirty, so these DLLs report a -dirty version and edvr_log.py "
+        out("[edvr] WARNING: the tree is dirty, so these DLLs report a -dirty version and edup_log.py "
             "--expect-build HEAD will not match them; commit, then compile, before a build that will be flown")
     return bdir
 
@@ -1382,7 +1382,7 @@ def _products_under(root):
 
 
 def steam_dirs():
-    # One resolver for this tool and edvr_log.py: the Windows registry and
+    # One resolver for this tool and edup_log.py: the Windows registry and
     # every library its libraryfolders.vdf names, or on Linux (Steam Deck,
     # Proton) ~/.local/share/Steam and ~/.steam/steam.
     return steam_library.steam_dirs(GAME_EXE)

@@ -4,7 +4,7 @@
 --version-header writes edvr_version.h (EDVR_VERSION_STRING, the `git describe`
 string the log's first lines print); --version-rc writes a standalone .rc
 holding only a VERSIONINFO. build.bat runs both. flat_ini_bytes() is the
-default edvr-flat.ini that tools/install_edvr.py writes.
+default edup-flat.ini that tools/install_edup.py writes.
 
 The name is historical: until 2026-11-21 this also generated the Windows
 installer's and launcher's resource scripts (payload, manifest, icon). Those
@@ -262,7 +262,7 @@ def self_test():
     assert parse_version_tuple('v0.22.3-mfx-32-g5818a391') == (0, 22, 3, 32)
     assert parse_version_tuple('linux-v0.23.0') == (0, 0, 0, 0)
 
-    # The default edup-flat.ini install_edvr.py writes (and aa_compare_test pins the F7 line of).
+    # The default edup-flat.ini install_edup.py writes (and aa_compare_test pins the F7 line of).
     flat_ini = flat_ini_bytes()
     assert b'temporal_aa = off' in flat_ini and b'menu = F8' in flat_ini
     assert b'[diag]\r\n' in flat_ini and b'flat_origin_capture = off\r\n' in flat_ini

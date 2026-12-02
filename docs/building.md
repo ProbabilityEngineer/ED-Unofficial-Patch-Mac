@@ -140,7 +140,7 @@ terms; without it `setup` stops before downloading. Everything lives in the
 Git-ignored `.toolchains/windows/` of the main checkout (`EDVR_TOOLCHAIN_HOME`
 moves it) and serves every worktree. A tree's output, a worktree's included, is
 `build/compile-build` in that tree, with a `compile_only_receipt.json` that
-`install_edvr.py --compile-only` checks (`tools/compile_only.py`).
+`install_edup.py --compile-only` checks (`tools/compile_only.py`).
 
 It differs from CI's build in a few ways: the MSVC (14.44.35207) and Windows
 SDK (10.0.26100) are CI's own; shaders compile with the SDK's own
