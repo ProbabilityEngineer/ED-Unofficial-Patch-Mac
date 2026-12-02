@@ -199,7 +199,9 @@ void dropCapture() {
 }  // namespace
 
 void quadProbeConfigure(Config& cfg) {
-    const std::string spec = std::string("off");
+    // Unset (empty): the key was removed in strip stage 2d. Its stand-in was "off" until 2026-12-02, which this parser read as a malformed
+    // spec and refused, a log line at every config change.
+    const std::string spec;
 
     uint32_t w = 0, h = 0, n = 0, skip = 0;
     char kind = 0;
