@@ -903,8 +903,7 @@ void exposureConfigure(Config& cfg) {
     // that is how the column spells them. Refused whole on any parse doubt,
     // the census_skip discipline.
     {
-        const std::string spec =
-            std::string("off");
+        const std::string spec;  // unset: removed by the strip; its stand-in "off" until 2026-12-02 was parsed as a malformed spec and refused, logged
         if (spec.length() < sizeof(s->dispatchSkipSpec) &&
             spec != s->dispatchSkipSpec) {
             memcpy(s->dispatchSkipSpec, spec.c_str(), spec.length() + 1);

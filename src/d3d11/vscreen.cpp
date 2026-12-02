@@ -6262,9 +6262,9 @@ void vScreenSetPanelSize(uint32_t width, uint32_t height) {
 // effect being fixed.
 void readCensusSkip(Config& cfg, State* s) {
     const std::string spec = cfg.getString("advanced.census_skip", "");
-    const std::string range = std::string("off");
+    const std::string range;  // unset: removed by the strip; its stand-in "off" until 2026-12-02 was parsed as a malformed spec and refused, logged
     const std::string off = cfg.getString("advanced.census_skip_offscreen", "");
-    const std::string autoSpec = std::string("off");
+    const std::string autoSpec;  // unset: removed by the strip; its stand-in "off" until 2026-12-02 was parsed as a malformed spec and refused, logged
     const std::string both = spec + "|" + range + "|" + off + "|" + autoSpec;
     if (both.length() >= sizeof(s->censusSkipSpec)) {
         Log::get().note("census skip: the spec is longer than %u characters "
@@ -6275,7 +6275,7 @@ void readCensusSkip(Config& cfg, State* s) {
     if (both == s->censusSkipSpec) return;
     memcpy(s->censusSkipSpec, both.c_str(), both.length() + 1);
 
-    const std::string clearSpec = std::string("off");
+    const std::string clearSpec;  // unset: removed by the strip; its stand-in "off" until 2026-12-02 was parsed as a malformed spec and refused, logged
     {
         uint32_t w = 0, h = 0;
         if (!clearSpec.empty()) {

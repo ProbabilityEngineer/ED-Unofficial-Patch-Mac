@@ -252,7 +252,7 @@ void pixelProbeConfigure(const PixelProbePoint* points, uint32_t count) {
 }
 
 void pixelProbeConfigure(Config& cfg) {
-    const std::string spec = std::string("off");
+    const std::string spec;  // unset: removed by the strip; its stand-in "off" until 2026-12-02 was parsed as a malformed spec and refused, logged
     if (spec.empty()) { pixelProbeConfigure(nullptr, 0); return; }
     PixelProbePoint pts[kPixelProbeMaxPoints];
     uint32_t n = 0;
