@@ -429,7 +429,10 @@ namespace {
 // The ring's dust is drawn by the volume pair 203DF517/EEAAC839 and the ribbon pair B12F7A61/42AC0CAC. The probe showed its light colour is
 // row 293 of the shared constants it reads at b1 (made red, the dust went red; rows 26 and 159 did nothing; blanking its ambient cube did
 // not change its colour). b1 is rewritten by the game for nearly every draw, so its bytes are kept from each write (the Map hooks), and for
-// those two draws only, in flight, a copy with row 293 times the sun write's per-channel factor (g_factor) is bound at VS and PS b1.
+// those two draws only, a copy with row 293 times the sun write's per-channel factor (g_factor) is bound at VS and PS b1. Everywhere
+// since 2026-12-02 (in flight only until then, from where the probe was run): on foot at an asteroid-field outpost the asteroids took
+// the star's colour through the concourse windows and the dust did not. The row is checked against the game's light colour on every
+// draw (within 2%), so a b1 whose row 293 is something else is left as the game's and counted.
 constexpr uint64_t kHazeVolumeVs = 0x203DF51758AADC4Dull, kHazeVolumePs = 0xEEAAC839A9F09448ull;
 constexpr uint64_t kHazeRibbonVs = 0xB12F7A618E1BDE98ull, kHazeRibbonPs = 0x42AC0CACC9CDF72Bull;
 constexpr unsigned kHazeRow = 293;
@@ -501,7 +504,7 @@ bool hazeBindCopy(ID3D11DeviceContext* ctx, ComPtr<ID3D11Buffer>& copy, StarLigh
 void starLightHazeBind(ID3D11DeviceContext* ctx, uint64_t vs, uint64_t ps, StarLightHazeRestore* r) {
     if (!(vs == kHazeVolumeVs && ps == kHazeVolumePs) && !(vs == kHazeRibbonVs && ps == kHazeRibbonPs)) return;
     hazeWatchB1(ctx);
-    if (!g_inFlight || !g_factorValid || g_strength <= 0) { ++g_hazeSkipped; return; }
+    if (!g_factorValid || g_strength <= 0) { ++g_hazeSkipped; return; }
     const float lp = std::fmax(g_factorLight[0], std::fmax(g_factorLight[1], g_factorLight[2]));
     const bool bound = hazeBindCopy(ctx, g_hazeCopy, r, [lp](uint8_t* data) {
         float* v = reinterpret_cast<float*>(data + kHazeRow * 16u);
@@ -638,7 +641,7 @@ void starLightFrameBoundary(ID3D11DeviceContext* ctx) {
     ++g_framesSinceRead;
     ++g_frameCounter;
     g_lightLookups = 0;
-    // In flight: in a ship, a fighter or an SRV, not docked, not on foot (Status.json). Unknown is not in flight.
+    // In flight: in a ship, a fighter or an SRV, not docked, not on foot (Status.json). Unknown is not in flight. For the log only.
     g_inFlight = journalStatusSeatedKnown() && journalStatusDockedKnown() && !journalStatusDocked() &&
                  (journalStatusFlags() & kStatusFlagsSeated) != 0 && (journalStatusFlags2() & 1u) == 0;
 
