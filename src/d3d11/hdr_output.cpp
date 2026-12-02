@@ -20,6 +20,7 @@
 #include <cstring>
 #include <string>
 #include <string.h>   // _stricmp
+#include <utility>   // std::pair: the launch window search
 #include <vector>
 
 #include "menu.h"   // menuIsOpen: the calibration patterns show only while F8 is open
@@ -1189,21 +1190,83 @@ void refreshAutoWhite(ID3D11DeviceContext* context) {
 // EDR headroom x 100), from the device's adapter's first output. 0 when any
 // step fails; resolveNits then falls back.
 // colorSpace / haveColorSpace (2026-11-16): the output's colour space, for the HDR gate. DXMT reports G2084 (PQ BT.2020) only when
-// macOS gives the screen EDR headroom (dxgi_output.cpp: potential > 1); Windows reports it while its HDR switch is on.
+// The monitor the HDR gate read at launch (the window's, Elite's saved one or the first output), for the check at the first Present.
+HMONITOR g_launchMonitor = nullptr;
+
+// The game's window at attach, if it is up: this process's largest visible top-level window with no owner. Elite makes its window
+// before its device, but nothing promises it, so nullptr is an answer (the saved monitor is used then).
+BOOL CALLBACK findGameWindow(HWND w, LPARAM out) {
+    DWORD pid = 0;
+    GetWindowThreadProcessId(w, &pid);
+    if (pid != GetCurrentProcessId() || !IsWindowVisible(w) || GetWindow(w, GW_OWNER)) return TRUE;
+    RECT r = {};
+    if (!GetWindowRect(w, &r)) return TRUE;
+    auto* best = reinterpret_cast<std::pair<HWND, LONG>*>(out);
+    const LONG area = (r.right - r.left) * (r.bottom - r.top);
+    if (area > best->second) *best = {w, area};
+    return TRUE;
+}
+
+// Elite's saved <Monitor> (Options\Graphics\DisplaySettings.xml): the DXGI output it opens on. -1 when unknown.
+int eliteSavedMonitor() {
+    wchar_t appdata[MAX_PATH] = {};
+    const DWORD n = GetEnvironmentVariableW(L"LOCALAPPDATA", appdata, MAX_PATH);
+    if (n == 0 || n >= MAX_PATH) return -1;
+    const std::wstring path = std::wstring(appdata) + L"\\Frontier Developments\\Elite Dangerous\\Options\\Graphics\\DisplaySettings.xml";
+    HANDLE f = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (f == INVALID_HANDLE_VALUE) return -1;
+    int monitor = -1;
+    const DWORD size = GetFileSize(f, nullptr);
+    if (size != INVALID_FILE_SIZE && size > 0 && size <= (1u << 16)) {
+        std::string text(size, '\0');
+        DWORD read = 0;
+        if (!ReadFile(f, &text[0], size, &read, nullptr) || !rules::displaySettingsInt(text.c_str(), read, "<Monitor>", &monitor)) monitor = -1;
+    }
+    CloseHandle(f);
+    return monitor;
+}
+
+// The peak and colour space of the display the game shows on (2026-12-02; until then always output 0, the system's main display,
+// which may be SDR while the game's is HDR, or the reverse). macOS gives a screen EDR headroom (dxgi_output.cpp: potential > 1);
+// Windows reports it while its HDR switch is on.
 float displayPeakNits(ID3D11Device* device, unsigned* outputIndex, DXGI_COLOR_SPACE_TYPE* colorSpace, bool* haveColorSpace) {
     *outputIndex = 0;
     *haveColorSpace = false;
     float peak = 0.0f;
     IDXGIDevice* dxgiDevice = nullptr;
     IDXGIAdapter* adapter = nullptr;
+    if (FAILED(device->QueryInterface(__uuidof(IDXGIDevice), reinterpret_cast<void**>(&dxgiDevice))) || FAILED(dxgiDevice->GetAdapter(&adapter))) {
+        if (dxgiDevice) dxgiDevice->Release();
+        return peak;
+    }
+    std::pair<HWND, LONG> window{nullptr, 0};
+    EnumWindows(findGameWindow, reinterpret_cast<LPARAM>(&window));
+    const HMONITOR windowMonitor = window.first ? MonitorFromWindow(window.first, MONITOR_DEFAULTTONEAREST) : nullptr;
+    constexpr int kMaxOutputs = 8;
+    HMONITOR monitors[kMaxOutputs] = {};
+    int count = 0, windowOutput = -1;
+    for (; count < kMaxOutputs; ++count) {
+        IDXGIOutput* o = nullptr;
+        if (FAILED(adapter->EnumOutputs(static_cast<UINT>(count), &o))) break;
+        DXGI_OUTPUT_DESC d = {};
+        if (SUCCEEDED(o->GetDesc(&d))) monitors[count] = d.Monitor;
+        o->Release();
+        if (windowMonitor && monitors[count] == windowMonitor) windowOutput = count;
+    }
+    const int saved = eliteSavedMonitor();
+    rules::LaunchDisplayWhy why = rules::LaunchDisplayWhy::First;
+    const int index = rules::launchDisplayOutput(windowOutput, saved, count, &why);
+    *outputIndex = static_cast<unsigned>(index);
+    g_launchMonitor = index < count ? monitors[index] : nullptr;
+    Log::get().note("hdr: launch display: output %d of %d, %s (the game's window %s; Elite's saved monitor %d)", index, count,
+                    why == rules::LaunchDisplayWhy::Window ? "the one the game's window is on"
+                    : why == rules::LaunchDisplayWhy::SavedMonitor ? "Elite's saved monitor (DisplaySettings.xml <Monitor>)"
+                                                                   : "the first output",
+                    window.first ? (windowOutput >= 0 ? "found" : "found, on no output DXGI lists") : "not up yet", saved);
     IDXGIOutput* output = nullptr;
     IDXGIOutput6* output6 = nullptr;
-    if (SUCCEEDED(device->QueryInterface(__uuidof(IDXGIDevice),
-                                         reinterpret_cast<void**>(&dxgiDevice))) &&
-        SUCCEEDED(dxgiDevice->GetAdapter(&adapter)) &&
-        SUCCEEDED(adapter->EnumOutputs(0, &output)) &&
-        SUCCEEDED(output->QueryInterface(__uuidof(IDXGIOutput6),
-                                         reinterpret_cast<void**>(&output6)))) {
+    if (count > 0 && SUCCEEDED(adapter->EnumOutputs(static_cast<UINT>(index), &output)) &&
+        SUCCEEDED(output->QueryInterface(__uuidof(IDXGIOutput6), reinterpret_cast<void**>(&output6)))) {
         DXGI_OUTPUT_DESC1 desc = {};
         if (SUCCEEDED(output6->GetDesc1(&desc))) {
             peak = desc.MaxLuminance;
@@ -1213,8 +1276,8 @@ float displayPeakNits(ID3D11Device* device, unsigned* outputIndex, DXGI_COLOR_SP
     }
     if (output6) output6->Release();
     if (output) output->Release();
-    if (adapter) adapter->Release();
-    if (dxgiDevice) dxgiDevice->Release();
+    adapter->Release();
+    dxgiDevice->Release();
     return peak;
 }
 
@@ -1887,7 +1950,8 @@ void hdrOutputAttach(ID3D11Device* device) {
     const float displayPeak = displayPeakNits(device, &outputIndex, &colorSpace, &haveColorSpace);
     // The HDR gate (2026-11-16): a display that does not report HDR gets the game as it ships -- nothing widened, no shader
     // substituted, the swapchain as asked. This runs before the game's first swapchain and texture creates, so standing down here
-    // leaves nothing behind. LIMIT: this is the adapter's first output, not necessarily the one the game's window is on.
+    // leaves nothing behind. The display is the one the game shows on (displayPeakNits, 2026-12-02); a window moved to another
+    // display later is said at the first Present (hdrOutputBeforePresent).
     if (haveColorSpace && colorSpace != DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020) {
         Log::get().note("hdr: the display (output %u) does not report HDR (colour space %u, not PQ BT.2020; peak %.0f nits): fix.hdr "
                         "stands down for this session and the game runs as it ships. Under DXMT this means macOS gives the screen no "
@@ -1901,8 +1965,7 @@ void hdrOutputAttach(ID3D11Device* device) {
         Log::get().note("hdr: the display's colour space could not be read (no IDXGIOutput6 on output 0); fix.hdr carries on without "
                         "the HDR check");
     else
-        Log::get().note("hdr: the display (output %u) reports HDR (PQ BT.2020); this is the adapter's first output, which may not be "
-                        "the one the game's window is on", outputIndex);
+        Log::get().note("hdr: the display (output %u) reports HDR (PQ BT.2020)", outputIndex);
     g.displayPeak = displayPeak;
     g.cfgGeneration = Config::get().generation();
     g.baseNits = hdrrules::resolveNits(g.cfgScene, g.cfgUi, g.cfgPeak, displayPeak);
@@ -2350,7 +2413,16 @@ void hdrOutputBeforePresent(IDXGISwapChain* swapChain, ID3D11DeviceContext* cont
     if (g.on) reportWideTextures();
     if (g.on && swapChain && !g_gameWindow.load(std::memory_order_relaxed)) {
         DXGI_SWAP_CHAIN_DESC d = {};
-        if (SUCCEEDED(swapChain->GetDesc(&d)) && d.OutputWindow) g_gameWindow.store(d.OutputWindow, std::memory_order_release);
+        if (SUCCEEDED(swapChain->GetDesc(&d)) && d.OutputWindow) {
+            g_gameWindow.store(d.OutputWindow, std::memory_order_release);
+            // The launch check read one display; the window may have opened on another. HDR stays on for the session (the swapchain is
+            // made): on an SDR display macOS shows it without headroom. Said once, with what to do.
+            const HMONITOR now = MonitorFromWindow(d.OutputWindow, MONITOR_DEFAULTTONEAREST);
+            if (g_launchMonitor && now != g_launchMonitor)
+                Log::get().note("hdr: the game's window is on another display than the one the launch check read; HDR output was decided "
+                                "for that one. If this display is SDR, or the other was, restart the game with the window where it will be "
+                                "played (Elite's Monitor setting decides where it opens).");
+        }
     }
     if (g.on && !g_sizeHook && g.widenMode == rules::WidenMode::Auto) watchWindowSize(g_gameWindow.load(std::memory_order_acquire));
     if (!g.on || g.encodeFailed || g.shadersFailed || !swapChain || !context) return;
