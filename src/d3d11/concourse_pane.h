@@ -30,6 +30,7 @@ namespace edvr {
 
 namespace detail {
 extern std::atomic<bool> g_concoursePaneArmed;   // a capture frame is open, or panes are treated, measured or withheld (written by the tick and the feed)
+extern std::atomic<uint32_t> g_hazeBits;          // haze_toggle.h: the haze or light cones left out, or counted, on any draw (written by the tick)
 }
 
 // The game's own entry points, past EDVR's thunks (so the binding shadow and the issue epoch do not move; the state is put back before anything else looks).
@@ -54,7 +55,8 @@ public:
     // kind: the draw call that built it, for the VR bake's draw diff: D Draw, I DrawIndexed, N DrawInstanced, X DrawIndexedInstanced, Y DrawInstancedIndirect, Z
     // DrawIndexedInstancedIndirect, A DrawAuto. The indirect kinds pass 0 for the counts (they are on the GPU), and never ask for a mirror pass.
     ConcoursePaneScope(ID3D11DeviceContext* ctx, UINT indexCount, UINT startIndex, INT baseVertex, char kind, const ConcoursePaneCalls& calls) noexcept {
-        if (detail::g_concoursePaneArmed.load(std::memory_order_relaxed)) begin(ctx, indexCount, startIndex, baseVertex, kind, calls);
+        if (detail::g_concoursePaneArmed.load(std::memory_order_relaxed) || detail::g_hazeBits.load(std::memory_order_relaxed) != 0)
+            begin(ctx, indexCount, startIndex, baseVertex, kind, calls);
     }
     ~ConcoursePaneScope() {
         if (flags_ != 0) end();
@@ -187,6 +189,9 @@ uint32_t concoursePaneSlotCount() noexcept;
 void concoursePaneNoteShader(uint64_t hash, const void* bytecode, size_t len) noexcept;   // a pixel shader was created: one of the glass's layout joins the glass family (any thread)
 // Panes are being treated: the feed says treat, the mode is not off and the replacement states are made.
 bool concoursePaneTreating() noexcept;
+// Optimized stations leaves the game's haze (scatter) and light cones out here and now: the cull is on, or the windows show the bake
+// (their families' washToo). The F8 hint of the Haze and Light cones rows (menu.cpp), 2026-12-02. Any thread.
+bool concoursePaneHazeWithheld() noexcept;
 
 // ---- The backdrop capture (PROTOTYPE on the concourse arc, docs\concourse-cull-2026-11-05.md "The window plan") ----------------------------------------------
 // The cull's tick lifts the cull for kBackdropLiftMs, then calls concoursePaneArmCapture(). In the next frame (up to kBackdropWaitFrames) the first pane draw copies the

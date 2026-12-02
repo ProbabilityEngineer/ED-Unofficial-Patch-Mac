@@ -23,6 +23,7 @@
 #include "depth_probe.h"              // TEMPORARY (the VR bake): each eye's scene depth, and a draw's eye by its depth view
 #include "exposure_fix.h"
 #include "flat_compute_readback.h"
+#include "haze_toggle.h"
 #include "journal_watch.h"
 #include "shader_swap.h"
 #include "temporal_shader_bytecode.h"   // kConcourse*Bytecode: the bake, backdrop and pane shaders, compiled at build time (tools/temporal_shader_build, concourse_pane_shaders.h)
@@ -31,6 +32,7 @@
 namespace edvr {
 namespace detail {
 std::atomic<bool> g_concoursePaneArmed{false};
+std::atomic<uint32_t> g_hazeBits{0};
 std::atomic<uint32_t> g_concourseVrBakeHooks{0};
 }  // namespace detail
 
@@ -2297,7 +2299,31 @@ void ConcoursePaneScope::initCold() noexcept {
     prevCbNum_ = 0;
 }
 
+namespace {
+// The haze and light cones rows' counters (logHaze reads and clears them every 30 s): by effect, 0 the scatter, 1 the light cones.
+std::atomic<uint64_t> g_hazeSeen[2] = {}, g_hazeLeft[2] = {};
+
+// Whether this draw is one of the two and its row is off. On the immediate context the binding shadow names the pixel shader with no COM call; any other
+// context is asked, as the cull asks it.
+bool hazeLeavesOut(ID3D11DeviceContext* ctx, uint32_t bits) noexcept {
+    const bool followed = ctx == g_immediate.load(std::memory_order_relaxed);
+    const int effect = haze::effectOf(followed ? bindingShaderHash(BindSlot::Ps) : pixelShaderHash(ctx));
+    if (effect < 0) return false;
+    const bool out = haze::leftOut(effect, bits);
+    if (bits & haze::kCount) (out ? g_hazeLeft : g_hazeSeen)[effect].fetch_add(1, std::memory_order_relaxed);
+    return out;
+}
+}  // namespace
+
 void ConcoursePaneScope::begin(ID3D11DeviceContext* ctx, UINT indexCount, UINT startIndex, INT baseVertex, char kind, const ConcoursePaneCalls& calls) noexcept {
+    // The haze and light cones rows (haze_toggle.h), on any draw, whatever the cull does. Before initCold: a draw left out here, or any draw while nothing
+    // else is armed, needs none of the cold members (the destructor and the accessors read only flags_, family_ and withheld_, set by the constructor).
+    const uint32_t haze = detail::g_hazeBits.load(std::memory_order_relaxed);
+    if (haze != 0 && ctx && hazeLeavesOut(ctx, haze)) {
+        withheld_ = true;
+        return;
+    }
+    if (!detail::g_concoursePaneArmed.load(std::memory_order_relaxed)) return;
     initCold();   // first: nothing reads a cold member before this
     beginBody(ctx, indexCount, startIndex, baseVertex, calls);
     // TEMPORARY (H62 instrument, Flight 53): the VR bake's draw diff sees every draw of the scene pass, after the decisions above (a draw withheld here is not drawn).
@@ -3030,9 +3056,12 @@ void bindKey(Hotkey*& key, std::string& applied, const std::string& text, const 
     else if (!first) Log::get().note("concourse pane: %s cleared", dotted);
 }
 
+void pollHaze() noexcept;   // below, beside its 30 s line
+
 void pollConfig(uint64_t nowMs) {
     if (nowMs < g_nextPollMs) return;
     g_nextPollMs = nowMs + 1000;
+    pollHaze();
     g_hashEpoch.fetch_add(1, std::memory_order_relaxed);
     bindKey(g_keyCapture, g_keyCaptureText, Config::get().getString("hotkey.concourse_pane_capture", ""), "hotkey.concourse_pane_capture", "capture key");
     bindKey(g_keyMode, g_keyModeText, Config::get().getString("hotkey.concourse_pane_mode", ""), "hotkey.concourse_pane_mode", "mode key");
@@ -3243,6 +3272,36 @@ void updateGlowCb(ID3D11Device* device) noexcept {
 }
 
 // Every 30 s, while any family was withheld: one line naming the families that were (a family that never matched is absent).
+// The haze and light cones rows (visual.haze, visual.light_cones) and their count (advanced.haze_count): read every second by pollConfig.
+uint64_t g_hazeLogMs = 0;
+uint32_t g_hazeBitsSeen = 0xFFFFFFFFu;
+
+void pollHaze() noexcept {
+    const bool hazeOn = Config::get().getBool("visual.haze", true), conesOn = Config::get().getBool("visual.light_cones", true);
+    const bool count = Config::get().getBool("advanced.haze_count", false);
+    const uint32_t bits = haze::bitsOf(hazeOn, conesOn, count);
+    detail::g_hazeBits.store(bits, std::memory_order_release);
+    if (bits == g_hazeBitsSeen) return;
+    g_hazeBitsSeen = bits;
+    Log::get().note("haze: the game's haze (scatter) %s, its light cones %s, everywhere (visual.haze, visual.light_cones); the count by place every 30 s %s (advanced.haze_count)",
+                    hazeOn ? "drawn" : "left out", conesOn ? "drawn" : "left out", count ? "on" : "off");
+}
+
+void logHaze(uint64_t nowMs) noexcept {
+    if (nowMs - g_hazeLogMs < 30000) return;
+    g_hazeLogMs = nowMs;
+    uint64_t seen[2], left[2];
+    for (int i = 0; i < 2; ++i) {
+        seen[i] = g_hazeSeen[i].exchange(0, std::memory_order_relaxed);
+        left[i] = g_hazeLeft[i].exchange(0, std::memory_order_relaxed);
+    }
+    if ((detail::g_hazeBits.load(std::memory_order_relaxed) & haze::kCount) == 0) return;
+    const JournalRawStatus raw = journalRawStatus();
+    Log::get().note("haze count 30s: %s: haze (scatter) %llu draws, %llu left out; light cones %llu draws, %llu left out (by ED-UP's rows; the cull's own are in \"concourse withheld\")",
+                    haze::placeOf(raw.active && raw.statusSamples > 0, journalStatusFlags(), journalStatusFlags2()), static_cast<unsigned long long>(seen[0]),
+                    static_cast<unsigned long long>(left[0]), static_cast<unsigned long long>(seen[1]), static_cast<unsigned long long>(left[1]));
+}
+
 void logWithheld(uint64_t nowMs) noexcept {
     if (nowMs - g_withheldLogMs < 30000) return;
     g_withheldLogMs = nowMs;
@@ -3302,6 +3361,10 @@ void concoursePaneNoteShader(uint64_t hash, const void* bytecode, size_t len) no
 }
 uint32_t concoursePaneSlotCount() noexcept { return g_listN.load(std::memory_order_relaxed); }
 bool concoursePaneTreating() noexcept { return g_treatNow.load(std::memory_order_relaxed); }
+
+bool concoursePaneHazeWithheld() noexcept {
+    return g_effectsNow.load(std::memory_order_relaxed) || g_washOffNow.load(std::memory_order_relaxed);
+}
 
 void concoursePaneSetFeed(const ConcoursePaneFeed& feed) noexcept {
     g_bayN.store(feed.bayN != 0 ? feed.bayN : cc::kBayIndexCount, std::memory_order_relaxed);
@@ -4392,6 +4455,7 @@ ConcourseVrBakeStats concoursePaneVrBakeStats() noexcept {
 void concoursePaneTick(ID3D11Device* device, uint32_t frame, uint64_t nowMs) noexcept {
     g_lastTickMs = nowMs;
     logWithheld(nowMs);
+    logHaze(nowMs);
     if (device != g_device) {
         releaseStates();
         g_poolMade = false;   // the old queries belong to the old device and are left alone
