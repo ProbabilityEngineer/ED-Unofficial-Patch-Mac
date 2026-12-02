@@ -436,6 +436,10 @@ namespace {
 // draw (within 2%), so a b1 whose row 293 is something else is left as the game's and counted.
 constexpr uint64_t kHazeVolumeVs = 0x203DF51758AADC4Dull, kHazeVolumePs = 0xEEAAC839A9F09448ull;
 constexpr uint64_t kHazeRibbonVs = 0xB12F7A618E1BDE98ull, kHazeRibbonPs = 0x42AC0CACC9CDF72Bull;
+// The asteroid-field dust (2026-12-02): a ray-marched volume, seen through the windows of an asteroid-field outpost. Found by hiding
+// shaders by halves at the window (ps alone hidden, the dust went), and its light by making each row of the game's light colour in its
+// constant buffers red in turn: PS b1 row 293 turned it red (VS b1 26, 159, 293 and PS b1 26, 159 did nothing). The same row as the ring's.
+constexpr uint64_t kHazeFieldVs = 0x4AEC439CEC7FFDCEull, kHazeFieldPs = 0x94106BE6A6ADBF21ull;
 constexpr unsigned kHazeRow = 293;
 bool g_inFlight = false;
 }  // namespace
@@ -774,7 +778,8 @@ void lpFrame(ID3D11DeviceContext* ctx) {
 
 void starLightHazeBind(ID3D11DeviceContext* ctx, uint64_t vs, uint64_t ps, StarLightHazeRestore* r) {
     if (ps == lp::kPs && lp::g_phase != lp::Phase::Off) { lpDraw(ctx, r); return; }   // TEMPORARY (diag.dust_light_probe)
-    if (!(vs == kHazeVolumeVs && ps == kHazeVolumePs) && !(vs == kHazeRibbonVs && ps == kHazeRibbonPs)) return;
+    if (!(vs == kHazeVolumeVs && ps == kHazeVolumePs) && !(vs == kHazeRibbonVs && ps == kHazeRibbonPs) &&
+        !(vs == kHazeFieldVs && ps == kHazeFieldPs)) return;
     hazeWatchB1(ctx);
     const bool red = g_dustRedTest.load(std::memory_order_relaxed);
     if (!red && (!g_factorValid || g_strength <= 0)) { ++g_hazeSkipped; return; }
@@ -954,7 +959,7 @@ void starLightFrameBoundary(ID3D11DeviceContext* ctx) {
                         static_cast<unsigned long long>(g_writes), static_cast<unsigned long long>(g_tinted),
                         g_learned ? "learned on arrival" : g_haveTint ? "predicted from the star's colour" : "none yet (no arrival seen, the star not seen)", g_tint[0], g_tint[1], g_tint[2], g_strength,
                         100.f * strengthNow(), kEqualVisibleColour ? "on" : "off: the setting as it is");
-        Log::get().note("star light: this window: ring dust (in flight %s): draws re-tinted %llu, left as the game's %llu (of which row %u not the game's light colour %llu)",
+        Log::get().note("star light: this window: dust, ring and asteroid field (in flight %s): draws re-tinted %llu, left as the game's %llu (of which row %u not the game's light colour %llu)",
                         g_inFlight ? "yes" : "no", static_cast<unsigned long long>(g_hazeBound), static_cast<unsigned long long>(g_hazeSkipped), kHazeRow,
                         static_cast<unsigned long long>(g_hazeRefused));
         g_hazeBound = g_hazeSkipped = g_hazeRefused = 0;
