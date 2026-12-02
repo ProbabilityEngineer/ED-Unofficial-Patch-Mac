@@ -333,6 +333,66 @@ inline bool displaySettingsInt(const char* text, size_t n, const char* tag, int*
     return false;
 }
 
+// The automatic release (advanced.hdr_release = auto, 2026-12-02). HDR fits the scene's highlights, from the release up to the
+// brightest light it keeps (kAutoLevelMidGreys x mid grey), into the display's room above white (headroom = peak / scene white).
+// The even share of that room gives every highlight the same compression in stops: k = ln(H / yr) / ln(X / xr). The release is
+// the first point where Elite's curve compresses as much as that (its log-log slope falls to k): below it the game's curve keeps
+// more contrast than the display could carry, and is left exactly as SDR; above it a power curve yr (x / xr)^k reaches the peak at
+// X, with the curve's own slope at the join (no kink, by construction). The level: the brightest light measured that is part of the
+// picture, 0.1% of it (2026-12-02, edvr_gfx_20261202_071853: a K star's glare 30-100, an O star's disc 50-100, a hangar floodlamp's
+// glow ~25 x mid grey); sun glints reach ~300 but are an artefact of point lights (a reflection cannot be brighter than its
+// source) and clip at the peak, as the stars' cores and lamps' emitters do. Scene units: 1 is scene white (SDR white).
+constexpr float kAutoLevelMidGreys = 100.0f;
+constexpr float kMidGreyIn = 0.119121851127f;   // INFLECTION_X: Elite's mid grey in, and out (0.164) below
+constexpr float kMidGreyOut = 0.163979921774f;
+inline double eliteCurveLinear(double x) {   // Elite's SDR curve (hdr_output_shaders.h sdrCurveGamma), to linear (2.2)
+    const double num = (((x * 8.46800041 + 1.0) * x - 0.00295699993) * x + 0.000100400001) * x;
+    const double den = (((x * 8.3604002 + 1.82270002) * x + 0.218899995) * x - 0.00211700005) * x + 3.67300017e-5;
+    const double g = den != 0.0 ? num / den : 0.0;
+    return g > 0.0 ? std::pow(g, 2.2) : 0.0;
+}
+inline double eliteCurveLogSlope(double x) {
+    const double h = 1e-4, a = eliteCurveLinear(x * (1.0 + h)), b = eliteCurveLinear(x * (1.0 - h));
+    return (a > 0.0 && b > 0.0) ? (std::log(a) - std::log(b)) / (std::log(1.0 + h) - std::log(1.0 - h)) : 0.0;
+}
+inline double eliteCurveInverse(double y) {   // the scene x with eliteCurveLinear(x) = y (rising)
+    double lo = 1e-5, hi = 64.0;
+    for (int i = 0; i < 80; ++i) {
+        const double m = 0.5 * (lo + hi);
+        if (eliteCurveLinear(m) < y) lo = m; else hi = m;
+    }
+    return 0.5 * (lo + hi);
+}
+struct AutoRelease {
+    float xr = 0.450302f, yr = 0.6f, k = 0.0f;   // the release in scene x and in output (x scene white), and the power above it
+    bool fitted = false;                        // false: no headroom reading (or none to speak of): 60% white is used
+};
+inline AutoRelease autoRelease(float headroom, float levelMidGreys = kAutoLevelMidGreys) {
+    AutoRelease r;
+    if (!(headroom > 1.02f) || !(levelMidGreys > 2.0f)) return r;
+    const double H = headroom, X = double(levelMidGreys) * kMidGreyIn;
+    // From mid grey up: the first y where the curve's slope is down to the even share. Never later than 98% of white or of the room.
+    const double yMax = std::fmin(0.98, 0.98 * H);
+    double y = kMidGreyOut;
+    for (; y < yMax; y += 0.001) {
+        const double x = eliteCurveInverse(y);
+        if (x >= X) break;
+        if (eliteCurveLogSlope(x) <= std::log(H / y) / std::log(X / x)) break;
+    }
+    if (y > yMax) y = yMax;
+    const double x = eliteCurveInverse(y);
+    if (!(x < X)) return r;
+    r.xr = float(x);
+    r.yr = float(y);
+    r.k = float(std::log(H / y) / std::log(X / x));
+    r.fitted = r.k > 0.0f;
+    return r;
+}
+inline float autoReleaseOut(const AutoRelease& r, float x) {   // the curve auto gives, x scene white (the shader's, for tests)
+    if (x <= r.xr) return float(eliteCurveLinear(x));
+    return r.yr * std::pow(x / r.xr, r.k);
+}
+
 // Whether a candidate (one rules::widens admits) is widened in Auto mode.
 // Learning -- nothing saved yet, or a miss this session -- widens everything.
 inline bool widenInAuto(const TextureShape* shapes, unsigned count, const TextureShape& shape,
