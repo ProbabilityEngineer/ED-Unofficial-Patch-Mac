@@ -612,8 +612,10 @@ float configuredPeakNits(const Config& cfg) {
     return cfg.getFloat("advanced.hdr_peak_nits", 0.0f);
 }
 
-// advanced.hdr_calibration: off | peak | sdr | probe (anything else reads as off).
+// advanced.hdr_calibration: off | peak | sdr | probe (anything else reads as off). advanced.hdr_probe = on (the HDR probe row, 2026-12-02)
+// is the probe whatever hdr_calibration says.
 int calibrationModeOf(const Config& cfg) {
+    if (cfg.getBool("advanced.hdr_probe", false)) return 3;
     const std::string v = cfg.getString("advanced.hdr_calibration", "off");
     if (_stricmp(v.c_str(), "peak") == 0) return 1;
     if (_stricmp(v.c_str(), "sdr") == 0) return 2;
@@ -630,7 +632,7 @@ void noteCalibration() {
         "macOS's SDR white), the right half HDR, each labelled",
         "probe: a box at the centre of the screen, marked at its corners and shown with the menu closed too, read every second and "
         "logged (hdr probe:) as the light in it, in HDR as shown and in SDR"};
-    Log::get().note("hdr: calibration patterns %s (advanced.hdr_calibration; drawn after the output transform, right of the F8 card, "
+    Log::get().note("hdr: calibration patterns %s (advanced.hdr_calibration, or advanced.hdr_probe for the probe; drawn after the output transform, right of the F8 card, "
                     "at absolute brightness whatever the whites and the peak say)", kWhat[g.calibMode]);
 }
 
@@ -837,8 +839,8 @@ void hdrOutputSdrProbe(IDXGISwapChain* swapChain, ID3D11DeviceContext* context) 
         const bool on = calibrationModeOf(cfg) == 3;
         if (on != s.on) {
             s.on = on;
-            Log::get().note("hdr probe: %s with HDR output off (advanced.hdr_calibration%s)", on ? "on" : "off",
-                            on ? " = probe: the centre box of the game's SDR picture, logged every second" : "");
+            Log::get().note("hdr probe: %s with HDR output off (advanced.hdr_probe, or hdr_calibration = probe)%s", on ? "on" : "off",
+                            on ? ": the centre box of the game's SDR picture, logged every second" : "");
             if (!on) releaseSdrProbe();
         }
     }
