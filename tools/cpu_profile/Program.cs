@@ -37,7 +37,7 @@ internal static class Program
             var jsonOptions = new JsonSerializerOptions { WriteIndented = true };
             Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(options.Output))!);
             File.WriteAllText(options.Output, JsonSerializer.Serialize(report, jsonOptions));
-            Console.WriteLine($"EDVR CPU report: {options.Output}");
+            Console.WriteLine($"ED-UP CPU report: {options.Output}");
             foreach (var warning in (string[])report["warnings"]!) Console.WriteLine($"WARNING: {warning}");
             Console.WriteLine($"frames={report["frameCount"]} analyzed={report["analyzedFrameCount"]} " +
                               $"eventsLost={report["eventsLost"]} coverageComplete={report["coverageComplete"]}");
