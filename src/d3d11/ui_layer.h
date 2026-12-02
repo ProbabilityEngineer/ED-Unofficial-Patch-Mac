@@ -289,6 +289,9 @@ bool uiLayerCrispToneBegin(ID3D11DeviceContext* ctx);
 // caller issues the game's draw again for every true. A frame with the HUD alone is one issue, as it always was (this returns false).
 bool uiLayerCrispToneNext(ID3D11DeviceContext* ctx);
 void uiLayerCrispToneEnd(ID3D11DeviceContext* ctx);
+// True between Begin and End while the step being issued tonemaps the cockpit HUD's light (hud-replace, hud-add), not the weapons'
+// (2026-12-02): hdr_output.cpp binds the HUD's nits, with advanced.hdr_hud_peak's cap, for that issue alone. Owner thread only.
+bool uiLayerHudToneStep();
 
 // ---- the VR on-foot world route (vr_world_route.h; docs/design-flat-temporal-aa-2026-09-23.md, section 82) ----
 //

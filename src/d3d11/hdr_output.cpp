@@ -30,6 +30,7 @@
 #include "../common/log.h"
 #include "hdr_output_rules.h"
 #include "binding_shadow.h"
+#include "ui_layer.h"   // uiLayerHudToneStep: the cockpit HUD's tone re-issue reads its own nits (advanced.hdr_hud_peak)
 #include "hdr_shader_identity.h"
 #include "hdr_output_shaders.h"
 #include "flat_runtime.h"   // the census span around the transform
@@ -198,6 +199,10 @@ struct State {
     hdrrules::HdrNits baseNits = hdrrules::resolveNits(0.0f, 0.0f, 0.0f, 0.0f);   // resolveNits' result, before auto
     // The nits the shaders read live, at PS/CS b13 for EDVR's own draws (hdrOutputNitsBind); nits is what was last uploaded.
     ID3D11Buffer* nitsCb = nullptr;
+    // The same nits with edvrRelease.w = hudPeak, bound instead of nitsCb for the cockpit HUD's own tone re-issue (advanced.hdr_hud_peak,
+    // 2026-12-02; uiLayerHudToneStep). Null, or hudPeak 0: the HUD's re-issue reads nitsCb, as the scene's tone does.
+    ID3D11Buffer* nitsHudCb = nullptr;
+    float hudPeak = 1.25f;        // advanced.hdr_hud_peak in scene whites; 0 = off (the HUD takes the scene's curve)
     hdrrules::EdrReading edr;
     bool edrEverUsable = false;
     ULONGLONG nextNitsNote = 0;
@@ -219,7 +224,7 @@ State g;
 // copyByTarget (2026-11-29): output copies recognised by their target, the swapchain's backbuffer, where the flat runtime did not name
 // the draw (stood down, as at a window size that does not fit, or paused): without it those frames showed the scene unscaled at UI
 // white between the runtime's probe frames, and the picture flashed.
-struct NitsBindCounts { uint64_t tone = 0, toneNoBloom = 0, copy = 0, copyByContext = 0, copyOther = 0, copyIdentity = 0, copyByTarget = 0; uint64_t sinceMs = 0; } g_nitsBinds;
+struct NitsBindCounts { uint64_t hudTone = 0, tone = 0, toneNoBloom = 0, copy = 0, copyByContext = 0, copyOther = 0, copyIdentity = 0, copyByTarget = 0; uint64_t sinceMs = 0; } g_nitsBinds;
 
 // ---- macOS EDR, from DXMT's winemetal.dll ---------------------------------
 // The read costs ~0.9 ms (flight 2026-11-16: DXMT builds a ColorSync profile per call), so it runs on its own thread every 50 ms
@@ -729,11 +734,26 @@ bool rolloffDisplay(const Config& cfg) {
     return _stricmp(v.c_str(), "display") == 0 || _stricmp(v.c_str(), "auto") == 0;
 }
 
-// Upload g.nits and the switches to the live buffer (a no-op before it exists).
+// advanced.hdr_hud_peak (2026-12-02): how bright the cockpit HUD's brightest parts may get, in scene whites, as a soft cap on the HUD's
+// own tone re-issue that keeps their colour (hdr_output_shaders.h). off or 0: the HUD takes the scene's curve, as before. Unset: 1.25
+// (the owner's look, 2026-12-02: orange edges good at 1.0 and 1.25, 1.5 barely different; green good at 1.0, only
+// ok at 1.25 and 1.5, a more noticeable difference than orange's).
+// A number is held to 1..8.
+float hudPeakOf(const Config& cfg) {
+    const std::string v = cfg.getString("advanced.hdr_hud_peak", "1.25");
+    if (_stricmp(v.c_str(), "off") == 0) return 0.0f;
+    const float f = static_cast<float>(std::atof(v.c_str()));
+    if (!(f > 0.0f)) return 0.0f;
+    return f < 1.0f ? 1.0f : f > 8.0f ? 8.0f : f;
+}
+
+// Upload g.nits and the switches to the live buffers (a no-op before they exist).
 void uploadNits(ID3D11DeviceContext* context) {
-    if (!g.nitsCb || !context) return;
-    const float v[8] = {g.nits.scene, g.nits.ui, g.nits.peak, liveFlags(), g.autoRel.xr, g.autoRel.yr, g.autoRel.k, 0.0f};
-    context->UpdateSubresource(g.nitsCb, 0, nullptr, v, 0, 0);
+    if (!context) return;
+    float v[8] = {g.nits.scene, g.nits.ui, g.nits.peak, liveFlags(), g.autoRel.xr, g.autoRel.yr, g.autoRel.k, 0.0f};
+    if (g.nitsCb) context->UpdateSubresource(g.nitsCb, 0, nullptr, v, 0, 0);
+    v[7] = g.hudPeak;
+    if (g.nitsHudCb) context->UpdateSubresource(g.nitsHudCb, 0, nullptr, v, 0, 0);
 }
 
 // Scene white is auto when it says so or is not set at all (2026-11-18: the unset default follows macOS's SDR white; 261, the
@@ -1227,6 +1247,15 @@ void refreshSettings(ID3D11DeviceContext* context) {
     const bool knee = rolloffKnee(cfg);
     const bool displayMap = rolloffDisplay(cfg) && !g.displayMapRefused;
     const int release = releaseOf(cfg);
+    const float hudPeak = hudPeakOf(cfg);
+    if (hudPeak != g.hudPeak) {
+        g.hudPeak = hudPeak;
+        uploadNits(context);
+        if (hudPeak > 0.0f)
+            Log::get().note("hdr: settings changed (live): cockpit HUD held below %.2f x scene white, keeping its colour", hudPeak);
+        else
+            Log::get().note("hdr: settings changed (live): cockpit HUD on the scene's curve (advanced.hdr_hud_peak off)");
+    }
     if (autoScene == g.autoScene && autoUi == g.autoUi && scene == g.cfgScene && ui == g.cfgUi && peak == g.cfgPeak &&
         hue == g.huePreserve && grading == g.grading && knee == g.knee && displayMap == g.displayMap && release == g.release &&
         uiFollows == g.uiFollowsScene)
@@ -1925,6 +1954,7 @@ void hdrOutputStartup() {
     g.knee = _stricmp(rolloff.c_str(), "renodx") != 0;
     g.displayMap = rolloffDisplay(cfg);
     g.release = releaseOf(cfg);
+    g.hudPeak = hudPeakOf(cfg);
     if (g.on && g.knee && !g.displayMap && _stricmp(rolloff.c_str(), "knee") != 0)
         Log::get().note("hdr: advanced.hdr_rolloff \"%s\" is not a value this reads; using knee (auto, display, knee, renodx)", rolloff.c_str());
     const std::string highlights = cfg.getString("advanced.hdr_highlights", "hue");
@@ -2163,6 +2193,21 @@ void hdrOutputAttach(ID3D11Device* device) {
         if (FAILED(device->CreateBuffer(&bd, &init, &g.nitsCb))) {
             g.nitsCb = nullptr;
             Log::get().note("hdr: the live nits buffer would not create; the nits stay as compiled (auto white cannot move them)");
+        }
+        float hv[8];
+        std::memcpy(hv, v, sizeof hv);
+        hv[7] = g.hudPeak;
+        D3D11_SUBRESOURCE_DATA hudInit = {hv, 0, 0};
+        if (g.nitsCb && FAILED(device->CreateBuffer(&bd, &hudInit, &g.nitsHudCb))) {
+            g.nitsHudCb = nullptr;
+            Log::get().note("hdr: the HUD's nits buffer would not create; the cockpit HUD takes the scene's curve (advanced.hdr_hud_peak does nothing)");
+        }
+        if (g.nitsHudCb) {
+            if (g.hudPeak > 0.0f)
+                Log::get().note("hdr: cockpit HUD: its brightest parts are held below %.2f x scene white, keeping their colour (advanced.hdr_hud_peak)",
+                                g.hudPeak);
+            else
+                Log::get().note("hdr: cockpit HUD: the scene's curve (advanced.hdr_hud_peak off)");
         }
     }
     Log::get().note("hdr: brightness: scene white %.0f nits%s, UI white %.0f nits%s, peak %.0f "
@@ -2491,9 +2536,12 @@ bool hdrOutputNitsBind(ID3D11DeviceContext* ctx, ID3D11Buffer** saved, bool outp
     }
     ++(ps == g.copyPs ? g_nitsBinds.copy : ps == g.tonePs ? g_nitsBinds.tone : g_nitsBinds.toneNoBloom);
     ctx->PSGetConstantBuffers(kNitsSlot, 1, saved);
-    ID3D11Buffer* nits = g.nitsCb;
+    // The cockpit HUD's own tone re-issue (fix.ui_quality's HUD layer) reads the HUD's buffer: the same nits and its cap.
+    const bool hudTone = ps != g.copyPs && g.nitsHudCb && g.hudPeak > 0.0f && uiLayerHudToneStep();
+    if (hudTone) ++g_nitsBinds.hudTone;
+    ID3D11Buffer* nits = hudTone ? g.nitsHudCb : g.nitsCb;
     ctx->PSSetConstantBuffers(kNitsSlot, 1, &nits);
-    if (g.scene.on && g.scene.uav && ps != g.copyPs) {
+    if (g.scene.on && !hudTone && g.scene.uav && ps != g.copyPs) {
         // Beside the tone target, at u1 (one render target, so slot 1 is free), as ED-UP's own bind: the flat runtime's OM hook passes it through.
         ID3D11RenderTargetView* rtv = nullptr;
         ctx->OMGetRenderTargets(1, &rtv, nullptr);
@@ -2629,13 +2677,14 @@ void hdrOutputBeforePresent(IDXGISwapChain* swapChain, ID3D11DeviceContext* cont
             Log::get().note("hdr: live nits over %.0f s: bound for %llu tone, %llu tone (no bloom) and %llu final-copy draws (%llu of them "
                             "found by the bound shader where the binding shadow missed; %llu output copies drew a shader that is not ED-UP's "
                             "copy; %llu other draws of the copy replacement left unscaled; %llu output copies known by their target, the "
-                            "backbuffer). A tone replacement drawn without them uses the "
+                            "backbuffer; %llu of the tone draws were the cockpit HUD's re-issue, with its cap, advanced.hdr_hud_peak). A tone replacement drawn without them uses the "
                             "values compiled at attach; final-copy 0 while the game draws means its scene-to-UI scale (hdr_scene_nits / "
                             "hdr_ui_nits) is not applied.",
                             double(now - g_nitsBinds.sinceMs) / 1000.0, (unsigned long long)g_nitsBinds.tone,
                             (unsigned long long)g_nitsBinds.toneNoBloom, (unsigned long long)g_nitsBinds.copy,
                             (unsigned long long)g_nitsBinds.copyByContext, (unsigned long long)g_nitsBinds.copyOther,
-                            (unsigned long long)g_nitsBinds.copyIdentity, (unsigned long long)g_nitsBinds.copyByTarget);
+                            (unsigned long long)g_nitsBinds.copyIdentity, (unsigned long long)g_nitsBinds.copyByTarget,
+                            (unsigned long long)g_nitsBinds.hudTone);
             g_nitsBinds = NitsBindCounts{};
             g_nitsBinds.sinceMs = now;
         }
@@ -2664,6 +2713,7 @@ void hdrOutputShutdown() {
     if (g.toneNoBloomPs) { g.toneNoBloomPs->Release(); g.toneNoBloomPs = nullptr; }
     if (g.copyPs) { g.copyPs->Release(); g.copyPs = nullptr; }
     if (g.nitsCb) { g.nitsCb->Release(); g.nitsCb = nullptr; }
+    if (g.nitsHudCb) { g.nitsHudCb->Release(); g.nitsHudCb = nullptr; }
     if (g.scene.uav) { g.scene.uav->Release(); g.scene.uav = nullptr; }
     if (g.scene.buf) { g.scene.buf->Release(); g.scene.buf = nullptr; }
     if (g.scene.stage) { g.scene.stage->Release(); g.scene.stage = nullptr; }

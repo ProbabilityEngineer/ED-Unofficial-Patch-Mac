@@ -197,7 +197,7 @@ MENU_ROW_SECTIONS = ('fix', 'visual', 'menu')
 # The HDR whites (2026-11-18, ed-metalfx): auto or a value in nits, rows of the flat Visual tab, live.
 MENU_ADVANCED_EXCEPTIONS = ('advanced.flat_cpu_timing', 'advanced.flat_refusal_view',
                             'advanced.hdr_scene_nits', 'advanced.hdr_ui_nits', 'advanced.hdr_peak_nits',
-                            'advanced.hdr_rolloff', 'advanced.hdr_calibration', 'advanced.hdr_release',
+                            'advanced.hdr_rolloff', 'advanced.hdr_calibration', 'advanced.hdr_release', 'advanced.hdr_hud_peak',
                             'advanced.hdr_probe', 'advanced.haze_count',
                             'advanced.hdr_scene_log')
 # Settings that were taken off every menu on purpose, and must stay off.

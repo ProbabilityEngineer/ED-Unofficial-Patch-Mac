@@ -7255,6 +7255,12 @@ bool uiLayerCrispToneNext(ID3D11DeviceContext* ctx) {
     return true;
 }
 
+bool uiLayerHudToneStep() {
+    if (!g_crispSave.active || static_cast<unsigned>(g_crispSave.step) >= g_crispSave.plan.count) return false;
+    const ToneStep s = g_crispSave.plan.steps[g_crispSave.step];
+    return s == ToneStep::kHudReplace || s == ToneStep::kHudAdd;
+}
+
 void retireFailedCrispCoverage(Eye& e, uint64_t seq) {
     // No publication took place. Count and retire only this failed frame's
     // content, leaving hdrToneSeq untouched for the publication invariant.

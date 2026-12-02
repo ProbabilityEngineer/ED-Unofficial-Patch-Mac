@@ -445,6 +445,17 @@ float4 m(float3 v0 : TEXCOORD1) : SV_Target {
         y = doKnee ? kneeRolloff(y, PEAK_RATIO) : anchoredShoulder(y, PEAK_RATIO, ANCHOR, SHOULDER_COMPRESSION);
     }
 
+#ifdef EDVR_LIVE_NITS
+    // The cockpit HUD's own re-issue (advanced.hdr_hud_peak, 2026-12-02; edvrRelease.w, 0 for the scene): its brightest channel rolled
+    // off by the knee towards the cap, in scene whites, and the colour scaled with it, so hologram edges keep their hue instead of
+    // reaching the display's peak. Identity below 75% of the cap.
+    if (edvrRelease.w > 0.0) {
+        const float hudChannel = max(max(y.r, y.g), y.b);
+        const float hudKnee = KNEE_FRACTION * edvrRelease.w;
+        y *= hudChannel > hudKnee ? kneeRolloff(hudChannel.xxx, edvrRelease.w).x / hudChannel : 1.0;
+    }
+#endif
+
     y *= cb2[10].x;                                      // token 712, output scale
 
     if (cb2[15].y != 0.0) y = 0.0;                       // token 740, fade out
