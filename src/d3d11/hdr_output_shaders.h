@@ -180,6 +180,10 @@ cbuffer           cb2 : register(b2) { float4 cb2[16]; };
 // unbound it reads 0 and the nits macros fall back to the values compiled in.
 #ifdef EDVR_LIVE_NITS
 cbuffer edvrHdrNits : register(b13) { float4 edvrNits; };
+// The scene-light measurement (advanced.hdr_scene_log, 2026-12-02): bound beside the tone target only while it is on (live flag 64).
+// [0] the brightest channel seen, x mid grey, as float bits (positive floats order as uints); [1..6] pixels above 10, 30, 100,
+// 300, 1000 and 3000 x mid grey. Only pixels above 10 x mid grey touch it.
+RWByteAddressBuffer edvrSceneMax : register(u1);   // raw: a plain Metal buffer under DXMT, null-safe when unbound
 #endif
 
 // --- Working-oracle values from ED_RENO's installed ReShade preset ---
@@ -368,6 +372,19 @@ float4 m(float3 v0 : TEXCOORD1) : SV_Target {
     // release, from advanced.hdr_highlights, hdr_grading, hdr_rolloff and hdr_release, live. Uniform across the draw, so the branches
     // cost nothing per pixel.
     const uint liveFlags = (uint)(edvrNits.w + 0.5);
+    if ((liveFlags & 64) != 0) {
+        const float hot = max(max(sceneLin.r, sceneLin.g), sceneLin.b) / INFLECTION_X;   // x mid grey
+        if (hot > 10.0) {
+            uint prev;
+            edvrSceneMax.InterlockedMax(0, asuint(hot), prev);
+            edvrSceneMax.InterlockedAdd(4, 1u, prev);
+            if (hot > 30.0) edvrSceneMax.InterlockedAdd(8, 1u, prev);
+            if (hot > 100.0) edvrSceneMax.InterlockedAdd(12, 1u, prev);
+            if (hot > 300.0) edvrSceneMax.InterlockedAdd(16, 1u, prev);
+            if (hot > 1000.0) edvrSceneMax.InterlockedAdd(20, 1u, prev);
+            if (hot > 3000.0) edvrSceneMax.InterlockedAdd(24, 1u, prev);
+        }
+    }
     const bool sceneLight = (liveFlags & 32) != 0;
     float3 y = sceneLight ? sceneLin * SCENE_GAIN : (liveFlags & 16) != 0 ? vanillaPlusLate(sceneLin) : vanillaPlus(sceneLin);
 #else
