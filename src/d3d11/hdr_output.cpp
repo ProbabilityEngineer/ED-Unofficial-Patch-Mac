@@ -736,7 +736,8 @@ bool rolloffDisplay(const Config& cfg) {
 
 // advanced.hdr_hud_peak (2026-12-02): how bright the cockpit HUD's brightest parts may get, in scene whites, as a soft cap on the HUD's
 // own tone re-issue that keeps their colour (hdr_output_shaders.h). off or 0: the HUD takes the scene's curve, as before. Unset: 1.25
-// (the owner's look, 2026-12-02: orange edges good at 1.0 and 1.25, 1.5 barely different from off; green fine at all three).
+// (the owner's look, 2026-12-02: orange edges good at 1.0 and 1.25, 1.5 barely different; green good at 1.0, only
+// ok at 1.25 and 1.5, a more noticeable difference than orange's).
 // A number is held to 1..8.
 float hudPeakOf(const Config& cfg) {
     const std::string v = cfg.getString("advanced.hdr_hud_peak", "1.25");
