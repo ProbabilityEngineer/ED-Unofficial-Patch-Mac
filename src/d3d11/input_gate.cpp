@@ -21,6 +21,7 @@
 #include "../common/timing.h"
 #include "../common/vtable_hook.h"
 #include "joy_watch.h"
+#include "mouse_hide.h"
 #include "menu_pad.h"
 
 namespace edvr {
@@ -779,6 +780,85 @@ void observeControllerData(void* self, const DIDEVICEOBJECTDATA* rows, DWORD cou
     if (joyWatchObserveData(self, e.id, rows, count, sizeof(DIDEVICEOBJECTDATA), stampMs())) joyNote(self, 1, 0);
 }
 
+// ---- fix.mouse_recentre's own cursor jump, kept out of the game's mouse (mouse_hide.h, 2026-12-02) ----
+// The game's mice, recorded at CreateDevice in every scope (g_mice below is VR's, for its cooperative-level hook). Their reads reach the
+// keyboard gate's GetDeviceState and GetDeviceData hooks: Wine's DirectInput devices share one table. Each read gives up what it can of
+// the pending jump (mouseHideTake); the first kHideLogJumps jumps log their reads, so a flight shows whether the jump arrived there.
+constexpr size_t kGameMice = 4;
+std::atomic<void*> g_gameMice[kGameMice] = {};
+SRWLOCK g_hideLock = SRWLOCK_INIT;
+long g_hideX = 0, g_hideY = 0;
+uint64_t g_hideAt = 0;
+unsigned g_hideJumps = 0, g_hideReadsLogged = 0;
+constexpr unsigned kHideLogJumps = 3, kHideLogReads = 6;
+std::atomic<uint64_t> g_gameMouseReads{0};
+
+bool isGameMouse(const void* self) {
+    if (!self) return false;
+    for (const auto& m : g_gameMice)
+        if (m.load(std::memory_order_relaxed) == self) return true;
+    return false;
+}
+
+void gameMouseForget(void* device) {
+    for (auto& m : g_gameMice) {
+        void* expected = device;
+        m.compare_exchange_strong(expected, nullptr);
+    }
+}
+
+void gameMouseRemember(void* device) {
+    for (auto& m : g_gameMice) {
+        void* expected = nullptr;
+        if (m.compare_exchange_strong(expected, device)) return;
+    }
+    g_gameMice[0].store(device);
+}
+
+// The recentre moved the cursor by (dx, dy): that much movement is the jump's, not the player's.
+void mouseHideJump(long dx, long dy) {
+    AcquireSRWLockExclusive(&g_hideLock);
+    const uint64_t now = GetTickCount64();
+    if (now - g_hideAt > kMouseHideLapseMs) g_hideX = g_hideY = 0;
+    g_hideX += dx;
+    g_hideY += dy;
+    g_hideAt = now;
+    ++g_hideJumps;
+    g_hideReadsLogged = 0;
+    ReleaseSRWLockExclusive(&g_hideLock);
+}
+
+// One read's movement with what it holds of the pending jump taken off; either pointer may be null (a GetDeviceData row is one axis).
+void mouseHideApply(LONG* x, LONG* y, const char* how) {
+    g_gameMouseReads.fetch_add(1, std::memory_order_relaxed);
+    AcquireSRWLockExclusive(&g_hideLock);
+    if (g_hideX == 0 && g_hideY == 0) {
+        ReleaseSRWLockExclusive(&g_hideLock);
+        return;
+    }
+    const bool logging = g_hideJumps <= kHideLogJumps;
+    const uint64_t age = GetTickCount64() - g_hideAt;
+    if (age > kMouseHideLapseMs) {
+        if (logging)
+            Log::get().note("mouse: recentre jump %u: %ld,%ld of it reached no mouse read in %llu ms; left alone from here", g_hideJumps,
+                            g_hideX, g_hideY, static_cast<unsigned long long>(age));
+        g_hideX = g_hideY = 0;
+        ReleaseSRWLockExclusive(&g_hideLock);
+        return;
+    }
+    const long bx = x ? *x : 0, by = y ? *y : 0;
+    const long tx = x ? mouseHideTake(&g_hideX, *x) : 0;
+    const long ty = y ? mouseHideTake(&g_hideY, *y) : 0;
+    if (x) *x -= tx;
+    if (y) *y -= ty;
+    if (logging && (bx || by) && g_hideReadsLogged < kHideLogReads) {
+        ++g_hideReadsLogged;
+        Log::get().note("mouse: recentre jump %u, %llu ms on: the game's %s read %ld,%ld, given %ld,%ld (still to take %ld,%ld)", g_hideJumps,
+                        static_cast<unsigned long long>(age), how, bx, by, bx - tx, by - ty, g_hideX, g_hideY);
+    }
+    ReleaseSRWLockExclusive(&g_hideLock);
+}
+
 template <bool Wide>
 HRESULT filterDeviceState(DiDoor& d, void* self, DWORD cb, LPVOID data) {
     const HRESULT hr = d.origState(self, cb, data);
@@ -787,6 +867,14 @@ HRESULT filterDeviceState(DiDoor& d, void* self, DWORD cb, LPVOID data) {
     if (d.retired || FAILED(hr) || !data) return hr;
     bool other = false;   // a game controller: observed below, never gated; an unknown device is neither
     guardedBudget(g_budgetDi, [&] {
+        if (isGameMouse(self)) {
+            // DIMOUSESTATE(2): lX and lY first. The recentre's jump is taken off; nothing else about the mouse is touched.
+            if (cb >= 2 * sizeof(LONG)) {
+                LONG* axes = static_cast<LONG*>(data);
+                mouseHideApply(&axes[0], &axes[1], "GetDeviceState");
+            }
+            return;
+        }
         const DeviceClass cls = classifyDevice(self);
         const bool pluginBlock = g_pluginBlock.load(std::memory_order_relaxed);
         if (cls == DeviceClass::Controller) {
@@ -869,6 +957,18 @@ HRESULT filterDeviceData(DiDoor& d, void* self, DWORD cbObj, LPDIDEVICEOBJECTDAT
     if (cbObj != sizeof(DIDEVICEOBJECTDATA)) return hr;   // a layout this was not written for
     bool other = false;   // a game controller: observed below, never gated; an unknown device is neither
     guardedBudget(g_budgetDi, [&] {
+        if (isGameMouse(self)) {
+            // Buffered rows: DIMOFS_X and DIMOFS_Y carry movement. The recentre's jump is taken off them; the rest is untouched.
+            for (DWORD i = 0; i < *inOut; ++i) {
+                DIDEVICEOBJECTDATA& row = rgdod[i];
+                LONG v = static_cast<LONG>(row.dwData);
+                if (row.dwOfs == DIMOFS_X) mouseHideApply(&v, nullptr, "GetDeviceData");
+                else if (row.dwOfs == DIMOFS_Y) mouseHideApply(nullptr, &v, "GetDeviceData");
+                else continue;
+                row.dwData = static_cast<DWORD>(v);
+            }
+            return;
+        }
         const DeviceClass cls = classifyDevice(self);
         const bool pluginBlock = g_pluginBlock.load(std::memory_order_relaxed);
         if (cls == DeviceClass::Controller) {
@@ -1391,11 +1491,13 @@ HRESULT STDMETHODCALLTYPE factoryCreateDevice(void* self, REFGUID guid, void** d
         watchForget(*device);   // whatever this object is, an old controller at its address is not its identity
         keyboardForget(*device);   // and an old keyboard at its address is not its identity either
         mouseForget(*device);
+        gameMouseForget(*device);
         if (isKeyboardGuid(guid)) {
             guardedBudget(g_budgetDi, [&] {
                 captureKeyboard(*device, std::make_index_sequence<kGameDeviceDoors>{});
             });
         } else if (isMouseGuid(guid)) {
+            gameMouseRemember(*device);   // every scope: fix.mouse_recentre keeps its own jump out of this mouse's reads
             // The mouse is only watched: its cooperative level is logged (desktop_window_cursor.cpp), and nothing about it is changed. VR scope.
             if (runtimeScopeIncludesVr()) guardedBudget(g_budgetDi, [&] { captureMouse(*device); });
         } else {
@@ -2070,13 +2172,17 @@ void inputGateMouseRecentreTick() {
     const POINT p = info.ptScreenPos;
     if (p.x >= client.left + margin && p.x < client.right - margin && p.y >= client.top + margin && p.y < client.bottom - margin) return;
     if (!SetCursorPos(client.left + w / 2, client.top + h / 2)) return;
+    // The jump is ours, not the player's: kept out of the game's next mouse reads (mouse_hide.h).
+    mouseHideJump(client.left + w / 2 - p.x, client.top + h / 2 - p.y);
     ++s_recentres;
     ++s_windowCount;
     const uint64_t now = GetTickCount64();
     if (s_recentres == 1) {
         Log::get().note("mouse: the hidden cursor reached %ld,%ld near the edge of the %ldx%ld window at %ld,%ld; put back at its centre "
-                        "(fix.mouse_recentre; counted every 60 s from here)",
-                        p.x, p.y, w, h, client.left, client.top);
+                        "(fix.mouse_recentre; counted every 60 s from here). The jump is kept out of the game's mouse reads (%llu read so far "
+                        "through ED-UP; 0 means they do not pass here and the jump cannot be hidden); the first %u jumps log their reads",
+                        p.x, p.y, w, h, client.left, client.top,
+                        static_cast<unsigned long long>(g_gameMouseReads.load(std::memory_order_relaxed)), kHideLogJumps);
         s_windowStart = now;
         s_windowCount = 0;
     } else if (now - s_windowStart >= 60000) {
