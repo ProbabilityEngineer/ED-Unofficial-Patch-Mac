@@ -189,6 +189,9 @@ uint32_t concoursePaneSlotCount() noexcept;
 void concoursePaneNoteShader(uint64_t hash, const void* bytecode, size_t len) noexcept;   // a pixel shader was created: one of the glass's layout joins the glass family (any thread)
 // Panes are being treated: the feed says treat, the mode is not off and the replacement states are made.
 bool concoursePaneTreating() noexcept;
+// Optimized stations leaves the game's haze (scatter) and light cones out here and now: the cull is on, or the windows show the bake
+// (their families' washToo). The F8 hint of the Haze and Light cones rows (menu.cpp), 2026-12-02. Any thread.
+bool concoursePaneHazeWithheld() noexcept;
 
 // ---- The backdrop capture (PROTOTYPE on the concourse arc, docs\concourse-cull-2026-11-05.md "The window plan") ----------------------------------------------
 // The cull's tick lifts the cull for kBackdropLiftMs, then calls concoursePaneArmCapture(). In the next frame (up to kBackdropWaitFrames) the first pane draw copies the

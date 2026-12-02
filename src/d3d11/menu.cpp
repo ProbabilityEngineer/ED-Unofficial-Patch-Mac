@@ -684,6 +684,13 @@ bool stationWindowDistanceRowDisabled() { return Config::get().getString("fix.op
 
 const char* stationWindowDistanceHint() { return "Needs Optimized stations: turn it on above to use this."; }
 
+// visual.haze and visual.light_cones (the Visual tab's Haze and Light cones rows, 2026-12-02): not dimmed, since they apply everywhere,
+// but while Optimized stations leaves both out where the player is (a concourse, concoursePaneHazeWithheld), the highlighted row says so,
+// as a change there shows nothing.
+bool isHazeOrLightConesRow(const MenuRowDef& d) {
+    return strcmp(d.section, "visual") == 0 && (strcmp(d.key, "haze") == 0 || strcmp(d.key, "light_cones") == 0);
+}
+
 // fix.skip_rooms_behind_doors (the Skip rooms behind doors row, under Window 3D distance on the flat panel's Performance tab): part of Optimized stations too, so dimmed and
 // refused the same way while that is off.
 bool isRoomsBehindDoorsRow(const MenuRowDef& d) { return strcmp(d.section, "fix") == 0 && strcmp(d.key, "skip_rooms_behind_doors") == 0; }
@@ -3202,6 +3209,8 @@ void buildContent(MenuContent& c) {
                 snprintf(c.hint, sizeof(c.hint), "%s", stationWindowDistanceHint());
             else if (hi && dim && hdrWhiteRow)
                 snprintf(c.hint, sizeof(c.hint), "%s", hdrWhiteHint());
+            else if (hi && isHazeOrLightConesRow(d) && concoursePaneHazeWithheld())
+                snprintf(c.hint, sizeof(c.hint), "%s", "Left out here by Optimized stations (Performance tab).");
             else if (hi && dim && sharpenRow && runtimeFlatProfile())
                 snprintf(c.hint, sizeof(c.hint), "%s", "Turn anti-aliasing on to sharpen.");
             // Star glow, greyed out in the flat panel while Elite's Bloom is off. It used to fall through to the DLSS preset's hint above, a row this
