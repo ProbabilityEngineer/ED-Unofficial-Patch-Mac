@@ -421,6 +421,20 @@ void theLearnedToneTarget() {
 }
 
 // The probe's model of the elite-mac DXMT EETF (hdrrules::dxmtShownNits).
+// The tone target predicted at launch: floor(window x Supersampling), with the learned shape's other fields (2026-12-02).
+void thePredictedToneShape() {
+    rules::TextureShape like{1512, 982, 40, 1, 0, 1, 1};
+    rules::TextureShape got;
+    check(rules::predictToneShape(1512, 982, 0.85f, like, &got) && got.width == 1285 && got.height == 834 && got.bindFlags == 40 &&
+              got.mipLevels == 1, "1512x982 at Supersampling 0.85 is 1285x834, the size the game made (edvr_gfx_20261202_012112)");
+    check(rules::predictToneShape(1512, 982, 0.75f, like, &got) && got.width == 1134 && got.height == 736,
+          "x 0.75 is 1134x736, a learned shape");
+    check(rules::predictToneShape(1512, 982, 1.0f, like, &got) && got.width == 1512 && got.height == 982, "x 1.0 is the window");
+    check(!rules::predictToneShape(0, 982, 1.0f, like, &got) && !rules::predictToneShape(1512, 982, 0.0f, like, &got) &&
+              !rules::predictToneShape(1512, 982, std::nanf(""), like, &got),
+          "an unknown window or Supersampling predicts nothing");
+}
+
 void theDxmtEetfModel() {
     namespace r = edvr::hdrrules;
     check(std::fabs(r::nitsFromPq(r::pqFromNits(203.0f)) - 203.0f) < 0.05f, "PQ round-trips");
@@ -500,6 +514,7 @@ int main(int argc, char** argv) {
     theShaderLiteralsFitMsvc();
     theLearnedToneTarget();
     shaderIdentities();
+    thePredictedToneShape();
     theDxmtEetfModel();
 #ifdef _WIN32
     hdr_shader_tests::run(check, hardware);

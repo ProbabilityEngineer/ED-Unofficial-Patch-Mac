@@ -280,6 +280,23 @@ inline bool rememberShape(TextureShape* shapes, unsigned* count, const TextureSh
 // in advance.
 constexpr unsigned kWidenRecentShapes = 2;
 
+// The tone target's shape predicted at launch (2026-12-02): Elite renders at floor(window x Supersampling), and every learned shape
+// fits (1512x982 x 0.85 = 1285x834, x 0.75 = 1134x736). A launch at a size the file does not have, or no longer widens (only the
+// newest kWidenRecentShapes are), had the game create its tone target 8-bit before ED-UP saw it, so HDR was clipped to SDR for the
+// session (edvr_gfx_20261202_012112, 1285x834: every light one flat 605 nits). Nothing ED-UP could do in the session made the game
+// re-create it (a WM_SIZE at the same size, and a 2 px window nudge, edvr_gfx_20261202_014800); a Supersampling change by hand did.
+// `like` gives the fields other than the size (a learned shape's, or the tone target's usual RT|SRV, one mip). False when either
+// input is unknown or out of the game's range.
+inline bool predictToneShape(unsigned windowW, unsigned windowH, float supersampling, const TextureShape& like, TextureShape* out) {
+    if (!out || windowW == 0 || windowH == 0 || !(supersampling >= 0.25f && supersampling <= 4.0f)) return false;
+    TextureShape s = like;
+    s.width = static_cast<unsigned>(std::floor(double(windowW) * double(supersampling) + 1e-3));
+    s.height = static_cast<unsigned>(std::floor(double(windowH) * double(supersampling) + 1e-3));
+    if (s.width == 0 || s.height == 0) return false;
+    *out = s;
+    return true;
+}
+
 // Whether a candidate (one rules::widens admits) is widened in Auto mode.
 // Learning -- nothing saved yet, or a miss this session -- widens everything.
 inline bool widenInAuto(const TextureShape* shapes, unsigned count, const TextureShape& shape,
