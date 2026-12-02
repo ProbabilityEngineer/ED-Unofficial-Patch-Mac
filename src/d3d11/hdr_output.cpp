@@ -33,6 +33,9 @@
 #include "hdr_output_shaders.h"
 #include "flat_runtime.h"   // the census span around the transform
 #include "../common/runtime_profile.h"
+#include "flat_compute_readback.h"   // FlatComputeInternalScope: the scene-light buffer bound as ED-UP's own
+#include "haze_toggle.h"            // haze::placeOf: where the commander is, for the scene-light line
+#include "journal_watch.h"
 
 namespace edvr {
 namespace {
@@ -144,6 +147,21 @@ struct State {
         bool mapped = false;
         int release = 1;   // as g.release
     } probe;
+    // advanced.hdr_scene_log (2026-12-02): the tone shader's brightest scene light and how many pixels pass 10, 30, 100, 300, 1000
+    // and 3000 x mid grey (hdr_output_shaders.h edvrSceneMax), read once a second, logged every 30 s with the place.
+    struct SceneLight {
+        bool on = false, failed = false, pending = false;
+        ID3D11Buffer* buf = nullptr;
+        ID3D11UnorderedAccessView* uav = nullptr;
+        ID3D11Buffer* stage = nullptr;
+        uint64_t lastMs = 0, logMs = 0;
+        uint32_t frames = 0, framesPending = 0;   // tone draws measured in the second being gathered, and in the one copied
+        uint64_t pixels = 0;                      // the tone target's pixels
+        float maxHot = 0.0f;                      // over the 30 s window
+        double sumFrac[6] = {};                   // per second: the share of the screen above each level, summed
+        float maxFrac[6] = {};
+        uint32_t seconds = 0;
+    } scene;
 
     // The transform, out of place: the fallback for a backbuffer that will not
     // take a UAV.
@@ -573,8 +591,90 @@ NitsMacros nitsMacros() {
 // light, no curve (hdr_output_shaders.h; 0 would mean "as compiled").
 float liveFlags() {
     return 1.0f + (g.huePreserve ? 2.0f : 0.0f) + (g.grading ? 4.0f : 0.0f) + (g.knee ? 8.0f : 0.0f) + (g.release == 1 ? 16.0f : 0.0f) +
-           (g.release == 2 ? 32.0f : 0.0f);
+           (g.release == 2 ? 32.0f : 0.0f) + (g.scene.on && g.scene.uav ? 64.0f : 0.0f);
 }
+
+// The scene-light buffer, made the first time advanced.hdr_scene_log is on. False (said once) when D3D refuses it.
+bool ensureSceneLight() {
+    if (g.scene.uav) return true;
+    if (g.scene.failed || !g.device) return false;
+    D3D11_BUFFER_DESC d = {};
+    d.ByteWidth = 8 * sizeof(uint32_t);
+    d.Usage = D3D11_USAGE_DEFAULT;
+    d.BindFlags = D3D11_BIND_UNORDERED_ACCESS;
+    d.MiscFlags = D3D11_RESOURCE_MISC_BUFFER_ALLOW_RAW_VIEWS;
+    D3D11_UNORDERED_ACCESS_VIEW_DESC u = {};
+    u.Format = DXGI_FORMAT_R32_TYPELESS;
+    u.ViewDimension = D3D11_UAV_DIMENSION_BUFFER;
+    u.Buffer.NumElements = 8;
+    u.Buffer.Flags = D3D11_BUFFER_UAV_FLAG_RAW;
+    D3D11_BUFFER_DESC st = d;
+    st.Usage = D3D11_USAGE_STAGING;
+    st.BindFlags = 0;
+    st.MiscFlags = 0;
+    st.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    if (FAILED(g.device->CreateBuffer(&d, nullptr, &g.scene.buf)) || FAILED(g.device->CreateUnorderedAccessView(g.scene.buf, &u, &g.scene.uav)) ||
+        FAILED(g.device->CreateBuffer(&st, nullptr, &g.scene.stage))) {
+        if (g.scene.uav) { g.scene.uav->Release(); g.scene.uav = nullptr; }
+        if (g.scene.buf) { g.scene.buf->Release(); g.scene.buf = nullptr; }
+        if (g.scene.stage) { g.scene.stage->Release(); g.scene.stage = nullptr; }
+        g.scene.failed = true;
+        Log::get().note("hdr scene light: the measuring buffer could not be made; advanced.hdr_scene_log does nothing this session");
+        return false;
+    }
+    return true;
+}
+
+// Once a second at Present: read the second copied a second ago, copy this one and clear it; every 30 s, the line.
+void sceneLightTick(ID3D11DeviceContext* context) {
+    if (!context || !g.scene.uav) return;
+    const uint64_t now = GetTickCount64();
+    if (now - g.scene.lastMs < 1000) return;
+    g.scene.lastMs = now;
+    if (g.scene.pending) {
+        D3D11_MAPPED_SUBRESOURCE m = {};
+        if (SUCCEEDED(context->Map(g.scene.stage, 0, D3D11_MAP_READ, 0, &m))) {
+            uint32_t v[8] = {};
+            std::memcpy(v, m.pData, sizeof v);
+            context->Unmap(g.scene.stage, 0);
+            float hot = 0.0f;
+            std::memcpy(&hot, &v[0], sizeof hot);
+            if (hot > g.scene.maxHot) g.scene.maxHot = hot;
+            const double area = double(g.scene.framesPending) * double(g.scene.pixels);
+            for (int i = 0; i < 6; ++i) {
+                const float frac = area > 0.0 ? float(double(v[1 + i]) / area) : 0.0f;
+                g.scene.sumFrac[i] += frac;
+                if (frac > g.scene.maxFrac[i]) g.scene.maxFrac[i] = frac;
+            }
+            ++g.scene.seconds;
+        }
+        g.scene.pending = false;
+    }
+    if (g.scene.on) {
+        context->CopyResource(g.scene.stage, g.scene.buf);
+        const UINT zero[4] = {0, 0, 0, 0};
+        context->ClearUnorderedAccessViewUint(g.scene.uav, zero);
+        g.scene.framesPending = g.scene.frames;
+        g.scene.frames = 0;
+        g.scene.pending = true;
+    }
+    if (now - g.scene.logMs < 30000 || g.scene.seconds == 0) return;
+    g.scene.logMs = now;
+    const JournalRawStatus raw = journalRawStatus();
+    const uint32_t n = g.scene.seconds;
+    Log::get().note("hdr scene light 30s: %s: brightest %.0f x mid grey (%.1f x SDR white); share of the picture above 10 / 30 / 100 / 300 / 1000 / 3000 "
+                    "x mid grey, mean (most in a second): %.3f%% (%.3f) / %.3f%% (%.3f) / %.3f%% (%.3f) / %.4f%% (%.4f) / %.4f%% (%.4f) / %.4f%% (%.4f); "
+                    "before any curve, as the tone pass sees it",
+                    haze::placeOf(raw.active && raw.statusSamples > 0, journalStatusFlags(), journalStatusFlags2()), g.scene.maxHot,
+                    g.scene.maxHot * 0.119121851f,
+                    100.0 * g.scene.sumFrac[0] / n, 100.0f * g.scene.maxFrac[0], 100.0 * g.scene.sumFrac[1] / n, 100.0f * g.scene.maxFrac[1],
+                    100.0 * g.scene.sumFrac[2] / n, 100.0f * g.scene.maxFrac[2], 100.0 * g.scene.sumFrac[3] / n, 100.0f * g.scene.maxFrac[3],
+                    100.0 * g.scene.sumFrac[4] / n, 100.0f * g.scene.maxFrac[4], 100.0 * g.scene.sumFrac[5] / n, 100.0f * g.scene.maxFrac[5]);
+    g.scene.maxHot = 0.0f;
+    for (int i = 0; i < 6; ++i) g.scene.sumFrac[i] = 0.0, g.scene.maxFrac[i] = 0.0f;
+    g.scene.seconds = 0;
+}
+bool g_sceneUavBound = false;   // the render thread's tone draw has the scene-light buffer beside its target
 // advanced.hdr_ui_nits unset or auto: the UI's white is the scene's (since 2026-12-01; auto followed macOS's SDR white on its own
 // before). The cockpit HUD is in the 3D scene and follows scene white anyway; the game's 2D interface and F8 then match it, as in SDR.
 // A number is an ini override.
@@ -1067,6 +1167,17 @@ void refreshSettings(ID3D11DeviceContext* context) {
     const uint32_t gen = cfg.generation();
     if (gen == g.cfgGeneration) return;
     g.cfgGeneration = gen;
+    {
+        const bool want = cfg.getBool("advanced.hdr_scene_log", false);
+        if (want != g.scene.on) {
+            g.scene.on = want && ensureSceneLight();
+            g.scene.logMs = GetTickCount64();
+            uploadNits(context);
+            Log::get().note("hdr scene light: %s (advanced.hdr_scene_log)%s", g.scene.on ? "measured" : "not measured",
+                            g.scene.on ? ": the tone pass notes its brightest light and how much of the picture is above 10 to 3000 x mid grey, "
+                                         "logged every 30 s (hdr scene light 30s:)" : "");
+        }
+    }
     const int calib = calibrationModeOf(cfg);
     if (calib != g.calibMode) {
         g.calibMode = calib;
@@ -2282,6 +2393,28 @@ bool hdrOutputNitsBind(ID3D11DeviceContext* ctx, ID3D11Buffer** saved, bool outp
     ctx->PSGetConstantBuffers(kNitsSlot, 1, saved);
     ID3D11Buffer* nits = g.nitsCb;
     ctx->PSSetConstantBuffers(kNitsSlot, 1, &nits);
+    if (g.scene.on && g.scene.uav && ps != g.copyPs) {
+        // Beside the tone target, at u1 (one render target, so slot 1 is free), as ED-UP's own bind: the flat runtime's OM hook passes it through.
+        ID3D11RenderTargetView* rtv = nullptr;
+        ctx->OMGetRenderTargets(1, &rtv, nullptr);
+        if (rtv) {
+            ID3D11Resource* res = nullptr;
+            rtv->GetResource(&res);
+            D3D11_TEXTURE2D_DESC td = {};
+            if (res) {
+                if (ID3D11Texture2D* t = static_cast<ID3D11Texture2D*>(res)) t->GetDesc(&td);
+                res->Release();
+            }
+            rtv->Release();
+            g.scene.pixels = uint64_t(td.Width) * td.Height;
+            ID3D11UnorderedAccessView* uav = g.scene.uav;
+            const UINT keep = UINT(-1);
+            FlatComputeInternalScope internal;
+            ctx->OMSetRenderTargetsAndUnorderedAccessViews(D3D11_KEEP_RENDER_TARGETS_AND_DEPTH_STENCIL, nullptr, nullptr, 1, 1, &uav, &keep);
+            g_sceneUavBound = true;
+            ++g.scene.frames;
+        }
+    }
     return true;
 }
 
@@ -2349,6 +2482,13 @@ void unwatchWindowSize() {
 }
 
 void hdrOutputNitsRestore(ID3D11DeviceContext* ctx, ID3D11Buffer* saved) {
+    if (ctx && g_sceneUavBound) {
+        g_sceneUavBound = false;
+        ID3D11UnorderedAccessView* none = nullptr;
+        const UINT keep = UINT(-1);
+        FlatComputeInternalScope internal;
+        ctx->OMSetRenderTargetsAndUnorderedAccessViews(D3D11_KEEP_RENDER_TARGETS_AND_DEPTH_STENCIL, nullptr, nullptr, 1, 1, &none, &keep);
+    }
     if (ctx) ctx->PSSetConstantBuffers(kNitsSlot, 1, &saved);
     if (saved) saved->Release();
 }
@@ -2372,6 +2512,7 @@ void hdrOutputBeforePresent(IDXGISwapChain* swapChain, ID3D11DeviceContext* cont
     // After this frame's encode, so a whole frame (tone, copy, encode) uses one white; the next frame starts with the new one.
     refreshSettings(context);
     refreshAutoWhite(context);
+    sceneLightTick(context);
     {
         const uint64_t now = GetTickCount64();
         if (!g_nitsBinds.sinceMs) g_nitsBinds.sinceMs = now;
@@ -2414,6 +2555,10 @@ void hdrOutputShutdown() {
     if (g.toneNoBloomPs) { g.toneNoBloomPs->Release(); g.toneNoBloomPs = nullptr; }
     if (g.copyPs) { g.copyPs->Release(); g.copyPs = nullptr; }
     if (g.nitsCb) { g.nitsCb->Release(); g.nitsCb = nullptr; }
+    if (g.scene.uav) { g.scene.uav->Release(); g.scene.uav = nullptr; }
+    if (g.scene.buf) { g.scene.buf->Release(); g.scene.buf = nullptr; }
+    if (g.scene.stage) { g.scene.stage->Release(); g.scene.stage = nullptr; }
+    g.scene.on = g.scene.pending = false;
     g_edrStop.store(true, std::memory_order_relaxed);
     if (g.calibCs) { g.calibCs->Release(); g.calibCs = nullptr; }
     if (g.calibCb) { g.calibCb->Release(); g.calibCb = nullptr; }
