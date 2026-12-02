@@ -2076,7 +2076,10 @@ void addFlatPerformanceRows(Page& p) {
 // ed-metalfx: in the table's order (kFlatVisualRows), not edvr.ini's, so a row lives beside the one it belongs to whatever section its key
 // is in: the HDR whites ([advanced]) sit under HDR output ([fix]).
 void addFlatVisualRows(Page& p) {
+    // The HDR probe row is a diagnostic: shown only while advanced.hdr_probe_row is on (read here, so at the next F8 open).
+    const bool probeRow = Config::get().getBool("advanced.hdr_probe_row", false);
     for (const FlatPageRow& r : kFlatVisualRows) {
+        if (!probeRow && strcmp(r.section, "advanced") == 0 && strcmp(r.key, "hdr_probe") == 0) continue;
         for (int i = 0; i < kRowDefCount; ++i) {
             const MenuRowDef& d = kMenuRows[i];
             if (d.tier != MenuTier::Fix || strcmp(d.section, r.section) != 0 || strcmp(d.key, r.key) != 0) continue;

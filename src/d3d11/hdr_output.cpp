@@ -24,6 +24,7 @@
 
 #include "menu.h"   // menuIsOpen: the calibration patterns show only while F8 is open
 #include "../common/config.h"
+#include "device_hook.h"   // deviceHookPanelSettings: the window size and Supersampling the game saved, for the predicted tone shape
 #include "../common/iniedit.h"   // writeFileAtomic, for the learned tone-target shapes
 #include "../common/log.h"
 #include "hdr_output_rules.h"
@@ -393,6 +394,7 @@ ULONGLONG g_resizeStartMs = 0;
 // 06:14:50.156, 1088x612), after a 1 s hold had ended on the old target, so the new one was made 8-bit.
 constexpr ULONGLONG kResizeHoldMs = 3000;
 hdrrules::TextureShape g_lastToneShape{};  // the shape of the tone shader's last target (g_wideMutex)
+hdrrules::TextureShape g_predictedTone{};  // window x Supersampling as the game saved them, at startup (predictToneShape); width 0: none (g_wideMutex)
 
 hdrrules::TextureShape shapeOf(const D3D11_TEXTURE2D_DESC& d) {
     return hdrrules::TextureShape{d.Width, d.Height, d.BindFlags, d.MipLevels, d.MiscFlags,
@@ -612,8 +614,10 @@ float configuredPeakNits(const Config& cfg) {
     return cfg.getFloat("advanced.hdr_peak_nits", 0.0f);
 }
 
-// advanced.hdr_calibration: off | peak | sdr | probe (anything else reads as off).
+// advanced.hdr_calibration: off | peak | sdr | probe (anything else reads as off). advanced.hdr_probe = on (the HDR probe row, 2026-12-02)
+// is the probe whatever hdr_calibration says.
 int calibrationModeOf(const Config& cfg) {
+    if (cfg.getBool("advanced.hdr_probe", false)) return 3;
     const std::string v = cfg.getString("advanced.hdr_calibration", "off");
     if (_stricmp(v.c_str(), "peak") == 0) return 1;
     if (_stricmp(v.c_str(), "sdr") == 0) return 2;
@@ -630,7 +634,7 @@ void noteCalibration() {
         "macOS's SDR white), the right half HDR, each labelled",
         "probe: a box at the centre of the screen, marked at its corners and shown with the menu closed too, read every second and "
         "logged (hdr probe:) as the light in it, in HDR as shown and in SDR"};
-    Log::get().note("hdr: calibration patterns %s (advanced.hdr_calibration; drawn after the output transform, right of the F8 card, "
+    Log::get().note("hdr: calibration patterns %s (advanced.hdr_calibration, or advanced.hdr_probe for the probe; drawn after the output transform, right of the F8 card, "
                     "at absolute brightness whatever the whites and the peak say)", kWhat[g.calibMode]);
 }
 
@@ -837,8 +841,8 @@ void hdrOutputSdrProbe(IDXGISwapChain* swapChain, ID3D11DeviceContext* context) 
         const bool on = calibrationModeOf(cfg) == 3;
         if (on != s.on) {
             s.on = on;
-            Log::get().note("hdr probe: %s with HDR output off (advanced.hdr_calibration%s)", on ? "on" : "off",
-                            on ? " = probe: the centre box of the game's SDR picture, logged every second" : "");
+            Log::get().note("hdr probe: %s with HDR output off (advanced.hdr_probe, or hdr_calibration = probe)%s", on ? "on" : "off",
+                            on ? ": the centre box of the game's SDR picture, logged every second" : "");
             if (!on) releaseSdrProbe();
         }
     }
@@ -1662,8 +1666,30 @@ void hdrOutputStartup() {
         Log::get().note("hdr: advanced.hdr_widen \"%s\": only those candidates are widened "
                         "(mask 0x%llX); the rest stay 8-bit", widen.c_str(), g.widenMask);
     if (g.on && g.widenMode == rules::WidenMode::Auto) {
+        // The game's saved window size and Supersampling: a folder scan and small reads, here at startup, off the render thread.
+        float hmd = 0.0f, ssaa = 0.0f;
+        uint32_t displayW = 0, displayH = 0;
+        deviceHookPanelSettings(&hmd, &ssaa, &displayW, &displayH);
         std::lock_guard<std::mutex> lock(g_wideMutex);
         loadToneShapes();
+        hdrrules::TextureShape like;
+        like.bindFlags = 0x28;  // render target | shader resource: the tone target's every learned shape
+        like.mipLevels = 1;
+        if (g_toneShapeCount) {
+            like = g_toneShapes[0];
+        }
+        if (hdrrules::predictToneShape(displayW, displayH, ssaa, like, &g_predictedTone)) {
+            bool known = false;
+            for (unsigned i = 0; i < g_toneShapeCount && i < hdrrules::kWidenRecentShapes; ++i) known = known || g_toneShapes[i] == g_predictedTone;
+            Log::get().note("hdr: widening: the tone target is predicted at %ux%u (the game's saved window %ux%u x Supersampling %.3f)%s",
+                            g_predictedTone.width, g_predictedTone.height, displayW, displayH, ssaa,
+                            known ? ", a shape already widened" : ": not among the shapes widened, so textures of it are widened too, and "
+                                                                  "the tone target is wide from the start");
+        } else {
+            g_predictedTone = hdrrules::TextureShape{};
+            Log::get().note("hdr: widening: no predicted tone-target shape (the game's saved window %ux%u, Supersampling %.3f); only "
+                            "learned shapes are widened", displayW, displayH, ssaa);
+        }
         if (g_toneShapeCount)
             Log::get().note("hdr: widening: %u learned tone-target shape(s), the latest %ux%u bind 0x%X; "
                             "only textures of those shapes are created 16-bit float",
@@ -1789,8 +1815,12 @@ bool hdrOutputWidenTexture(const D3D11_TEXTURE2D_DESC& asked, D3D11_TEXTURE2D_DE
         if (!selected) why = "left 8-bit by advanced.hdr_widen";
     } else if (g.widenMode == rules::WidenMode::Auto) {
         std::lock_guard<std::mutex> lock(g_wideMutex);
-        selected = rules::widenInAuto(g_toneShapes, g_toneShapeCount, shapeOf(asked), g_toneLearning);
+        const hdrrules::TextureShape shape = shapeOf(asked);
+        selected = rules::widenInAuto(g_toneShapes, g_toneShapeCount, shape, g_toneLearning);
+        const bool predicted = !selected && g_predictedTone.width != 0 && shape == g_predictedTone;
+        selected = selected || predicted;
         why = !selected ? "left 8-bit, not a learned tone-target shape"
+              : predicted ? "created wide, the predicted tone-target shape (window x Supersampling)"
               : g_toneLearning ? "created wide (learning the tone target: every candidate widens)"
                                : "created wide, a learned tone-target shape";
     }
@@ -2113,6 +2143,9 @@ void noteToneDraw(ID3D11DeviceContext* ctx) {
             }
         }
         g_lastToneShape = shape;
+        // The launch's prediction has done its work at the first tone draw: from here the learned shapes (and the learning a resize or a
+        // Supersampling change starts) decide, so a stale prediction never widens a size the game has since moved away from.
+        g_predictedTone = hdrrules::TextureShape{};
         // One line per target (size, format) the tone shader is seen drawing into, not one per change between two of them.
         static uint32_t seen[16][3] = {};
         static unsigned seenCount = 0;
