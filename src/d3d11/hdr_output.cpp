@@ -104,7 +104,7 @@ struct State {
     bool huePreserve = true;     // advanced.hdr_highlights: hue (default since 2026-11-16) | channel
     bool knee = true;            // advanced.hdr_rolloff: knee (default since 2026-11-29) | renodx | display
     bool displayMap = false;
-    int release = 1;             // advanced.hdr_release: 0 midgrey (RenoDX's), 1 late (60% of SDR white, the default), 2 scene (no curve), 3 auto
+    int release = 3;             // advanced.hdr_release: 0 midgrey (RenoDX's), 1 late (60% of SDR white), 2 scene (no curve), 3 auto (the default)
     hdrrules::AutoRelease autoRel;   // release = 3: fitted to the display's headroom (applyAutoRelease); not fitted, 60% white is used
     bool uiFollowsScene = true;  // advanced.hdr_ui_nits unset or auto (2026-12-01): UI white is scene white; no F8 row    // advanced.hdr_release: midgrey (RenoDX's, default) | late (60% of SDR white)     // advanced.hdr_rolloff = display: DXMT maps the content to the display (hdrrules::displayMapPeakNits)
     int metaSent = -1;           // the HDR10 metadata's peak last given to the swapchain: -1 not yet, 0 none
@@ -147,7 +147,7 @@ struct State {
         uint64_t lastMs = 0;
         float scene = 0.0f, sdrWhite = 0.0f, displayPeak = 0.0f, contentPeak = 0.0f;
         bool mapped = false;
-        int release = 1;   // as g.release
+        int release = 3;   // as g.release
     } probe;
     // advanced.hdr_scene_log (2026-12-02): the tone shader's brightest scene light and how many pixels pass 10, 30, 100, 300, 1000
     // and 3000 x mid grey (hdr_output_shaders.h edvrSceneMax), read once a second, logged every 30 s with the place.
@@ -689,7 +689,7 @@ bool uiWhiteFollowsScene(const Config& cfg) {
 // curve's inflection) or scene (2026-12-02: no curve at all, the scene's light in proportion, anchored so mid grey is SDR's mid grey,
 // the game's grading left out). Anything else reads as late.
 int releaseOf(const Config& cfg) {
-    const std::string v = cfg.getString("advanced.hdr_release", "late");
+    const std::string v = cfg.getString("advanced.hdr_release", "auto");   // auto the default since 2026-12-02 (late before)
     return _stricmp(v.c_str(), "midgrey") == 0 ? 0 : _stricmp(v.c_str(), "scene") == 0 ? 2 : _stricmp(v.c_str(), "auto") == 0 ? 3 : 1;
 }
 const char* releaseName(int r) { return r == 0 ? "mid grey" : r == 2 ? "scene light (no curve)" : r == 3 ? "auto (the display's headroom)" : "60% white"; }
