@@ -3265,7 +3265,9 @@ void buildContent(MenuContent& c) {
                             " to " + d.hi + ". The height always follows it at 16:9.  ";
                 } else if (d.kind == MenuKind::Number && d.lo[0] && d.hi[0]) {
                     body += std::string("Range ") + d.lo + " to " + d.hi + (d.unit[0] ? std::string(" ") + d.unit : std::string()) + ".  ";
-                } else if (d.kind == MenuKind::Choice) {
+                } else if (d.kind == MenuKind::Choice && !twoChoiceSwitch(d, nullptr, nullptr)) {
+                    // A row drawn as a switch (twoChoiceSwitch) lists no choices: on and off are the switch itself (2026-12-02: Haze said
+                    // "Choices: Game, Off" beside a switch).
                     std::string list;
                     for (const ChoiceItem& ch : choicesOf(d)) {
                         if (!list.empty()) list += ", ";
@@ -3274,7 +3276,10 @@ void buildContent(MenuContent& c) {
                     if (!list.empty()) body += "Choices: " + list + ".  ";
                 }
                 if (!openxrScaleRow) {
-                    body += std::string("Shipped ") + displayValue(d, d.shipped) + ".  " +
+                    std::string switchOn;
+                    const bool asSwitch = twoChoiceSwitch(d, &switchOn, nullptr);
+                    const std::string shippedText = asSwitch ? (_stricmp(d.shipped, switchOn.c_str()) == 0 ? "on" : "off") : displayValue(d, d.shipped);
+                    body += std::string("Shipped ") + shippedText + ".  " +
                             (d.applies == 1   ? "Applies at once."
                              : d.applies == 2 ? "Takes effect at the next launch."
                                               : "When it applies is not documented.");
