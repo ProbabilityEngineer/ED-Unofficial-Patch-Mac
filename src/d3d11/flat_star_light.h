@@ -59,6 +59,9 @@ struct StarLightHazeRestore {
     ID3D11Buffer* ps = nullptr;   // held references to put back at VS and PS b1
     ID3D11Buffer* vs = nullptr;
 };
+// TEMPORARY (diag.dust_hunt, 2026-12-02): the ring dust's light row made pure red on its two draws, to tell whether the dust seen
+// through an outpost's windows is that draw. Set by the dust hunt (concourse_pane.cpp).
+extern std::atomic<bool> g_dustRedTest;
 void starLightHazeBind(ID3D11DeviceContext* ctx, uint64_t vs, uint64_t ps, StarLightHazeRestore* r);
 void starLightHazeRestore(ID3D11DeviceContext* ctx, StarLightHazeRestore* r);
 class StarLightHazeScope {

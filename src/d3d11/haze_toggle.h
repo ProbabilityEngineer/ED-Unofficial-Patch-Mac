@@ -15,6 +15,7 @@ constexpr uint64_t kLightConesPs = 0x2519C9050946D545ull;   // additive, depth-t
 constexpr uint32_t kHazeOff = 1u << 0;
 constexpr uint32_t kConesOff = 1u << 1;
 constexpr uint32_t kCount = 1u << 2;
+constexpr uint32_t kHunt = 1u << 3;   // TEMPORARY (diag.dust_hunt, 2026-12-02): the dust hunt's halving (concourse_pane.cpp)
 
 constexpr uint32_t bitsOf(bool hazeOn, bool conesOn, bool count) noexcept {
     return (hazeOn ? 0u : kHazeOff) | (conesOn ? 0u : kConesOff) | (count ? kCount : 0u);

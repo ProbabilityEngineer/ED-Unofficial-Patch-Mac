@@ -10,6 +10,7 @@
 #include <cstring>
 #include <mutex>
 #include <string>
+#include <unordered_set>
 #include <vector>
 
 #include "../common/config.h"
@@ -22,6 +23,7 @@
 #include "concourse_vr_bake_core.h"   // TEMPORARY (the VR bake): the capture shader's inverse and its limits
 #include "depth_probe.h"              // TEMPORARY (the VR bake): each eye's scene depth, and a draw's eye by its depth view
 #include "exposure_fix.h"
+#include "flat_star_light.h"           // TEMPORARY (diag.dust_hunt): g_dustRedTest
 #include "flat_compute_readback.h"
 #include "haze_toggle.h"
 #include "journal_watch.h"
@@ -2305,6 +2307,146 @@ std::atomic<uint64_t> g_hazeSeen[2] = {}, g_hazeLeft[2] = {};
 
 // Whether this draw is one of the two and its row is off. On the immediate context the binding shadow names the pixel shader with no COM call; any other
 // context is asked, as the cull asks it.
+// ---- TEMPORARY (diag.dust_hunt, 2026-12-02): what draws the dust seen through an asteroid-field outpost's windows ----
+// One visit answers it. First the ring dust's light is made pure red (flat_star_light.h g_dustRedTest): Ctrl+F9 if the dust outside went red
+// (it is the ring dust's draw, and its brown is its own colour), Ctrl+F11 if not. Not red: a halving search over the blended draws' pixel
+// shaders (the dust is drawn blended; the scene's opaque draws and the tone pass are never hidden): half are left out, Ctrl+F9 if the dust
+// went with them, Ctrl+F11 if it is still there, about 7 steps; then the one found alone is left out to confirm. Ctrl+F12 starts the search
+// over (from any point). Each step is logged ("dust hunt"). The draw thread is the frame thread here (the immediate context only).
+namespace hunt {
+enum class Phase { Off, Red, Idle, Collect, Step, Done };
+Phase g_phase = Phase::Off;
+Hotkey g_keyYes, g_keyNo, g_keyRestart;
+bool g_keysMade = false;
+unsigned g_collectFrames = 0;
+std::vector<std::pair<uint64_t, uint64_t>> g_cand;   // (ps, a vs it was drawn with), in the order first drawn
+std::unordered_set<uint64_t> g_candSet, g_hidden;    // by pixel shader
+size_t g_lo = 0, g_hi = 0;
+unsigned g_step = 0;
+
+bool blendsNow(ID3D11DeviceContext* ctx) noexcept {
+    ID3D11BlendState* bs = nullptr;
+    FLOAT factor[4];
+    UINT mask = 0;
+    ctx->OMGetBlendState(&bs, factor, &mask);
+    if (!bs) return false;
+    D3D11_BLEND_DESC d{};
+    bs->GetDesc(&d);
+    bs->Release();
+    return d.RenderTarget[0].BlendEnable != FALSE;
+}
+
+void hide() {
+    g_hidden.clear();
+    if (g_phase == Phase::Done) {
+        g_hidden.insert(g_cand[g_lo].first);
+        return;
+    }
+    const size_t mid = (g_lo + g_hi) / 2;
+    for (size_t i = g_lo; i < mid; ++i) g_hidden.insert(g_cand[i].first);
+    Log::get().note("dust hunt: step %u: %zu of the %zu left are hidden (candidates %zu..%zu). Is the dust outside gone? Ctrl+F9 gone, Ctrl+F11 still there",
+                    g_step, mid - g_lo, g_hi - g_lo, g_lo, mid - 1);
+}
+
+void startCollect() {
+    edvr::g_dustRedTest.store(false, std::memory_order_relaxed);
+    g_phase = Phase::Collect;
+    g_collectFrames = 0;
+    g_cand.clear();
+    g_candSet.clear();
+    g_hidden.clear();
+    g_step = 0;
+    Log::get().note("dust hunt: the search starts: collecting the blended draws for 3 frames (keep the dust in view)");
+}
+
+// The frame thread, once a frame (concoursePaneTick). on: diag.dust_hunt.
+void frame(bool on) {
+    if (!on) {
+        if (g_phase != Phase::Off) Log::get().note("dust hunt: off; nothing hidden, the dust's light as the game's");
+        g_phase = Phase::Off;
+        g_hidden.clear();
+        edvr::g_dustRedTest.store(false, std::memory_order_relaxed);
+        return;
+    }
+    if (!g_keysMade) {
+        g_keysMade = true;
+        g_keyYes.setKey(VK_F9, kHotkeyCtrl);
+        g_keyNo.setKey(VK_F11, kHotkeyCtrl);
+        g_keyRestart.setKey(VK_F12, kHotkeyCtrl);
+    }
+    const bool yes = g_keyYes.pressed(), no = g_keyNo.pressed(), restart = g_keyRestart.pressed();
+    if (g_phase == Phase::Off) {
+        g_phase = Phase::Red;
+        edvr::g_dustRedTest.store(true, std::memory_order_relaxed);
+        Log::get().note("dust hunt: on: the ring dust's light is pure red now (Star light colour must not be 0). Did the dust outside go red? "
+                        "Ctrl+F9 red, Ctrl+F11 not red");
+        return;
+    }
+    if (restart) { startCollect(); return; }
+    if (g_phase == Phase::Red) {
+        if (!yes && !no) return;
+        edvr::g_dustRedTest.store(false, std::memory_order_relaxed);
+        if (yes) {
+            g_phase = Phase::Idle;
+            Log::get().note("dust hunt: RESULT: the dust went red: it is the ring dust's draw (volume 203DF517/EEAAC839 or ribbon B12F7A61/42AC0CAC), "
+                            "which Star light colour tints; its brown is its own colour. Ctrl+F12 searches anyway");
+        } else {
+            Log::get().note("dust hunt: the dust did not go red: it is another draw");
+            startCollect();
+        }
+        return;
+    }
+    if (g_phase == Phase::Idle) return;
+    if (g_phase == Phase::Collect) {
+        if (++g_collectFrames < 3) return;
+        if (g_cand.size() < 2) {
+            Log::get().note("dust hunt: only %zu blended pixel shader(s) drawn; collecting again", g_cand.size());
+            startCollect();
+            return;
+        }
+        Log::get().note("dust hunt: %zu blended pixel shaders (about %u steps)", g_cand.size(),
+                        static_cast<unsigned>(std::ceil(std::log2(static_cast<double>(g_cand.size())))));
+        g_phase = Phase::Step;
+        g_lo = 0;
+        g_hi = g_cand.size();
+        g_step = 1;
+        hide();
+        return;
+    }
+    if (!yes && !no) return;
+    if (g_phase == Phase::Done) {
+        Log::get().note("dust hunt: confirmation: with only ps %016llX (vs %016llX) hidden the dust is %s", static_cast<unsigned long long>(g_cand[g_lo].first),
+                        static_cast<unsigned long long>(g_cand[g_lo].second), yes ? "GONE" : "still there");
+        return;
+    }
+    const size_t mid = (g_lo + g_hi) / 2;
+    Log::get().note("dust hunt: step %u answer: %s", g_step, yes ? "gone (among the hidden)" : "still there (among the shown)");
+    if (yes) g_hi = mid; else g_lo = mid;
+    ++g_step;
+    if (g_hi - g_lo <= 1) {
+        g_phase = Phase::Done;
+        Log::get().note("dust hunt: RESULT: ps %016llX (drawn with vs %016llX); it alone is hidden now: Ctrl+F9 if the dust is gone, Ctrl+F11 if not",
+                        static_cast<unsigned long long>(g_cand[g_lo].first), static_cast<unsigned long long>(g_cand[g_lo].second));
+    }
+    hide();
+}
+
+// A draw on the immediate context: collected, or left out. True: not issued.
+bool draw(ID3D11DeviceContext* ctx) noexcept {
+    if (g_phase != Phase::Collect && g_phase != Phase::Step && g_phase != Phase::Done) return false;
+    const uint64_t ps = bindingShaderHash(BindSlot::Ps);
+    if (ps == 0) return false;
+    if (g_phase == Phase::Collect) {
+        if (!g_candSet.count(ps) && blendsNow(ctx)) {
+            g_candSet.insert(ps);
+            g_cand.emplace_back(ps, bindingShaderHash(BindSlot::Vs));
+        }
+        return false;
+    }
+    return g_hidden.count(ps) != 0;
+}
+}  // namespace hunt
+
 bool hazeLeavesOut(ID3D11DeviceContext* ctx, uint32_t bits) noexcept {
     const bool followed = ctx == g_immediate.load(std::memory_order_relaxed);
     const int effect = haze::effectOf(followed ? bindingShaderHash(BindSlot::Ps) : pixelShaderHash(ctx));
@@ -2320,6 +2462,10 @@ void ConcoursePaneScope::begin(ID3D11DeviceContext* ctx, UINT indexCount, UINT s
     // else is armed, needs none of the cold members (the destructor and the accessors read only flags_, family_ and withheld_, set by the constructor).
     const uint32_t haze = detail::g_hazeBits.load(std::memory_order_relaxed);
     if (haze != 0 && ctx && hazeLeavesOut(ctx, haze)) {
+        withheld_ = true;
+        return;
+    }
+    if ((haze & haze::kHunt) != 0 && ctx && ctx == g_immediate.load(std::memory_order_relaxed) && hunt::draw(ctx)) {   // TEMPORARY (diag.dust_hunt)
         withheld_ = true;
         return;
     }
@@ -3279,7 +3425,7 @@ uint32_t g_hazeBitsSeen = 0xFFFFFFFFu;
 void pollHaze() noexcept {
     const bool hazeOn = Config::get().getBool("visual.haze", true), conesOn = Config::get().getBool("visual.light_cones", true);
     const bool count = Config::get().getBool("advanced.haze_count", false);
-    const uint32_t bits = haze::bitsOf(hazeOn, conesOn, count);
+    const uint32_t bits = haze::bitsOf(hazeOn, conesOn, count) | (Config::get().getBool("diag.dust_hunt", false) ? haze::kHunt : 0u);
     detail::g_hazeBits.store(bits, std::memory_order_release);
     if (bits == g_hazeBitsSeen) return;
     g_hazeBitsSeen = bits;
@@ -4469,6 +4615,7 @@ void concoursePaneTick(ID3D11Device* device, uint32_t frame, uint64_t nowMs) noe
     if (device) updateGlowCb(device);   // after the device check: the buffer belongs to g_device
     const uint32_t prevFrame = g_frameNow.exchange(frame, std::memory_order_relaxed);
     pollConfig(nowMs);
+    hunt::frame((detail::g_hazeBits.load(std::memory_order_relaxed) & haze::kHunt) != 0);   // TEMPORARY (diag.dust_hunt)
     const JournalRawStatus raw = journalRawStatus();
     const bool known = journalOnFootKnown() || (runtimeFlatProfile() && raw.gameplay);
     g_social = cc::concourseSocialOnFoot(journalStatusFlags2(), known, raw.gameplay);

@@ -437,6 +437,9 @@ constexpr uint64_t kHazeVolumeVs = 0x203DF51758AADC4Dull, kHazeVolumePs = 0xEEAA
 constexpr uint64_t kHazeRibbonVs = 0xB12F7A618E1BDE98ull, kHazeRibbonPs = 0x42AC0CACC9CDF72Bull;
 constexpr unsigned kHazeRow = 293;
 bool g_inFlight = false;
+}  // namespace
+std::atomic<bool> g_dustRedTest{false};
+namespace {
 uint64_t g_hazeBound = 0, g_hazeSkipped = 0, g_hazeRefused = 0;
 ComPtr<ID3D11Buffer> g_hazeB1, g_hazeCopy;          // the game's b1 (watched), and the copy bound for the dust
 std::vector<uint8_t> g_hazeShadow;                   // b1's bytes at its last write
@@ -504,10 +507,18 @@ bool hazeBindCopy(ID3D11DeviceContext* ctx, ComPtr<ID3D11Buffer>& copy, StarLigh
 void starLightHazeBind(ID3D11DeviceContext* ctx, uint64_t vs, uint64_t ps, StarLightHazeRestore* r) {
     if (!(vs == kHazeVolumeVs && ps == kHazeVolumePs) && !(vs == kHazeRibbonVs && ps == kHazeRibbonPs)) return;
     hazeWatchB1(ctx);
-    if (!g_factorValid || g_strength <= 0) { ++g_hazeSkipped; return; }
+    const bool red = g_dustRedTest.load(std::memory_order_relaxed);
+    if (!red && (!g_factorValid || g_strength <= 0)) { ++g_hazeSkipped; return; }
     const float lp = std::fmax(g_factorLight[0], std::fmax(g_factorLight[1], g_factorLight[2]));
-    const bool bound = hazeBindCopy(ctx, g_hazeCopy, r, [lp](uint8_t* data) {
+    const bool bound = hazeBindCopy(ctx, g_hazeCopy, r, [lp, red](uint8_t* data) {
         float* v = reinterpret_cast<float*>(data + kHazeRow * 16u);
+        if (red) {   // TEMPORARY (diag.dust_hunt): pure red at the row's own brightness
+            float m = 0.f;
+            for (int k = 0; k < 3; ++k) if (std::isfinite(v[k])) m = std::fmax(m, std::fabs(v[k]));
+            v[0] = m > 0.f ? m : 1.f;
+            v[1] = v[2] = 0.f;
+            return true;
+        }
         bool ok = lp > 0.f;
         for (int k = 0; k < 3 && ok; ++k) ok = std::isfinite(v[k]) && v[k] > 0.f;
         const float vp = ok ? std::fmax(v[0], std::fmax(v[1], v[2])) : 0.f;
