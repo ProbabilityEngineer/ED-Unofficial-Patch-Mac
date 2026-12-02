@@ -64,10 +64,15 @@ struct StarLightHazeRestore {
     struct Lp { int stage = 0; UINT slot = 0, first = 0, num = 0; ID3D11Buffer* old = nullptr; };
     Lp lp[kLp];
     int lpCount = 0;
+    int srvSlot = -1;                         // a PS view blanked for the draw (the blank test), put back
+    ID3D11ShaderResourceView* srvOld = nullptr;
 };
 // TEMPORARY (diag.dust_hunt, 2026-12-02): the ring dust's light row made pure red on its two draws, to tell whether the dust seen
 // through an outpost's windows is that draw. Set by the dust hunt (concourse_pane.cpp).
 extern std::atomic<bool> g_dustRedTest;
+// TEMPORARY (2026-12-02): the pixel shader the dust hunt found and the user confirmed, handed to the light probe (flat_star_light.cpp lp):
+// the dust volume's own (94106BE6A6ADBF21): its views are blanked one at a time; any other: its light rows are probed. 0: none.
+extern std::atomic<uint64_t> g_dustTargetPs;
 void starLightHazeBind(ID3D11DeviceContext* ctx, uint64_t vs, uint64_t ps, StarLightHazeRestore* r);
 void starLightHazeRestore(ID3D11DeviceContext* ctx, StarLightHazeRestore* r);
 class StarLightHazeScope {
@@ -75,7 +80,7 @@ public:
     StarLightHazeScope(ID3D11DeviceContext* ctx, bool armed, uint64_t vs, uint64_t ps) : ctx_(ctx) {
         if (armed) starLightHazeBind(ctx, vs, ps, &restore_);
     }
-    ~StarLightHazeScope() { if (restore_.bound || restore_.lpCount > 0) starLightHazeRestore(ctx_, &restore_); }
+    ~StarLightHazeScope() { if (restore_.bound || restore_.lpCount > 0 || restore_.srvSlot >= 0) starLightHazeRestore(ctx_, &restore_); }
     StarLightHazeScope(const StarLightHazeScope&) = delete;
     StarLightHazeScope& operator=(const StarLightHazeScope&) = delete;
 private:

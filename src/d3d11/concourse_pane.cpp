@@ -2315,7 +2315,7 @@ std::atomic<uint64_t> g_hazeSeen[2] = {}, g_hazeLeft[2] = {};
 // if it is still there, Ctrl+F10 back a step; then the one found alone is left out to confirm. Ctrl+F12 starts the search over (from any
 // point). A held key answers once. Each step is logged with what it hides ("dust hunt"). The draw thread is the frame thread here.
 namespace hunt {
-enum class Phase { Off, Red, Idle, Collect, Step, Done };
+enum class Phase { Off, Red, Idle, Collect, Step, Done, Handed };
 Phase g_phase = Phase::Off;
 Hotkey g_keyYes, g_keyNo, g_keyRestart, g_keyBack;
 std::vector<std::pair<size_t, size_t>> g_history;   // (lo, hi) before each answer, for Ctrl+F10
@@ -2348,7 +2348,7 @@ void hide() {
             list += item;
         }
     }
-    Log::get().note("dust hunt: step %u: %zu of the %zu left are hidden (candidates %zu..%zu: ps %s%s). Is the dust outside gone? Ctrl+F9 gone, "
+    Log::get().note("dust hunt: step %u: %zu of the %zu left are hidden (candidates %zu..%zu: ps %s%s).  Is it gone? Ctrl+F9 gone, "
                     "Ctrl+F11 still there, Ctrl+F10 back", g_step, mid - g_lo, g_hi - g_lo, g_lo, mid - 1, list.c_str(), mid - g_lo > 8 ? " ..." : "");
 }
 
@@ -2371,6 +2371,7 @@ void frame(bool on) {
         g_phase = Phase::Off;
         g_hidden.clear();
         edvr::g_dustRedTest.store(false, std::memory_order_relaxed);
+        edvr::g_dustTargetPs.store(0, std::memory_order_relaxed);
         return;
     }
     if (!g_keysMade) {
@@ -2386,13 +2387,12 @@ void frame(bool on) {
         if (nowMs - g_lastAnswerMs < 600) yes = no = restart = back = false;   // a held or repeated key answers once
         else g_lastAnswerMs = nowMs;
     }
-    if (g_phase == Phase::Off) {
-        g_phase = Phase::Red;
-        edvr::g_dustRedTest.store(true, std::memory_order_relaxed);
-        Log::get().note("dust hunt: on: the ring dust's light is pure red now (Star light colour must not be 0). Did the dust outside go red? "
-                        "Ctrl+F9 red, Ctrl+F11 not red");
+    if (g_phase == Phase::Off) {   // the second visit (2026-12-02, the crazing): no red test, the search at once
+        Log::get().note("dust hunt: on: the search for the crazing (the untinted pattern in the dust)");
+        startCollect();
         return;
     }
+    if (g_phase == Phase::Handed) return;   // the light probe has the keys now (flat_star_light.cpp lp)
     if (restart) { startCollect(); return; }
     if (g_phase == Phase::Red) {
         if (!yes && !no) return;
@@ -2436,8 +2436,14 @@ void frame(bool on) {
     }
     if (!yes && !no) return;
     if (g_phase == Phase::Done) {
-        Log::get().note("dust hunt: confirmation: with only ps %016llX (vs %016llX) hidden the dust is %s", static_cast<unsigned long long>(g_cand[g_lo].first),
+        Log::get().note("dust hunt: confirmation: with only ps %016llX (vs %016llX) hidden it is %s", static_cast<unsigned long long>(g_cand[g_lo].first),
                         static_cast<unsigned long long>(g_cand[g_lo].second), yes ? "GONE" : "still there");
+        if (yes) {   // confirmed: hand the shader to the light probe, nothing hidden from here
+            g_phase = Phase::Handed;
+            g_hidden.clear();
+            edvr::g_dustTargetPs.store(g_cand[g_lo].first, std::memory_order_relaxed);
+            Log::get().note("dust hunt: handed ps %016llX to the light probe; nothing is hidden now", static_cast<unsigned long long>(g_cand[g_lo].first));
+        }
         return;
     }
     const size_t mid = (g_lo + g_hi) / 2;
@@ -2447,7 +2453,7 @@ void frame(bool on) {
     ++g_step;
     if (g_hi - g_lo <= 1) {
         g_phase = Phase::Done;
-        Log::get().note("dust hunt: RESULT: ps %016llX (drawn with vs %016llX); it alone is hidden now: Ctrl+F9 if the dust is gone, Ctrl+F11 if not",
+        Log::get().note("dust hunt: RESULT: ps %016llX (drawn with vs %016llX); it alone is hidden now: Ctrl+F9 if it is gone, Ctrl+F11 if not",
                         static_cast<unsigned long long>(g_cand[g_lo].first), static_cast<unsigned long long>(g_cand[g_lo].second));
     }
     hide();

@@ -20,6 +20,7 @@
 #include <cmath>
 #include <cstring>
 #include <iterator>
+#include <string>
 #include <vector>
 
 namespace edvr {
@@ -444,6 +445,7 @@ constexpr unsigned kHazeRow = 293;
 bool g_inFlight = false;
 }  // namespace
 std::atomic<bool> g_dustRedTest{false};
+std::atomic<uint64_t> g_dustTargetPs{0};
 namespace {
 uint64_t g_hazeBound = 0, g_hazeSkipped = 0, g_hazeRefused = 0;
 ComPtr<ID3D11Buffer> g_hazeB1, g_hazeCopy;          // the game's b1 (watched), and the copy bound for the dust
@@ -515,7 +517,13 @@ bool hazeBindCopy(ID3D11DeviceContext* ctx, ComPtr<ID3D11Buffer>& copy, StarLigh
 // the fix; within 0.6%, else within 3%) is a candidate. Probe: half of the candidates are made pure red on that draw only (copies bound for
 // the draw, the game's buffers put back after): Ctrl+F9 the dust went red, Ctrl+F11 it did not; halving to one. Ctrl+F12 scans again.
 namespace lp {
-constexpr uint64_t kPs = 0x94106BE6A6ADBF21ull;
+constexpr uint64_t kPs = 0x94106BE6A6ADBF21ull;   // the dust volume: the probe's target unless the hunt hands it another
+uint64_t g_ps = kPs;
+uint64_t g_handed = 0;           // the hunt's hand-over taken
+bool g_blank = false;            // the blank test: the target's PS views blanked one at a time (the hunt found the dust volume itself)
+std::vector<UINT> g_views;       // the PS view slots bound at its draw
+size_t g_view = 0;
+bool g_viewsNow = false;
 constexpr int kSlots = 14;
 struct Slot {
     ID3D11Buffer* src = nullptr;   // identity only (not held): the buffer bound when copied
@@ -528,7 +536,7 @@ struct Slot {
 Slot g_slot[2][kSlots];   // 0 VS, 1 PS
 struct Cand { int stage, slot; unsigned row; float v[4]; bool tight; };
 std::vector<Cand> g_cand;
-enum class Phase { Off, Scan, Probe, Done };
+enum class Phase { Off, Scan, Probe, Done, Blank };
 Phase g_phase = Phase::Off;
 bool g_on = false, g_copyNow = false;
 unsigned g_wait = 0, g_frame = 0;
@@ -646,6 +654,33 @@ bool isRed(size_t i) {
 // The dust volume's draw: copy its buffers for the scan, or bind the red copies for the probe.
 void lpDraw(ID3D11DeviceContext* ctx, StarLightHazeRestore* r) {
     ++lp::g_draws;
+    if (lp::g_blank) {
+        ID3D11ShaderResourceView* v[16] = {};
+        ctx->PSGetShaderResources(0, 16, v);
+        if (lp::g_viewsNow) {
+            lp::g_viewsNow = false;
+            lp::g_views.clear();
+            for (UINT i = 0; i < 16; ++i) if (v[i]) lp::g_views.push_back(i);
+            std::string list;
+            for (UINT i : lp::g_views) list += " t" + std::to_string(i);
+            Log::get().note("dust blank test: ps %016llX reads views%s; each is blanked in turn", static_cast<unsigned long long>(lp::g_ps),
+                            list.empty() ? " (none)" : list.c_str());
+            lp::g_view = 0;
+            lp::g_phase = lp::g_views.empty() ? lp::Phase::Done : lp::Phase::Blank;
+            if (!lp::g_views.empty())
+                Log::get().note("dust blank test: t%u blanked. Is the crazing gone? Ctrl+F9 gone, Ctrl+F11 still there", lp::g_views[0]);
+        }
+        if (lp::g_phase == lp::Phase::Blank && lp::g_view < lp::g_views.size() && r->srvSlot < 0) {
+            const UINT slot = lp::g_views[lp::g_view];
+            r->srvSlot = static_cast<int>(slot);
+            r->srvOld = v[slot];
+            v[slot] = nullptr;
+            ID3D11ShaderResourceView* none = nullptr;
+            ctx->PSSetShaderResources(slot, 1, &none);
+        }
+        for (UINT i = 0; i < 16; ++i) if (v[i]) v[i]->Release();
+        return;
+    }
     if (lp::g_copyNow) {
         lp::g_copyNow = false;
         lp::copySlots(ctx);
@@ -705,7 +740,21 @@ void lpDraw(ID3D11DeviceContext* ctx, StarLightHazeRestore* r) {
 // Once a frame (starLightFrameBoundary).
 void lpFrame(ID3D11DeviceContext* ctx) {
     using namespace lp;
+    const uint64_t handed = g_dustTargetPs.load(std::memory_order_relaxed);
+    if (handed != 0 && handed != g_handed) {   // the hunt's result: a new target, the run starts again on it
+        g_handed = handed;
+        g_ps = handed;
+        g_blank = handed == kPs;
+        g_phase = Phase::Off;
+        g_on = true;
+        Log::get().note(g_blank ? "dust light probe: the hunt found the dust volume itself (ps %016llX): the blank test runs on its views"
+                                : "dust light probe: the hunt found ps %016llX: its light rows are probed", static_cast<unsigned long long>(handed));
+    }
+    if (handed != 0) g_on = true;
     if (!g_on) {
+        g_handed = 0;
+        g_ps = kPs;
+        g_blank = false;
         if (g_phase != Phase::Off) Log::get().note("dust light probe: off");
         g_phase = Phase::Off;
         return;
@@ -717,11 +766,16 @@ void lpFrame(ID3D11DeviceContext* ctx) {
         g_restart.setKey(VK_F12, kHotkeyCtrl);
     }
     ++g_frame;
+    if (g_phase == Phase::Off && g_blank) {
+        g_phase = Phase::Scan;   // the views are read at its next draw (lpDraw)
+        g_viewsNow = true;
+        Log::get().note("dust blank test: waiting for ps %016llX to draw", static_cast<unsigned long long>(g_ps));
+    }
     if (g_phase == Phase::Off) {
         g_phase = Phase::Scan;
         g_copyNow = true;
         g_draws = 0;
-        Log::get().note("dust light probe: on: waiting for the dust volume (ps 94106BE6A6ADBF21) to draw (keep the dust in view; Star light colour above 0)");
+        Log::get().note("dust light probe: on: waiting for ps %016llX to draw (keep it in view; Star light colour above 0)", static_cast<unsigned long long>(g_ps));
     }
     if (g_wait > 0 && --g_wait == 0 && ctx) {
         readSlots(ctx);
@@ -747,8 +801,19 @@ void lpFrame(ID3D11DeviceContext* ctx) {
     }
     if (restart) {
         g_phase = Phase::Scan;
-        g_copyNow = true;
-        Log::get().note("dust light probe: scanning again");
+        if (g_blank) g_viewsNow = true; else g_copyNow = true;
+        Log::get().note("dust light probe: again from the start");
+        return;
+    }
+    if (g_blank) {
+        if (g_phase != Phase::Blank || (!yes && !no) || g_view >= g_views.size()) return;
+        Log::get().note("dust blank test: with t%u blanked the crazing is %s", g_views[g_view], yes ? "GONE" : "still there");
+        if (++g_view < g_views.size()) {
+            Log::get().note("dust blank test: t%u blanked. Is the crazing gone? Ctrl+F9 gone, Ctrl+F11 still there", g_views[g_view]);
+        } else {
+            g_phase = Phase::Done;
+            Log::get().note("dust blank test: done; every view tried (nothing blanked now)");
+        }
         return;
     }
     if (g_phase == Phase::Done) {
@@ -777,7 +842,10 @@ void lpFrame(ID3D11DeviceContext* ctx) {
 }  // namespace
 
 void starLightHazeBind(ID3D11DeviceContext* ctx, uint64_t vs, uint64_t ps, StarLightHazeRestore* r) {
-    if (ps == lp::kPs && lp::g_phase != lp::Phase::Off) { lpDraw(ctx, r); return; }   // TEMPORARY (diag.dust_light_probe)
+    if (ps == lp::g_ps && lp::g_phase != lp::Phase::Off) {   // TEMPORARY (diag.dust_light_probe, the hunt's hand-over)
+        lpDraw(ctx, r);
+        if (!lp::g_blank) return;   // the blank test keeps the tint: what it looks for shows against the tinted dust
+    }
     if (!(vs == kHazeVolumeVs && ps == kHazeVolumePs) && !(vs == kHazeRibbonVs && ps == kHazeRibbonPs) &&
         !(vs == kHazeFieldVs && ps == kHazeFieldPs)) return;
     hazeWatchB1(ctx);
@@ -832,6 +900,13 @@ void starLightHazeRestore(ID3D11DeviceContext* ctx, StarLightHazeRestore* r) {
         if (r->ps) r->ps->Release();
         if (r->vs) r->vs->Release();
         r->bound = false;
+    }
+    if (r->srvSlot >= 0) {   // TEMPORARY (the blank test)
+        const UINT slot = static_cast<UINT>(r->srvSlot);
+        ctx->PSSetShaderResources(slot, 1, &r->srvOld);
+        if (r->srvOld) r->srvOld->Release();
+        r->srvOld = nullptr;
+        r->srvSlot = -1;
     }
     if (r->lpCount > 0) {   // TEMPORARY (diag.dust_light_probe): the game's buffers, with their views, back
         ComPtr<ID3D11DeviceContext1> c1;
