@@ -3362,6 +3362,10 @@ void concoursePaneNoteShader(uint64_t hash, const void* bytecode, size_t len) no
 uint32_t concoursePaneSlotCount() noexcept { return g_listN.load(std::memory_order_relaxed); }
 bool concoursePaneTreating() noexcept { return g_treatNow.load(std::memory_order_relaxed); }
 
+bool concoursePaneHazeWithheld() noexcept {
+    return g_effectsNow.load(std::memory_order_relaxed) || g_washOffNow.load(std::memory_order_relaxed);
+}
+
 void concoursePaneSetFeed(const ConcoursePaneFeed& feed) noexcept {
     g_bayN.store(feed.bayN != 0 ? feed.bayN : cc::kBayIndexCount, std::memory_order_relaxed);
     g_radiusFed.store(feed.backdropRadiusM > 0.0f ? feed.backdropRadiusM : cc::kBackdropRadiusDefaultM, std::memory_order_relaxed);
