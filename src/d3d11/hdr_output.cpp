@@ -422,18 +422,21 @@ hdrrules::TextureShape shapeOf(const D3D11_TEXTURE2D_DESC& d) {
                                   d.SampleDesc.Count, d.ArraySize};
 }
 
-// Next to the settings file: edvr_hdr_tone_targets.txt.
-std::wstring toneShapePath() {
+// Next to the settings file: edup_hdr_tone_targets.txt. Read from the name it had before the ED-UP rename,
+// edvr_hdr_tone_targets.txt, while the new one does not exist yet, so an update does not relearn; always written
+// under the new name.
+std::wstring toneShapeDir() {
     std::wstring path = Config::get().path();
     const size_t slash = path.find_last_of(L"\\/");
-    path = slash == std::wstring::npos ? std::wstring() : path.substr(0, slash + 1);
-    return path + L"edvr_hdr_tone_targets.txt";
+    return slash == std::wstring::npos ? std::wstring() : path.substr(0, slash + 1);
 }
 
 void loadToneShapes() {
-    g_toneShapePath = toneShapePath();
+    const std::wstring dir = toneShapeDir();
+    g_toneShapePath = dir + L"edup_hdr_tone_targets.txt";
     g_toneShapeCount = 0;
     FILE* f = _wfopen(g_toneShapePath.c_str(), L"rb");
+    if (!f) f = _wfopen((dir + L"edvr_hdr_tone_targets.txt").c_str(), L"rb");
     if (f) {
         char line[256];
         while (std::fgets(line, sizeof line, f) && g_toneShapeCount < hdrrules::kMaxToneShapes) {
