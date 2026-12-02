@@ -435,6 +435,21 @@ void thePredictedToneShape() {
           "an unknown window or Supersampling predicts nothing");
 }
 
+void theLaunchDisplay() {
+    using W = rules::LaunchDisplayWhy;
+    W why = W::First;
+    check(rules::launchDisplayOutput(1, 0, 2, &why) == 1 && why == W::Window, "the window's display wins over Elite's saved monitor");
+    check(rules::launchDisplayOutput(-1, 1, 2, &why) == 1 && why == W::SavedMonitor, "no window yet: Elite's saved monitor");
+    check(rules::launchDisplayOutput(-1, 3, 2, &why) == 0 && why == W::First, "a saved monitor that is not connected: the first output");
+    check(rules::launchDisplayOutput(-1, -1, 1, &why) == 0 && why == W::First, "nothing known: the first output");
+    check(rules::launchDisplayOutput(5, -1, 2, &why) == 0 && why == W::First, "a window output out of range is not trusted");
+    const char xml[] = "<DisplayConfig>\r\n\t<ScreenWidth>1512</ScreenWidth>\r\n\t<FullScreen>2</FullScreen>\r\n\t<Monitor>1</Monitor>";
+    int v = -1;
+    check(rules::displaySettingsInt(xml, sizeof xml - 1, "<Monitor>", &v) && v == 1, "<Monitor> reads 1");
+    check(rules::displaySettingsInt(xml, sizeof xml - 1, "<FullScreen>", &v) && v == 2, "<FullScreen> reads 2");
+    check(!rules::displaySettingsInt(xml, sizeof xml - 1, "<Adapter>", &v), "an absent tag reads nothing");
+}
+
 void theDxmtEetfModel() {
     namespace r = edvr::hdrrules;
     check(std::fabs(r::nitsFromPq(r::pqFromNits(203.0f)) - 203.0f) < 0.05f, "PQ round-trips");
@@ -515,6 +530,7 @@ int main(int argc, char** argv) {
     theLearnedToneTarget();
     shaderIdentities();
     thePredictedToneShape();
+    theLaunchDisplay();
     theDxmtEetfModel();
 #ifdef _WIN32
     hdr_shader_tests::run(check, hardware);
