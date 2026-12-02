@@ -13,7 +13,8 @@
 // functions do not decide.
 #pragma once
 
-#include <cmath>   // dxmtShownNits: PQ
+#include <cmath>
+#include <cstring>   // dxmtShownNits: PQ
 
 namespace edvr {
 namespace hdrrules {
@@ -295,6 +296,41 @@ inline bool predictToneShape(unsigned windowW, unsigned windowH, float supersamp
     if (s.width == 0 || s.height == 0) return false;
     *out = s;
     return true;
+}
+
+// The display the HDR gate reads at launch (2026-12-02). The system's main display may be SDR and another HDR, or the reverse: the
+// gate must read the one the game shows on. Under DXMT every DXGI output is one monitor with its own EDR state (dxgi_output.cpp:
+// PQ BT.2020 when macOS gives it headroom). In order: the output the game's window is on, when the window exists at attach; else
+// Elite's saved <Monitor> (DisplaySettings.xml, an output index: the one it opens borderless or fullscreen on); else the first.
+// -1 is unknown for either input. why: 1 the window, 2 Elite's saved monitor, 3 the first output.
+enum class LaunchDisplayWhy { Window = 1, SavedMonitor = 2, First = 3 };
+inline int launchDisplayOutput(int windowOutput, int savedMonitor, int outputCount, LaunchDisplayWhy* why) {
+    LaunchDisplayWhy w = LaunchDisplayWhy::First;
+    int index = 0;
+    if (windowOutput >= 0 && windowOutput < outputCount) {
+        w = LaunchDisplayWhy::Window;
+        index = windowOutput;
+    } else if (savedMonitor >= 0 && savedMonitor < outputCount) {
+        w = LaunchDisplayWhy::SavedMonitor;
+        index = savedMonitor;
+    }
+    if (why) *why = w;
+    return index;
+}
+
+// A small whole number from DisplaySettings.xml's text, as <Tag>N</Tag>. False when the tag is absent or holds no digits.
+inline bool displaySettingsInt(const char* text, size_t n, const char* tag, int* out) {
+    if (!text || !tag || !out) return false;
+    const size_t len = std::strlen(tag);
+    for (size_t i = 0; i + len < n; ++i) {
+        if (std::memcmp(text + i, tag, len) != 0) continue;
+        int v = 0, digits = 0;
+        for (size_t j = i + len; j < n && digits < 6 && text[j] >= '0' && text[j] <= '9'; ++j, ++digits) v = v * 10 + (text[j] - '0');
+        if (!digits) return false;
+        *out = v;
+        return true;
+    }
+    return false;
 }
 
 // Whether a candidate (one rules::widens admits) is widened in Auto mode.
