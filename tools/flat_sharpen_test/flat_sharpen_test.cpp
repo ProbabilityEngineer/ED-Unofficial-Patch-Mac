@@ -493,7 +493,7 @@ void panelTable(const std::string& root, const std::string& gen) {
         check(same, "the Performance tab has the flat page's ten rows in their order (HUD Anti-Aliasing directly under UI quality, "
                     "Window 3D distance directly under Optimized stations, Skip closed rooms under that, Fast login, then the two frame-rate readout rows)");
     }
-    check(kFlatVisualRowCount == 14 && std::strcmp(kFlatVisualRows[0].section, "visual") == 0 && std::strcmp(kFlatVisualRows[0].key, "intro_video") == 0 &&
+    check(kFlatVisualRowCount == 15 && std::strcmp(kFlatVisualRows[0].section, "visual") == 0 && std::strcmp(kFlatVisualRows[0].key, "intro_video") == 0 &&
               std::strcmp(kFlatVisualRows[1].section, "visual") == 0 && std::strcmp(kFlatVisualRows[1].key, "star_glow") == 0 &&
               std::strcmp(kFlatVisualRows[2].section, "visual") == 0 && std::strcmp(kFlatVisualRows[2].key, "star_light_colour") == 0 &&
               std::strcmp(kFlatVisualRows[3].section, "visual") == 0 && std::strcmp(kFlatVisualRows[3].key, "cockpit_glass") == 0 &&
@@ -509,6 +509,8 @@ void panelTable(const std::string& root, const std::string& gen) {
               std::strcmp(kFlatVisualRows[11].section, "advanced") == 0 && std::strcmp(kFlatVisualRows[11].key, "hdr_release") == 0 &&
               std::strcmp(kFlatVisualRows[12].section, "advanced") == 0 && std::strcmp(kFlatVisualRows[12].key, "hdr_calibration") == 0 &&
               std::strcmp(kFlatVisualRows[13].section, "advanced") == 0 && std::strcmp(kFlatVisualRows[13].key, "hdr_probe") == 0 &&
+              std::strcmp(kFlatVisualRows[14].section, "advanced") == 0 && std::strcmp(kFlatVisualRows[14].key, "hdr_hud_peak") == 0 &&
+              flatProfileReadsKey("advanced.hdr_hud_peak") &&
               flatProfileReadsKey("advanced.hdr_scene_nits") && flatProfileReadsKey("advanced.hdr_release") && flatProfileReadsKey("advanced.hdr_calibration") &&
               flatProfileReadsKey("advanced.hdr_probe") && flatProfileReadsKey("advanced.hdr_probe_row") &&
               flatVisualHasRow("visual", "star_glow") && flatVisualHasRow("visual", "cockpit_glass") && flatVisualHasRow("visual", "cockpit_glass_dirt") &&
