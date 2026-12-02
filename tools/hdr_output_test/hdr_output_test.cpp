@@ -435,6 +435,26 @@ void thePredictedToneShape() {
           "an unknown window or Supersampling predicts nothing");
 }
 
+void theAutoRelease() {
+    namespace r = edvr::hdrrules;
+    const auto mac = r::autoRelease(2.667f), ext = r::autoRelease(1.577f), top = r::autoRelease(1.2f), low = r::autoRelease(8.0f);
+    check(mac.fitted && std::fabs(mac.yr - 0.67f) < 0.015f, "MacBook at headroom 2.67: released near 67% of white");
+    check(ext.fitted && std::fabs(ext.yr - 0.80f) < 0.015f, "the DisplayHDR 400 monitor at 1.58: near 80%");
+    check(top.fitted && top.yr > 0.85f && top.yr < 0.95f, "the MacBook at full brightness (1.2): about 89%");
+    check(low.fitted && low.yr < 0.5f && low.yr > r::kMidGreyOut, "more headroom releases earlier, never below mid grey");
+    const float X = r::kAutoLevelMidGreys * r::kMidGreyIn;
+    check(std::fabs(r::autoReleaseOut(mac, X) - 2.667f) < 0.01f, "the level (100 x mid grey) lands on the peak");
+    const float below = r::autoReleaseOut(mac, mac.xr * 0.999f), above = r::autoReleaseOut(mac, mac.xr * 1.001f);
+    check(std::fabs(above - below) < 0.002f, "no step at the release");
+    check(std::fabs(r::eliteCurveLogSlope(mac.xr) - mac.k) < 0.02, "the curve's slope at the release equals the power above it (no kink)");
+    check(std::fabs(r::autoReleaseOut(mac, 0.05f) - float(r::eliteCurveLinear(0.05))) < 1e-6f, "below the release it is SDR exactly");
+    float prev = 0.0f;
+    bool rising = true;
+    for (float x = 0.01f; x < 40.0f; x *= 1.05f) { const float v = r::autoReleaseOut(mac, x); rising = rising && v > prev; prev = v; }
+    check(rising, "it rises everywhere");
+    check(!r::autoRelease(1.0f).fitted && !r::autoRelease(std::nanf("")).fitted, "no headroom: not fitted (60% white is used)");
+}
+
 void theDxmtEetfModel() {
     namespace r = edvr::hdrrules;
     check(std::fabs(r::nitsFromPq(r::pqFromNits(203.0f)) - 203.0f) < 0.05f, "PQ round-trips");
@@ -515,6 +535,7 @@ int main(int argc, char** argv) {
     theLearnedToneTarget();
     shaderIdentities();
     thePredictedToneShape();
+    theAutoRelease();
     theDxmtEetfModel();
 #ifdef _WIN32
     hdr_shader_tests::run(check, hardware);

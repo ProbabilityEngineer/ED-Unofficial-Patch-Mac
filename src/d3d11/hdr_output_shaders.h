@@ -179,7 +179,9 @@ cbuffer           cb2 : register(b2) { float4 cb2[16]; };
 // EDVR's live nits (2026-11-16, hdr_output.cpp): x scene white, y UI white, z peak. EDVR binds it for its own shaders' draws only;
 // unbound it reads 0 and the nits macros fall back to the values compiled in.
 #ifdef EDVR_LIVE_NITS
-cbuffer edvrHdrNits : register(b13) { float4 edvrNits; };
+// edvrRelease (2026-12-02, advanced.hdr_release = auto): x the release in scene x, y its output, z the power above it (hdr_output_rules.h
+// autoRelease), set from the display's live headroom.
+cbuffer edvrHdrNits : register(b13) { float4 edvrNits; float4 edvrRelease; };
 // The scene-light measurement (advanced.hdr_scene_log, 2026-12-02): bound beside the tone target only while it is on (live flag 64).
 // [0] the brightest channel seen, x mid grey, as float bits (positive floats order as uints); [1..6] pixels above 10, 30, 100,
 // 300, 1000 and 3000 x mid grey. Only pixels above 10 x mid grey touch it.
@@ -290,6 +292,15 @@ float3 vanillaPlusAt(float3 x, float rx, float ry, float slope) {
 }
 float3 vanillaPlus(float3 x) { return vanillaPlusAt(x, INFLECTION_X, INFLECTION_Y, INFLECTION_SLOPE); }
 float3 vanillaPlusLate(float3 x) { return vanillaPlusAt(x, 0.450302, 0.6, 0.734137); }
+#ifdef EDVR_LIVE_NITS
+// advanced.hdr_release = auto: Elite's curve up to the release, then yr (x / xr)^k, which meets it with the same slope and reaches the
+// display's peak at 100 x mid grey. Per channel, as the curve is.
+float3 autoReleaseCurve(float3 x) {
+    const float3 vanilla = pow(max(eliteCurveNoClip(x), 0.0), 2.2);
+    const float3 power = edvrRelease.y * pow(max(x / max(edvrRelease.x, 1e-6), 1e-6), edvrRelease.z);
+    return x > edvrRelease.x ? power : vanilla;
+}
+#endif
 
 // RenoDX ApplyAnchoredCInfinityShoulder from common.hlsli: identity through the
 // anchor and its derivative, then approaching peak monotonically and concave
@@ -386,7 +397,9 @@ float4 m(float3 v0 : TEXCOORD1) : SV_Target {
         }
     }
     const bool sceneLight = (liveFlags & 32) != 0;
-    float3 y = sceneLight ? sceneLin * SCENE_GAIN : (liveFlags & 16) != 0 ? vanillaPlusLate(sceneLin) : vanillaPlus(sceneLin);
+    const bool autoRel = (liveFlags & 128) != 0;
+    float3 y = autoRel ? autoReleaseCurve(sceneLin)
+             : sceneLight ? sceneLin * SCENE_GAIN : (liveFlags & 16) != 0 ? vanillaPlusLate(sceneLin) : vanillaPlus(sceneLin);
 #else
     float3 y = vanillaPlus(sceneLin);
 #endif
@@ -403,6 +416,19 @@ float4 m(float3 v0 : TEXCOORD1) : SV_Target {
 #if HDR_TONE_GRADING || defined(EDVR_LIVE_NITS)
     if (doGrading)
         y = max(signPow(gameGrading(signPow(y, 1.0 / DISPLAY_GAMMA)), DISPLAY_GAMMA), 0.0);
+#endif
+#ifdef EDVR_LIVE_NITS
+    if (autoRel) {
+        // Auto already fits the display: its curve reaches the peak at the level it keeps. Above that only clipping is left, by the
+        // brightest channel (the hue kept) or per channel, as the highlights setting says. DXMT is told the display's own peak, so
+        // its mapping passes the picture through.
+        if (doHue) {
+            const float peakChannel = max(max(y.r, y.g), y.b);
+            y *= peakChannel > PEAK_RATIO ? PEAK_RATIO / peakChannel : 1.0;
+        } else {
+            y = min(y, PEAK_RATIO);
+        }
+    } else
 #endif
     if (doHue) {
         // Below ANCHOR the shoulder is the identity, so only highlights change.
@@ -683,7 +709,7 @@ inline constexpr char kHdrCalibrationCs[] = R"HLSL(
 RWTexture2D<float4> target : register(u0);
 // The probe's samples (advanced.hdr_calibration = probe): one float4 a pixel of the centre box, read back and logged.
 RWStructuredBuffer<float4> probeOut : register(u1);
-cbuffer calib : register(b0) { float4 c0; float4 c1; float4 c2; float4 c3; };
+cbuffer calib : register(b0) { float4 c0; float4 c1; float4 c2; float4 c3; float4 c4; };   // c4: the auto release (xr, yr, k)
 
 float pqEncode(float nits) {
     float y = saturate(nits / 10000.0);
@@ -700,6 +726,7 @@ float sdrCurveGamma(float x) {
 // rel: advanced.hdr_release, 0 mid grey, 1 late, 2 scene light (no curve: a line through 0 and mid grey).
 float extendedLinear(float x, int rel) {
     if (rel == 2) return max(x, 0.0) * (0.163979921774 / 0.119121851127);
+    if (rel == 3) return x > c4.x ? c4.y * pow(max(x / max(c4.x, 1e-6), 1e-6), c4.z) : pow(max(sdrCurveGamma(x), 0.0), 2.2);
     const bool late = rel == 1;
     const float vanilla = pow(sdrCurveGamma(x), 2.2);
     const float d = max(x - (late ? 0.450302 : 0.119121851127), 0.0);
@@ -720,7 +747,7 @@ float sceneFromExtended(float y, int rel) {
     return 0.5 * (lo + hi);
 }
 float sdrFromExtended(float y, int rel) {
-    if (rel != 2 && y <= (rel == 1 ? 0.59 : 0.16)) return y;   // below the release the two curves agree; scene light never does
+    if (rel != 2 && y <= (rel == 3 ? 0.98 * c4.y : rel == 1 ? 0.59 : 0.16)) return y;   // below the release the two curves agree; scene light never does
     return min(pow(sdrCurveGamma(sceneFromExtended(y, rel)), 2.2), 1.0);
 }
 static const float3x3 kTo2020 = float3x3(0.627403896, 0.329283038, 0.043313066,
@@ -855,7 +882,7 @@ void m(uint3 id : SV_DispatchThreadID) {
             // The game's own SDR curve, channel by channel, where ED-UP's HDR had replaced its top with a straight line: cutting each
             // channel off at white instead turned a green hologram's rim white, which real SDR does not (2026-12-01). The game's
             // colour grading (applied after either curve) is not undone.
-            const int rel = (int)(c1.w + 0.5);   // advanced.hdr_release: 0 midgrey, 1 late, 2 scene
+            const int rel = (int)(c1.w + 0.5);   // advanced.hdr_release: 0 midgrey, 1 late, 2 scene, 3 auto (fitted; c4)
             float3 sdr = float3(sdrFromExtended(x.r, rel), sdrFromExtended(x.g, rel), sdrFromExtended(x.b, rel)) * c0.w;
             if (c1.x > 0.5) sdr = mul(kTo2020, sdr);
             colour = float4(c1.x > 0.5 ? pqEncode3(sdr) : sdr / 80.0, hdr.a);

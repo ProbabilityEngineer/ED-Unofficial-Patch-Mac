@@ -103,7 +103,8 @@ struct State {
     bool huePreserve = true;     // advanced.hdr_highlights: hue (default since 2026-11-16) | channel
     bool knee = true;            // advanced.hdr_rolloff: knee (default since 2026-11-29) | renodx | display
     bool displayMap = false;
-    int release = 1;             // advanced.hdr_release: 0 midgrey (RenoDX's), 1 late (60% of SDR white, the default), 2 scene (no curve)
+    int release = 1;             // advanced.hdr_release: 0 midgrey (RenoDX's), 1 late (60% of SDR white, the default), 2 scene (no curve), 3 auto
+    hdrrules::AutoRelease autoRel;   // release = 3: fitted to the display's headroom (applyAutoRelease); not fitted, 60% white is used
     bool uiFollowsScene = true;  // advanced.hdr_ui_nits unset or auto (2026-12-01): UI white is scene white; no F8 row    // advanced.hdr_release: midgrey (RenoDX's, default) | late (60% of SDR white)     // advanced.hdr_rolloff = display: DXMT maps the content to the display (hdrrules::displayMapPeakNits)
     int metaSent = -1;           // the HDR10 metadata's peak last given to the swapchain: -1 not yet, 0 none
     float refWhiteSent = -1.0f;
@@ -590,8 +591,9 @@ NitsMacros nitsMacros() {
 // edvrNits.w: 1 + 2 x hue-preserving highlights + 4 x the game's grading + 8 x the knee roll-off + 16 x the late release + 32 x scene
 // light, no curve (hdr_output_shaders.h; 0 would mean "as compiled").
 float liveFlags() {
-    return 1.0f + (g.huePreserve ? 2.0f : 0.0f) + (g.grading ? 4.0f : 0.0f) + (g.knee ? 8.0f : 0.0f) + (g.release == 1 ? 16.0f : 0.0f) +
-           (g.release == 2 ? 32.0f : 0.0f) + (g.scene.on && g.scene.uav ? 64.0f : 0.0f);
+    const bool autoFitted = g.release == 3 && g.autoRel.fitted;
+    return 1.0f + (g.huePreserve ? 2.0f : 0.0f) + (g.grading ? 4.0f : 0.0f) + (g.knee ? 8.0f : 0.0f) +
+           (g.release == 1 || (g.release == 3 && !autoFitted) ? 16.0f : 0.0f) + (g.release == 2 ? 32.0f : 0.0f) + (autoFitted ? 128.0f : 0.0f) + (g.scene.on && g.scene.uav ? 64.0f : 0.0f);
 }
 
 // The scene-light buffer, made the first time advanced.hdr_scene_log is on. False (said once) when D3D refuses it.
@@ -687,9 +689,32 @@ bool uiWhiteFollowsScene(const Config& cfg) {
 // the game's grading left out). Anything else reads as late.
 int releaseOf(const Config& cfg) {
     const std::string v = cfg.getString("advanced.hdr_release", "late");
-    return _stricmp(v.c_str(), "midgrey") == 0 ? 0 : _stricmp(v.c_str(), "scene") == 0 ? 2 : 1;
+    return _stricmp(v.c_str(), "midgrey") == 0 ? 0 : _stricmp(v.c_str(), "scene") == 0 ? 2 : _stricmp(v.c_str(), "auto") == 0 ? 3 : 1;
 }
-const char* releaseName(int r) { return r == 0 ? "mid grey" : r == 2 ? "scene light (no curve)" : "60% white"; }
+const char* releaseName(int r) { return r == 0 ? "mid grey" : r == 2 ? "scene light (no curve)" : r == 3 ? "auto (the display's headroom)" : "60% white"; }
+
+// advanced.hdr_release = auto (2026-12-02): the peak becomes the display's own (100 x macOS's potential EDR headroom, or DXGI's
+// MaxLuminance without a reading), so DXMT, told that peak, passes the picture through; the release and the power above it are
+// fitted to peak / scene white (hdrrules::autoRelease). Any other choice leaves the nits as they are. Said when it moves by 1% of white.
+void applyAutoRelease(hdrrules::HdrNits* n, const hdrrules::EdrReading& r) {
+    if (g.release != 3) {
+        g.autoRel = hdrrules::AutoRelease{};
+        return;
+    }
+    const float peak = hdrrules::edrUsable(r) ? 100.0f * r.potential : g.displayPeak;
+    if (peak > 0.0f) n->peak = peak;
+    const hdrrules::AutoRelease prev = g.autoRel;
+    g.autoRel = (peak > 0.0f && n->scene > 0.0f) ? hdrrules::autoRelease(peak / n->scene) : hdrrules::AutoRelease{};
+    if (g.autoRel.fitted != prev.fitted || std::fabs(g.autoRel.yr - prev.yr) >= 0.01f) {
+        if (g.autoRel.fitted)
+            Log::get().note("hdr: highlights from auto: the display's headroom %.2f (peak %.0f / scene white %.0f nits): Elite's curve up to "
+                            "%.0f%% of white, then a power %.3f that reaches the peak at %.0f x mid grey",
+                            peak / n->scene, peak, n->scene, 100.0f * g.autoRel.yr, g.autoRel.k, hdrrules::kAutoLevelMidGreys);
+        else
+            Log::get().note("hdr: highlights from auto: no usable display headroom (peak %.0f, scene white %.0f nits): 60%% white is used",
+                            peak, n->scene);
+    }
+}
 
 // advanced.hdr_rolloff: knee unless it says renodx.
 bool rolloffKnee(const Config& cfg) { return _stricmp(cfg.getString("advanced.hdr_rolloff", "auto").c_str(), "renodx") != 0; }
@@ -703,7 +728,7 @@ bool rolloffDisplay(const Config& cfg) {
 // Upload g.nits and the switches to the live buffer (a no-op before it exists).
 void uploadNits(ID3D11DeviceContext* context) {
     if (!g.nitsCb || !context) return;
-    const float v[4] = {g.nits.scene, g.nits.ui, g.nits.peak, liveFlags()};
+    const float v[8] = {g.nits.scene, g.nits.ui, g.nits.peak, liveFlags(), g.autoRel.xr, g.autoRel.yr, g.autoRel.k, 0.0f};
     context->UpdateSubresource(g.nitsCb, 0, nullptr, v, 0, 0);
 }
 
@@ -758,7 +783,7 @@ bool ensureCalibration() {
     const HRESULT hr = g.device->CreateComputeShader(cs->GetBufferPointer(), cs->GetBufferSize(), nullptr, &g.calibCs);
     cs->Release();
     D3D11_BUFFER_DESC bd = {};
-    bd.ByteWidth = 64;
+    bd.ByteWidth = 80;   // c0..c4 (c4: the auto release)
     bd.Usage = D3D11_USAGE_DEFAULT;
     bd.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
     if (FAILED(hr) || FAILED(g.device->CreateBuffer(&bd, nullptr, &g.calibCb))) {
@@ -1106,11 +1131,13 @@ void drawCalibration(ID3D11DeviceContext* context) {
         r.potential = g_edrPotential.load(std::memory_order_relaxed);
         if (hdrrules::edrUsable(r)) sdrWhite = hdrrules::edrSdrWhiteNits(r);
     }
-    const float undo = !g.knee ? 0.0f : g.huePreserve ? 1.0f : 2.0f;   // the SDR side undoes ED-UP's knee (hdr_output_shaders.h)
-    const float v[16] = {float(g.calibMode), g.nits.scene, g.nits.ui, sdrWhite, g.effectivePq ? 1.0f : 0.0f, g.nits.peak, undo,
-                         float(g.release),
+    const float undo = !g.knee || (g.release == 3 && g.autoRel.fitted) ? 0.0f : g.huePreserve ? 1.0f : 2.0f;   // auto: no knee   // the SDR side undoes ED-UP's knee (hdr_output_shaders.h)
+    const int rel = g.release == 3 && !g.autoRel.fitted ? 1 : g.release;   // auto not fitted runs as 60% white
+    const float v[20] = {float(g.calibMode), g.nits.scene, g.nits.ui, sdrWhite, g.effectivePq ? 1.0f : 0.0f, g.nits.peak, undo,
+                         float(rel),
                          x0, y0, w, h,
-                         float(side), margin, thick, 0.0f};
+                         float(side), margin, thick, 0.0f,
+                         g.autoRel.xr, g.autoRel.yr, g.autoRel.k, 0.0f};
     context->UpdateSubresource(g.calibCb, 0, nullptr, v, 0, 0);
 
     ID3D11RenderTargetView* oldRtv[D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT] = {};
@@ -1149,7 +1176,7 @@ void drawCalibration(ID3D11DeviceContext* context) {
         g.probe.displayPeak = potential > 1.0f ? 100.0f * potential : g.nits.peak;
         g.probe.contentPeak = float(g.metaSent > 0 ? g.metaSent : 0);
         g.probe.mapped = g.metaSent > 0;
-        g.probe.release = g.release;
+        g.probe.release = g.release == 3 && !g.autoRel.fitted ? 1 : g.release;
     }
     for (auto* rtv : oldRtv) if (rtv) rtv->Release();
     if (oldDsv) oldDsv->Release();
@@ -1215,6 +1242,7 @@ void refreshSettings(ID3D11DeviceContext* context) {
     g.baseNits = hdrrules::resolveNits(scene, ui, peak, g.displayPeak);
     g.nits = hdrrules::applyAutoNits(g.baseNits, autoScene, autoUi, g.autoPeak, g.edr);
     if (displayMap) g.nits.peak = hdrrules::displayMapPeakNits(peak, g.nits.scene);
+    applyAutoRelease(&g.nits, g.edr);
     if (uiFollows) g.nits.ui = g.nits.scene;
     if (autoScene || autoUi || g.autoPeak) {
         hdrrules::EdrReading probe;
@@ -1285,6 +1313,7 @@ void refreshAutoWhite(ID3D11DeviceContext* context) {
     }
     hdrrules::HdrNits next = hdrrules::applyAutoNits(g.baseNits, g.autoScene, g.autoUi, g.autoPeak, r);
     if (g.displayMap) next.peak = hdrrules::displayMapPeakNits(g.cfgPeak, next.scene);
+    applyAutoRelease(&next, r);
     if (g.uiFollowsScene) next.ui = next.scene;
     if (next.scene == g.nits.scene && next.ui == g.nits.ui && next.peak == g.nits.peak) return;
     const bool peakMoved = std::fabs(next.peak - g.nits.peak) > 0.01f * g.nits.peak;
@@ -2045,6 +2074,11 @@ void hdrOutputAttach(ID3D11Device* device) {
                             r.reference);
     }
     if (g.displayMap) g.nits.peak = hdrrules::displayMapPeakNits(g.cfgPeak, g.nits.scene);
+    {
+        hdrrules::EdrReading now;
+        if (!readEdr(&now)) now = hdrrules::EdrReading{};
+        applyAutoRelease(&g.nits, now);
+    }
     if (g.uiFollowsScene) g.nits.ui = g.nits.scene;
     if (g.calibMode) noteCalibration();
     {
@@ -2055,10 +2089,10 @@ void hdrOutputAttach(ID3D11Device* device) {
     }
     {
         D3D11_BUFFER_DESC bd = {};
-        bd.ByteWidth = 16;
+        bd.ByteWidth = 32;   // edvrNits, then edvrRelease (the auto release)
         bd.Usage = D3D11_USAGE_DEFAULT;
         bd.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
-        const float v[4] = {g.nits.scene, g.nits.ui, g.nits.peak, liveFlags()};
+        const float v[8] = {g.nits.scene, g.nits.ui, g.nits.peak, liveFlags(), g.autoRel.xr, g.autoRel.yr, g.autoRel.k, 0.0f};
         D3D11_SUBRESOURCE_DATA init = {v, 0, 0};
         if (FAILED(device->CreateBuffer(&bd, &init, &g.nitsCb))) {
             g.nitsCb = nullptr;
