@@ -759,8 +759,7 @@ HookMode contextHookModeFor(ID3D11DeviceContext* ctx) {
     // the field keeps needing and this file keeps not having: a rig where one
     // mode is fatal can pick the other for itself, in a text file, without a
     // build.
-    const std::string want =
-        std::string("off");
+    const std::string want;  // unset: removed by the strip; its stand-in "off" until 2026-12-02 was parsed as a malformed value and refused, logged
     HookMode mode = probed;
     const char* forced = nullptr;
     if (_stricmp(want.c_str(), "shared") == 0 ||
