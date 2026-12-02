@@ -496,8 +496,9 @@ While the game is loading it downloads its data a file at a time, and it opens
 a new encrypted connection for every file. Most of that wait is the handshake,
 repeated a few hundred times. ED-UP keeps each download worker on the
 connection it opened first, so the later files skip the handshake. The requests
-themselves are unchanged, and ED-UP does not read them. There is no setting: it
-is on for build 334925 and stands down on any other build, or when the download
+themselves are unchanged, and ED-UP does not read them. `fix.fast_login` (off;
+Fast Login on F8's Performance tab) turns it on, from the next launch. It works
+on build 334925 only and stands down on any other build, or when the download
 code is not the bytes this was checked against. The log says which.
 
 ## Stations and frame rate
