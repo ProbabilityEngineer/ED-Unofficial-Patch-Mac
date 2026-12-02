@@ -50,10 +50,11 @@ void starLightMapped(ID3D11Resource* res, void* data);
 void starLightUnmap(ID3D11Resource* res);
 // UpdateSubresource of the sun buffer: returns the data to pass on (a re-tinted copy, or `data` itself).
 const void* starLightUpdate(ID3D11Resource* res, const void* data, uint32_t left, uint32_t right, bool boxed);
-// The ring dust's light (2026-11-16): the dust (volume 203DF517/EEAAC839, ribbon B12F7A61/42AC0CAC) takes its light colour from row 293 of the
+// The ring dust's light (2026-11-16): the dust (volume 203DF517/EEAAC839, ribbon B12F7A61/42AC0CAC, and since 2026-12-02 the asteroid-field
+// dust's ray-marched volume 4AEC439C/94106BE6 and its layer 4AEC439C/87EF79B1) takes its light colour from row 293 of the
 // shared constants at b1, which nothing else of the fix reaches (found by a halving search of the draws and a probe of the dust draw's
-// inputs). In flight (Status.json: seated, not docked, not on foot) its two draws get a copy of b1 with that row given the sun light's
-// per-channel change; the game's b1 is put back after the draw.
+// inputs). Its two draws get a copy of b1 with that row given the sun light's per-channel change, in flight, docked and on foot (in flight
+// only until 2026-12-02); the game's b1 is put back after the draw.
 struct StarLightHazeRestore {
     bool bound = false;
     ID3D11Buffer* ps = nullptr;   // held references to put back at VS and PS b1
