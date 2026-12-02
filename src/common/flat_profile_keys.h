@@ -56,6 +56,11 @@ inline bool flatProfileReadsKey(const char* key) {
         // Which lights reach that dirt (visual.cockpit_glass_lights, cockpit_glass_core.h lightsLevelOf): off | station, read live with the look, in both profiles. The row under that.
         // Unlisted, getString answers "off" here whatever the file says, and the row could never turn them on.
         std::strcmp(key, "visual.cockpit_glass_lights") == 0 ||
+        // The game's haze and light cones, each on or off everywhere (haze_toggle.h, concourse_pane.cpp pollHaze), and their count in the log. The Visual
+        // and Debug tabs' rows. Unlisted, getBool answers the default (on, on, off) whatever the file says.
+        std::strcmp(key, "visual.haze") == 0 ||
+        std::strcmp(key, "visual.light_cones") == 0 ||
+        std::strcmp(key, "advanced.haze_count") == 0 ||
         // Character motion (2026-11-14): the second skin in the flat profile (engine_velocity.cpp engineVelocitySetFlatSkin).
         std::strcmp(key, "fix.character_motion") == 0 ||
         // The hidden cursor kept off the display's edge (input_gate.cpp inputGateMouseRecentreTick), to-do 10.

@@ -75,6 +75,9 @@ inline constexpr FlatPageRow kFlatVisualRows[] = {
     {"visual", "cockpit_glass_dirt", FlatRowRead::Allowlist},
     // Legacy glass lights (2026-11-06): which lights reach that dirt. Dimmed unless cockpit_glass is legacy, as the row above.
     {"visual", "cockpit_glass_lights", FlatRowRead::Allowlist},
+    // Haze and Light cones (2026-12-02): the game's scatter and lamp cones, each left out everywhere when off (haze_toggle.h). Live.
+    {"visual", "haze", FlatRowRead::Allowlist},
+    {"visual", "light_cones", FlatRowRead::Allowlist},
     // Character motion (2026-11-14): on-foot characters' own motion for the temporal AA (the second skin, engine_velocity.cpp). Live.
     {"fix", "character_motion", FlatRowRead::Allowlist},
     // HDR output (2026-11-15): fix.hdr, takes a restart (the swapchain's format is settled when it is created); the menu marks a change pending.
@@ -109,6 +112,8 @@ inline constexpr FlatPageRow kFlatControlsRows[] = {
 inline constexpr FlatPageRow kFlatDebugRows[] = {
     {"advanced", "flat_cpu_timing",   FlatRowRead::Allowlist},
     {"advanced", "flat_refusal_view", FlatRowRead::Allowlist},
+    // Haze count in the log (2026-12-02): advanced.haze_count, the 30 s "haze count" line (concourse_pane.cpp logHaze). Live, off by default.
+    {"advanced", "haze_count", FlatRowRead::Allowlist},
 };
 inline constexpr size_t kFlatDebugRowCount = sizeof(kFlatDebugRows) / sizeof(kFlatDebugRows[0]);
 // The generated page name the Debug rows carry (the `menu debug` token).
