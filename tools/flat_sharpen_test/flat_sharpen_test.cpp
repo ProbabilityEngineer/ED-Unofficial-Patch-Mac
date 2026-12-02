@@ -493,18 +493,22 @@ void panelTable(const std::string& root, const std::string& gen) {
         check(same, "the Performance tab has the flat page's ten rows in their order (HUD Anti-Aliasing directly under UI quality, "
                     "Window 3D distance directly under Optimized stations, Skip closed rooms under that, Fast login, then the two frame-rate readout rows)");
     }
-    check(kFlatVisualRowCount == 12 && std::strcmp(kFlatVisualRows[0].section, "visual") == 0 && std::strcmp(kFlatVisualRows[0].key, "intro_video") == 0 &&
+    check(kFlatVisualRowCount == 14 && std::strcmp(kFlatVisualRows[0].section, "visual") == 0 && std::strcmp(kFlatVisualRows[0].key, "intro_video") == 0 &&
               std::strcmp(kFlatVisualRows[1].section, "visual") == 0 && std::strcmp(kFlatVisualRows[1].key, "star_glow") == 0 &&
               std::strcmp(kFlatVisualRows[2].section, "visual") == 0 && std::strcmp(kFlatVisualRows[2].key, "star_light_colour") == 0 &&
               std::strcmp(kFlatVisualRows[3].section, "visual") == 0 && std::strcmp(kFlatVisualRows[3].key, "cockpit_glass") == 0 &&
               std::strcmp(kFlatVisualRows[4].section, "visual") == 0 && std::strcmp(kFlatVisualRows[4].key, "cockpit_glass_dirt") == 0 &&
               std::strcmp(kFlatVisualRows[5].section, "visual") == 0 && std::strcmp(kFlatVisualRows[5].key, "cockpit_glass_lights") == 0 &&
-              std::strcmp(kFlatVisualRows[6].section, "fix") == 0 && std::strcmp(kFlatVisualRows[6].key, "character_motion") == 0 &&
-              std::strcmp(kFlatVisualRows[7].section, "fix") == 0 && std::strcmp(kFlatVisualRows[7].key, "hdr") == 0 &&
-              std::strcmp(kFlatVisualRows[8].section, "advanced") == 0 && std::strcmp(kFlatVisualRows[8].key, "hdr_scene_nits") == 0 &&
-              std::strcmp(kFlatVisualRows[9].section, "advanced") == 0 && std::strcmp(kFlatVisualRows[9].key, "hdr_release") == 0 &&
-              std::strcmp(kFlatVisualRows[10].section, "advanced") == 0 && std::strcmp(kFlatVisualRows[10].key, "hdr_calibration") == 0 &&
-              std::strcmp(kFlatVisualRows[11].section, "advanced") == 0 && std::strcmp(kFlatVisualRows[11].key, "hdr_probe") == 0 &&
+              std::strcmp(kFlatVisualRows[6].section, "visual") == 0 && std::strcmp(kFlatVisualRows[6].key, "haze") == 0 &&
+              std::strcmp(kFlatVisualRows[7].section, "visual") == 0 && std::strcmp(kFlatVisualRows[7].key, "light_cones") == 0 &&
+              flatProfileReadsKey("visual.haze") && flatProfileReadsKey("visual.light_cones") && flatProfileReadsKey("advanced.haze_count") &&
+              flatDebugHasRow("advanced", "haze_count") &&
+              std::strcmp(kFlatVisualRows[8].section, "fix") == 0 && std::strcmp(kFlatVisualRows[8].key, "character_motion") == 0 &&
+              std::strcmp(kFlatVisualRows[9].section, "fix") == 0 && std::strcmp(kFlatVisualRows[9].key, "hdr") == 0 &&
+              std::strcmp(kFlatVisualRows[10].section, "advanced") == 0 && std::strcmp(kFlatVisualRows[10].key, "hdr_scene_nits") == 0 &&
+              std::strcmp(kFlatVisualRows[11].section, "advanced") == 0 && std::strcmp(kFlatVisualRows[11].key, "hdr_release") == 0 &&
+              std::strcmp(kFlatVisualRows[12].section, "advanced") == 0 && std::strcmp(kFlatVisualRows[12].key, "hdr_calibration") == 0 &&
+              std::strcmp(kFlatVisualRows[13].section, "advanced") == 0 && std::strcmp(kFlatVisualRows[13].key, "hdr_probe") == 0 &&
               flatProfileReadsKey("advanced.hdr_scene_nits") && flatProfileReadsKey("advanced.hdr_release") && flatProfileReadsKey("advanced.hdr_calibration") &&
               flatProfileReadsKey("advanced.hdr_probe") && flatProfileReadsKey("advanced.hdr_probe_row") &&
               flatVisualHasRow("visual", "star_glow") && flatVisualHasRow("visual", "cockpit_glass") && flatVisualHasRow("visual", "cockpit_glass_dirt") &&
@@ -563,9 +567,10 @@ void panelTable(const std::string& root, const std::string& gen) {
         check(!noVrTick.empty() && !sourceSaysStarGlowBloom(noVrTick), "control: a menu that never ticks the Star glow's Bloom is caught");
         check(!noVrConfigure.empty() && !sourceSaysStarGlowBloom(noVrConfigure), "control: a menu that never gives the Bloom reader its folders is caught");
     }
-    check(kFlatDebugRowCount == 2 && flatDebugHasRow("advanced", "flat_cpu_timing") && flatDebugHasRow("advanced", "flat_refusal_view") &&
-              std::strcmp(kFlatDebugRows[0].key, "flat_cpu_timing") == 0 && std::strcmp(kFlatDebugRows[1].key, "flat_refusal_view") == 0,
-          "the Debug tab has CPU timing, then the motion source view");
+    check(kFlatDebugRowCount == 3 && flatDebugHasRow("advanced", "flat_cpu_timing") && flatDebugHasRow("advanced", "flat_refusal_view") &&
+              std::strcmp(kFlatDebugRows[0].key, "flat_cpu_timing") == 0 && std::strcmp(kFlatDebugRows[1].key, "flat_refusal_view") == 0 &&
+              std::strcmp(kFlatDebugRows[2].key, "haze_count") == 0,
+          "the Debug tab has CPU timing, then the motion source view, then the haze count (2026-12-02)");
     check(!flatPageHasRow("advanced", "flat_cpu_timing") && !flatDebugHasRow("fix", "temporal_aa"),
           "no key is on both tabs");
     check(sourceBuildsFlatDebugFromTable(menuCpp), "menu.cpp builds the Debug tab, after Performance, from kFlatDebugRows and the `menu debug` rows");
