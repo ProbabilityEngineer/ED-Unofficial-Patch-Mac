@@ -249,6 +249,10 @@ struct State {
     // The conditions the words were built from (structure admission, a render size that does not fit, EDVR's TAA above the
     // output, with the measured sizes): set with the key, which carries all of it, so the panel and the log say what the key says.
     FlatWarningCause flatWarnCause;
+    // The warning's on-screen notice (flatWarningNoticeTick): when the shown key began, and the keys already noticed this session.
+    uint64_t    flatWarnSinceMs = 0;
+    std::string flatWarnSinceKey;
+    std::vector<std::string> flatWarnNoticed;
     // A cause that differs from the one on show waits kFlatWarnHoldMs before it replaces it (flat_elite_settings.h, FlatWarnHold);
     // each hold that starts is logged, at most kFlatWarnHeldLogMax times a session.
     FlatWarnHold flatWarnHold;
@@ -1507,6 +1511,34 @@ void flatWarningTick(uint64_t now) {
     }
     if (s.flatWarnLogged == kFlatWarnLogMax)
         Log::get().note("flat settings warning: further changes are not logged this session");
+}
+
+// The settings warning on screen (2026-12-02): F8 alone showed it, so a whole flight could run with the anti-aliasing stood down
+// unnoticed (Elite at 1352x845 on a 1512x982 screen, edvr_gfx_20261204_092733). Once the same warning has stood for
+// kFlatWarnNoticeMs with the menu closed -- past the start's loading screens, whose sizes come and go -- it is shown once as a notice;
+// once a session per warning (its key carries the cause and the sizes), at most kFlatWarnNoticeMax of them.
+constexpr uint64_t kFlatWarnNoticeMs = 10000;
+constexpr size_t kFlatWarnNoticeMax = 8;
+void flatWarningNoticeTick(uint64_t now) {
+    State& s = g_s;
+    if (!s.flatWarnActive) {
+        s.flatWarnSinceMs = 0;
+        s.flatWarnSinceKey.clear();
+        return;
+    }
+    if (s.flatWarnKey != s.flatWarnSinceKey || !s.flatWarnSinceMs) {
+        s.flatWarnSinceKey = s.flatWarnKey;
+        s.flatWarnSinceMs = now;
+        return;
+    }
+    if (s.open || now - s.flatWarnSinceMs < kFlatWarnNoticeMs) return;
+    if (s.flatWarnNoticed.size() >= kFlatWarnNoticeMax) return;
+    for (const std::string& k : s.flatWarnNoticed)
+        if (k == s.flatWarnKey) return;
+    s.flatWarnNoticed.push_back(s.flatWarnKey);
+    char text[96];
+    flatWarningNoticeText(text, sizeof(text), flatModeLabel().c_str(), s.flatWarnCause);
+    menuShowNotice(text);
 }
 
 // visual.star_glow's Bloom hint (star_glow_bloom.h, star_glow_bloom_reader.h), in both profiles. Where Elite keeps its graphics files, and the game's folder for the
@@ -6342,6 +6374,7 @@ void menuTick(ID3D11Device* dev) {
                 s.contentDirty = true;
             }
             flatWarningTick(now);
+            flatWarningNoticeTick(now);
             // The raster is sized from the output's pixels (sizeContent): a resize, or the first Present's size, builds it again.
             if (s.open && (g_flatOutW.load(std::memory_order_relaxed) != s.flatOutSized[0] ||
                            g_flatOutH.load(std::memory_order_relaxed) != s.flatOutSized[1])) {
