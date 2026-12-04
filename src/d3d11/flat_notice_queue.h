@@ -6,16 +6,21 @@
 //
 // One slot: a newer notice replaces an older one still waiting, as the VR toast queue does for the "AA " notices (a quick second F7 press is
 // the player's answer to the first). Pure logic, no clock and no device; tools\aa_compare_test covers it.
+#include <cstdint>
 #include <string>
 
 namespace edvr {
 
 class FlatNoticeQueue {
  public:
-  void show(const char* text) {
+  // `ms`: how long it stays up, 0 for the toast's own time (menu.cpp kToastMs). A warning that names a fix to make is read, not
+  // glanced at, so it asks for longer (2026-12-04: the anti-aliasing-off notice was gone before it could be read at 2.5 s).
+  void show(const char* text, uint64_t ms = 0) {
     text_ = text ? text : "";
+    ms_ = ms;
     due_ = !text_.empty();
   }
+  uint64_t ms() const { return ms_; }
   // One menuTick. Returns the notice to start now, or nullptr: none queued, or the menu is open (the notice is kept for when it closes).
   // The pointer is valid until the next show().
   const std::string* take(bool menuOpen) {
@@ -33,6 +38,7 @@ class FlatNoticeQueue {
 
  private:
   std::string text_;
+  uint64_t ms_ = 0;
   bool due_ = false;
 };
 

@@ -1531,6 +1531,7 @@ void flatWarningTick(uint64_t now) {
 // once a session per warning (its key carries the cause and the sizes), at most kFlatWarnNoticeMax of them.
 constexpr uint64_t kFlatWarnNoticeMs = 10000;
 constexpr size_t kFlatWarnNoticeMax = 8;
+constexpr uint64_t kFlatWarnNoticeShowMs = 10000;   // on screen: long enough to read a sentence not expected (2.5 s was not, 2026-12-04)
 void flatWarningNoticeTick(uint64_t now) {
     State& s = g_s;
     if (!s.flatWarnActive) {
@@ -1550,7 +1551,7 @@ void flatWarningNoticeTick(uint64_t now) {
     s.flatWarnNoticed.push_back(s.flatWarnKey);
     char text[96];
     flatWarningNoticeText(text, sizeof(text), flatModeLabel().c_str(), s.flatWarnCause);
-    menuShowNotice(text);
+    menuShowNoticeFor(text, kFlatWarnNoticeShowMs);
 }
 
 // visual.star_glow's Bloom hint (star_glow_bloom.h, star_glow_bloom_reader.h), in both profiles. Where Elite keeps its graphics files, and the game's folder for the
@@ -5762,7 +5763,9 @@ bool menuTakeConfigPollRequest() {
     return r;
 }
 
-void menuShowNotice(const char* text) {
+void menuShowNotice(const char* text) { menuShowNoticeFor(text, 0); }
+
+void menuShowNoticeFor(const char* text, uint64_t ms) {
     State& s = g_s;
     if (!text || !*text) return;
     if (!s.configured) {
@@ -5776,9 +5779,9 @@ void menuShowNotice(const char* text) {
         return;
     }
     if (pol.noticePlacement == MenuNoticePlacement::ScreenCorner) {
-        s.flatNotice.show(text);
+        s.flatNotice.show(text, ms);
         Log::get().note("menu: notice \"%s\" queued for the flat screen (upper left, about %llu s).", text,
-                        static_cast<unsigned long long>((kToastMs + 500) / 1000));
+                        static_cast<unsigned long long>(((ms ? ms : kToastMs) + 500) / 1000));
         return;
     }
     // The newest AA notice (or "Windows: " notice, the concourse pane mode) replaces an older one of its kind still waiting or on screen: a quick second press
@@ -6429,7 +6432,7 @@ void menuTick(ID3D11Device* dev) {
             // A notice from outside the menu (menuShowNotice): rasterised at a toast's size, composited once that raster is the live one.
             // With the menu open the notice stays queued and starts when it closes (it was cleared here and lost).
             if (const std::string* notice = s.flatNotice.take(s.open)) {
-                s.screenNotice.start(now, kToastMs, menuPanelRasterSerial());
+                s.screenNotice.start(now, s.flatNotice.ms() ? s.flatNotice.ms() : kToastMs, menuPanelRasterSerial());
                 MenuContent n;
                 buildToastContent(n, *notice, kToastWidthDeg, 1.0f);
                 menuPanelSubmit(n);
