@@ -560,10 +560,11 @@ const char* hudAntiAliasingMergedHint() {
 // motion (the engine motion, cleared at the stand-down). While the settings warning is up (frames refused for the shape of the post
 // chain or a render size that does not fit, with a mode chosen) they are dimmed with the warning's words as their hint. A change is
 // still taken and written: it applies once the cause is fixed, so the rows are not refused as an inactive setting's are.
-// Star glow is not among them: its dependence on the stand-down is not established.
+// Star glow too (the owner, 2026-12-04: it goes with F7's anti-aliasing off, so with the stand-down as well).
 bool isStandDownRow(const MenuRowDef& d) {
-    return strcmp(d.section, "fix") == 0 &&
-           (strcmp(d.key, "render_sharpness") == 0 || strcmp(d.key, "hud_antialiasing") == 0 || strcmp(d.key, "character_motion") == 0);
+    return (strcmp(d.section, "fix") == 0 &&
+            (strcmp(d.key, "render_sharpness") == 0 || strcmp(d.key, "hud_antialiasing") == 0 || strcmp(d.key, "character_motion") == 0)) ||
+           (strcmp(d.section, "visual") == 0 && strcmp(d.key, "star_glow") == 0);
 }
 
 const char* hudAntiAliasingRefusal() {
