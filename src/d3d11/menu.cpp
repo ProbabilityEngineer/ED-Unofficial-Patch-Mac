@@ -109,9 +109,9 @@ constexpr int kRowDefCount = static_cast<int>(sizeof(kMenuRows) / sizeof(kMenuRo
 // How many rows a page shows at once; the rest scroll.
 constexpr int kVisibleRows = 9;
 // ed-metalfx: the flat card asks for more; menuPanelEntryRows keeps only what fits the card at this output, so a short screen still scrolls.
-// At 9 the Visual tab's two HDR white rows (its 10th and 11th) were below the window with nothing saying so. 16 since 2026-12-02: at 14
-// HDR HUD highlights, the Visual tab's 15th row, was below the window the same way.
-constexpr int kFlatVisibleRows = 16;
+// At 9 the Visual tab's two HDR white rows (its 10th and 11th) were below the window with nothing saying so. 16 from 2026-12-02 to
+// 2026-12-04, while HDR HUD highlights was the Visual tab's 15th row; 14 again since that row went.
+constexpr int kFlatVisibleRows = 14;
 // The fade, in and out.
 constexpr uint64_t kFadeMs = 150;
 // (Hold-to-repeat's timings and the tracker live in menu_keys.h now, so
@@ -553,6 +553,17 @@ const char* hudAntiAliasingHint() {
 // (flatUiLayerMergeBegin) before the layer is smoothed, so the smoothing reaches only the bars, dust, orbit lines and map icons. Said on the row's hint line while it is highlighted, nowhere else.
 const char* hudAntiAliasingMergedHint() {
     return "At SS 1.0+ this smooths bars, dust and icons; cockpit panels are not smoothed.";
+}
+
+// The rows that act only through the flat anti-aliasing's work (2026-12-04): Sharpening (the temporal pass's output), HUD
+// Anti-Aliasing (the HUD layer, which takes nothing while the work is stood down: edvr_gfx_20261204_092733, asked=0) and Character
+// motion (the engine motion, cleared at the stand-down). While the settings warning is up (frames refused for the shape of the post
+// chain or a render size that does not fit, with a mode chosen) they are dimmed with the warning's words as their hint. A change is
+// still taken and written: it applies once the cause is fixed, so the rows are not refused as an inactive setting's are.
+// Star glow is not among them: its dependence on the stand-down is not established.
+bool isStandDownRow(const MenuRowDef& d) {
+    return strcmp(d.section, "fix") == 0 &&
+           (strcmp(d.key, "render_sharpness") == 0 || strcmp(d.key, "hud_antialiasing") == 0 || strcmp(d.key, "character_motion") == 0);
 }
 
 const char* hudAntiAliasingRefusal() {
@@ -3133,7 +3144,9 @@ void buildContent(MenuContent& c) {
             const bool windowDistanceRow = isStationWindowDistanceRow(d);
             const bool doorsRow = isRoomsBehindDoorsRow(d);
             const bool hdrWhiteRow = isHdrWhiteRow(d);
-            const bool dim = (dlssRow && dlssPresetDisabled()) ||
+            const bool standDownRow = runtimeFlatProfile() && s.flatWarnActive && isStandDownRow(d);
+            const bool dim = standDownRow ||
+                             (dlssRow && dlssPresetDisabled()) ||
                              (sharpenRow && sharpenRowDisabled()) ||
                              (hudAaRow && hudAntiAliasingRowDisabled()) ||
                              (glassDirtRow && cockpitGlassDirtRowDisabled()) ||
@@ -3232,7 +3245,11 @@ void buildContent(MenuContent& c) {
                       : hi        ? kMenuRowHi
                       : dim       ? kMenuDim
                                   : kMenuRow;
-            if (hi && dim && hudAaRow)
+            if (hi && standDownRow) {
+                char why[96];
+                flatWarningNoticeText(why, sizeof(why), flatModeLabel().c_str(), s.flatWarnCause);
+                snprintf(c.hint, sizeof(c.hint), "Inactive for now. %s.", why);
+            } else if (hi && dim && hudAaRow)
                 snprintf(c.hint, sizeof(c.hint), "%s", hudAntiAliasingHint());
             else if (hi && hudAaRow && runtimeFlatProfile() && flatUiLayerHudToneMergedRecently())
                 snprintf(c.hint, sizeof(c.hint), "%s", hudAntiAliasingMergedHint());
