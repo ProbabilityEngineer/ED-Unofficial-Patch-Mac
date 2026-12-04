@@ -202,7 +202,7 @@ struct State {
     // The same nits with edvrRelease.w = hudPeak, bound instead of nitsCb for the cockpit HUD's own tone re-issue (advanced.hdr_hud_peak,
     // 2026-12-02; uiLayerHudToneStep). Null, or hudPeak 0: the HUD's re-issue reads nitsCb, as the scene's tone does.
     ID3D11Buffer* nitsHudCb = nullptr;
-    float hudPeak = 1.25f;        // advanced.hdr_hud_peak in scene whites; 0 = off (the HUD takes the scene's curve)
+    float hudPeak = 1.0f;        // advanced.hdr_hud_peak in scene whites; 0 = off (the HUD takes the scene's curve)
     hdrrules::EdrReading edr;
     bool edrEverUsable = false;
     ULONGLONG nextNitsNote = 0;
@@ -735,12 +735,11 @@ bool rolloffDisplay(const Config& cfg) {
 }
 
 // advanced.hdr_hud_peak (2026-12-02): how bright the cockpit HUD's brightest parts may get, in scene whites, as a soft cap on the HUD's
-// own tone re-issue that keeps their colour (hdr_output_shaders.h). off or 0: the HUD takes the scene's curve, as before. Unset: 1.25
-// (the owner's look, 2026-12-02: orange edges good at 1.0 and 1.25, 1.5 barely different; green good at 1.0, only
-// ok at 1.25 and 1.5, a more noticeable difference than orange's).
-// A number is held to 1..8.
+// own tone re-issue that keeps their colour (hdr_output_shaders.h). off or 0: the HUD takes the scene's curve, as before. Unset: 1.0
+// (the owner's look, 2026-12-04: 1.0 kept both orange and green holograms' edges; at 1.25 orange was good, green only ok). No F8 row
+// since 2026-12-04. A number is held to 1..8.
 float hudPeakOf(const Config& cfg) {
-    const std::string v = cfg.getString("advanced.hdr_hud_peak", "1.25");
+    const std::string v = cfg.getString("advanced.hdr_hud_peak", "1");
     if (_stricmp(v.c_str(), "off") == 0) return 0.0f;
     const float f = static_cast<float>(std::atof(v.c_str()));
     if (!(f > 0.0f)) return 0.0f;

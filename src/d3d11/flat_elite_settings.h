@@ -378,6 +378,25 @@ struct FlatWarningCause {
     uint32_t renderW = 0, renderH = 0, outputW = 0, outputH = 0;
 };
 
+// The settings warning as one on-screen notice (2026-12-02): the panel's warning is only in F8, so a session could run with the
+// anti-aliasing (and the HUD layer with it) stood down and nothing on screen saying so. Short enough for a notice line (MenuLine's
+// 96 bytes): the sizes and what to set for a render size that does not fit, a pointer to F8's Status tab otherwise.
+inline void flatWarningNoticeText(char* out, size_t size, const char* modeLabel, const FlatWarningCause& cause) {
+    if (!out || !size) return;
+    const char* label = modeLabel && *modeLabel ? modeLabel : "Anti-aliasing";
+    if (cause.renderSize && cause.renderW && cause.renderH && cause.outputW && cause.outputH) {
+        if (!flatUniformScale(cause.renderW, cause.renderH, cause.outputW, cause.outputH))
+            std::snprintf(out, size, "%s off: Elite renders %ux%u, set its resolution to %ux%u", label, cause.renderW, cause.renderH,
+                          cause.outputW, cause.outputH);
+        else if (uint64_t(cause.renderW) * 2 < cause.outputW || uint64_t(cause.renderH) * 2 < cause.outputH)
+            std::snprintf(out, size, "%s off: Elite's supersampling is too low (F8, Status)", label);
+        else
+            std::snprintf(out, size, "%s off: Elite's supersampling is too high (F8, Status)", label);
+        return;
+    }
+    std::snprintf(out, size, "%s off: Elite's post-processing is not recognised (F8, Status)", label);
+}
+
 // The warning, as wrapped note lines. Called only while the runtime is refusing frames for the shape of the post chain, or
 // for a render size that does not fit. `modeLabel` is the selected mode as the panel names it (DLSS, DLAA, TAA, FSR3).
 // A render-size refusal says what it is, in the user's terms, and nothing else: "Elite renders 2176x1224 on a 2560x1600

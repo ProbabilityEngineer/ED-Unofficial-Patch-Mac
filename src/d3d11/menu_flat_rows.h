@@ -96,8 +96,7 @@ inline constexpr FlatPageRow kFlatVisualRows[] = {
     // HDR probe (2026-12-02): advanced.hdr_probe, the centre probe as an on/off switch; live. Shown only while advanced.hdr_probe_row is on
     // (menu.cpp addFlatVisualRows, read as F8 opens: the flat pages are rebuilt at every open). Not dimmed: the probe reads the SDR picture too.
     {"advanced", "hdr_probe", FlatRowRead::Allowlist},
-    // HDR HUD highlights (2026-12-02): advanced.hdr_hud_peak, the cockpit HUD's own soft cap in scene whites (hdr_output.cpp); live.
-    {"advanced", "hdr_hud_peak", FlatRowRead::Allowlist},
+    // HDR HUD highlights: a row 2026-12-02 to 2026-12-04; advanced.hdr_hud_peak is 1.0 by default and an ini override now.
 };
 inline constexpr size_t kFlatVisualRowCount = sizeof(kFlatVisualRows) / sizeof(kFlatVisualRows[0]);
 

@@ -109,9 +109,9 @@ constexpr int kRowDefCount = static_cast<int>(sizeof(kMenuRows) / sizeof(kMenuRo
 // How many rows a page shows at once; the rest scroll.
 constexpr int kVisibleRows = 9;
 // ed-metalfx: the flat card asks for more; menuPanelEntryRows keeps only what fits the card at this output, so a short screen still scrolls.
-// At 9 the Visual tab's two HDR white rows (its 10th and 11th) were below the window with nothing saying so. 16 since 2026-12-02: at 14
-// HDR HUD highlights, the Visual tab's 15th row, was below the window the same way.
-constexpr int kFlatVisibleRows = 16;
+// At 9 the Visual tab's two HDR white rows (its 10th and 11th) were below the window with nothing saying so. 16 from 2026-12-02 to
+// 2026-12-04, while HDR HUD highlights was the Visual tab's 15th row; 14 again since that row went.
+constexpr int kFlatVisibleRows = 14;
 // The fade, in and out.
 constexpr uint64_t kFadeMs = 150;
 // (Hold-to-repeat's timings and the tracker live in menu_keys.h now, so
@@ -249,6 +249,10 @@ struct State {
     // The conditions the words were built from (structure admission, a render size that does not fit, EDVR's TAA above the
     // output, with the measured sizes): set with the key, which carries all of it, so the panel and the log say what the key says.
     FlatWarningCause flatWarnCause;
+    // The warning's on-screen notice (flatWarningNoticeTick): when the shown key began, and the keys already noticed this session.
+    uint64_t    flatWarnSinceMs = 0;
+    std::string flatWarnSinceKey;
+    std::vector<std::string> flatWarnNoticed;
     // A cause that differs from the one on show waits kFlatWarnHoldMs before it replaces it (flat_elite_settings.h, FlatWarnHold);
     // each hold that starts is logged, at most kFlatWarnHeldLogMax times a session.
     FlatWarnHold flatWarnHold;
@@ -549,6 +553,18 @@ const char* hudAntiAliasingHint() {
 // (flatUiLayerMergeBegin) before the layer is smoothed, so the smoothing reaches only the bars, dust, orbit lines and map icons. Said on the row's hint line while it is highlighted, nowhere else.
 const char* hudAntiAliasingMergedHint() {
     return "At SS 1.0+ this smooths bars, dust and icons; cockpit panels are not smoothed.";
+}
+
+// The rows that act only through the flat anti-aliasing's work (2026-12-04): Sharpening (the temporal pass's output), HUD
+// Anti-Aliasing (the HUD layer, which takes nothing while the work is stood down: edvr_gfx_20261204_092733, asked=0) and Character
+// motion (the engine motion, cleared at the stand-down). While the settings warning is up (frames refused for the shape of the post
+// chain or a render size that does not fit, with a mode chosen) they are dimmed with the warning's words as their hint. A change is
+// still taken and written: it applies once the cause is fixed, so the rows are not refused as an inactive setting's are.
+// Star glow too (the owner, 2026-12-04: it goes with F7's anti-aliasing off, so with the stand-down as well).
+bool isStandDownRow(const MenuRowDef& d) {
+    return (strcmp(d.section, "fix") == 0 &&
+            (strcmp(d.key, "render_sharpness") == 0 || strcmp(d.key, "hud_antialiasing") == 0 || strcmp(d.key, "character_motion") == 0)) ||
+           (strcmp(d.section, "visual") == 0 && strcmp(d.key, "star_glow") == 0);
 }
 
 const char* hudAntiAliasingRefusal() {
@@ -1507,6 +1523,35 @@ void flatWarningTick(uint64_t now) {
     }
     if (s.flatWarnLogged == kFlatWarnLogMax)
         Log::get().note("flat settings warning: further changes are not logged this session");
+}
+
+// The settings warning on screen (2026-12-02): F8 alone showed it, so a whole flight could run with the anti-aliasing stood down
+// unnoticed (Elite at 1352x845 on a 1512x982 screen, edvr_gfx_20261204_092733). Once the same warning has stood for
+// kFlatWarnNoticeMs with the menu closed -- past the start's loading screens, whose sizes come and go -- it is shown once as a notice;
+// once a session per warning (its key carries the cause and the sizes), at most kFlatWarnNoticeMax of them.
+constexpr uint64_t kFlatWarnNoticeMs = 10000;
+constexpr size_t kFlatWarnNoticeMax = 8;
+constexpr uint64_t kFlatWarnNoticeShowMs = 10000;   // on screen: long enough to read a sentence not expected (2.5 s was not, 2026-12-04)
+void flatWarningNoticeTick(uint64_t now) {
+    State& s = g_s;
+    if (!s.flatWarnActive) {
+        s.flatWarnSinceMs = 0;
+        s.flatWarnSinceKey.clear();
+        return;
+    }
+    if (s.flatWarnKey != s.flatWarnSinceKey || !s.flatWarnSinceMs) {
+        s.flatWarnSinceKey = s.flatWarnKey;
+        s.flatWarnSinceMs = now;
+        return;
+    }
+    if (s.open || now - s.flatWarnSinceMs < kFlatWarnNoticeMs) return;
+    if (s.flatWarnNoticed.size() >= kFlatWarnNoticeMax) return;
+    for (const std::string& k : s.flatWarnNoticed)
+        if (k == s.flatWarnKey) return;
+    s.flatWarnNoticed.push_back(s.flatWarnKey);
+    char text[96];
+    flatWarningNoticeText(text, sizeof(text), flatModeLabel().c_str(), s.flatWarnCause);
+    menuShowNoticeFor(text, kFlatWarnNoticeShowMs);
 }
 
 // visual.star_glow's Bloom hint (star_glow_bloom.h, star_glow_bloom_reader.h), in both profiles. Where Elite keeps its graphics files, and the game's folder for the
@@ -3101,7 +3146,9 @@ void buildContent(MenuContent& c) {
             const bool windowDistanceRow = isStationWindowDistanceRow(d);
             const bool doorsRow = isRoomsBehindDoorsRow(d);
             const bool hdrWhiteRow = isHdrWhiteRow(d);
-            const bool dim = (dlssRow && dlssPresetDisabled()) ||
+            const bool standDownRow = runtimeFlatProfile() && s.flatWarnActive && isStandDownRow(d);
+            const bool dim = standDownRow ||
+                             (dlssRow && dlssPresetDisabled()) ||
                              (sharpenRow && sharpenRowDisabled()) ||
                              (hudAaRow && hudAntiAliasingRowDisabled()) ||
                              (glassDirtRow && cockpitGlassDirtRowDisabled()) ||
@@ -3200,7 +3247,11 @@ void buildContent(MenuContent& c) {
                       : hi        ? kMenuRowHi
                       : dim       ? kMenuDim
                                   : kMenuRow;
-            if (hi && dim && hudAaRow)
+            if (hi && standDownRow) {
+                char why[96];
+                flatWarningNoticeText(why, sizeof(why), flatModeLabel().c_str(), s.flatWarnCause);
+                snprintf(c.hint, sizeof(c.hint), "Inactive for now. %s.", why);
+            } else if (hi && dim && hudAaRow)
                 snprintf(c.hint, sizeof(c.hint), "%s", hudAntiAliasingHint());
             else if (hi && hudAaRow && runtimeFlatProfile() && flatUiLayerHudToneMergedRecently())
                 snprintf(c.hint, sizeof(c.hint), "%s", hudAntiAliasingMergedHint());
@@ -5712,7 +5763,9 @@ bool menuTakeConfigPollRequest() {
     return r;
 }
 
-void menuShowNotice(const char* text) {
+void menuShowNotice(const char* text) { menuShowNoticeFor(text, 0); }
+
+void menuShowNoticeFor(const char* text, uint64_t ms) {
     State& s = g_s;
     if (!text || !*text) return;
     if (!s.configured) {
@@ -5726,9 +5779,9 @@ void menuShowNotice(const char* text) {
         return;
     }
     if (pol.noticePlacement == MenuNoticePlacement::ScreenCorner) {
-        s.flatNotice.show(text);
+        s.flatNotice.show(text, ms);
         Log::get().note("menu: notice \"%s\" queued for the flat screen (upper left, about %llu s).", text,
-                        static_cast<unsigned long long>((kToastMs + 500) / 1000));
+                        static_cast<unsigned long long>(((ms ? ms : kToastMs) + 500) / 1000));
         return;
     }
     // The newest AA notice (or "Windows: " notice, the concourse pane mode) replaces an older one of its kind still waiting or on screen: a quick second press
@@ -6342,6 +6395,7 @@ void menuTick(ID3D11Device* dev) {
                 s.contentDirty = true;
             }
             flatWarningTick(now);
+            flatWarningNoticeTick(now);
             // The raster is sized from the output's pixels (sizeContent): a resize, or the first Present's size, builds it again.
             if (s.open && (g_flatOutW.load(std::memory_order_relaxed) != s.flatOutSized[0] ||
                            g_flatOutH.load(std::memory_order_relaxed) != s.flatOutSized[1])) {
@@ -6378,7 +6432,7 @@ void menuTick(ID3D11Device* dev) {
             // A notice from outside the menu (menuShowNotice): rasterised at a toast's size, composited once that raster is the live one.
             // With the menu open the notice stays queued and starts when it closes (it was cleared here and lost).
             if (const std::string* notice = s.flatNotice.take(s.open)) {
-                s.screenNotice.start(now, kToastMs, menuPanelRasterSerial());
+                s.screenNotice.start(now, s.flatNotice.ms() ? s.flatNotice.ms() : kToastMs, menuPanelRasterSerial());
                 MenuContent n;
                 buildToastContent(n, *notice, kToastWidthDeg, 1.0f);
                 menuPanelSubmit(n);

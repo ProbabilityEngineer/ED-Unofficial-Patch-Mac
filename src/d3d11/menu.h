@@ -82,6 +82,8 @@ void menuNoteConfigReloaded();
 // and gated on menu.toasts like every toast. Flat, which has no toasts: a small card in the screen's upper left for about 2.5 s, drawn
 // from the menu's own raster, and dropped if the menu is open. Logged either way, so a notice that did not show says why.
 void menuShowNotice(const char* text);
+// The same, staying up `ms` (0: the toast's own time). Flat only honours it; VR's toast keeps its own time.
+void menuShowNoticeFor(const char* text, uint64_t ms);
 
 // The caller changed `dotted` itself (a runtime override, not an ini write), so the reload that follows must not toast it as an edit
 // made from outside. One-shot, like the menu's own write mark.
