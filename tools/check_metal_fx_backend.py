@@ -373,7 +373,9 @@ def checks(root):
     check(prep_block is not None and "Color.Load" in prep_block.group(1) and "OutColor[q]" in prep_block.group(1)
           and "65504" in prep_block.group(1),
           "only MetalFX's own flag writes the prep colour UAV with the established fp16 expansion")
-    check(re.search(r"if\(debug.z!=0\)\s*\{[^}]*OverlayCoverage.Load", shader, re.S) is not None,
+    # The coverage read is OverlayCoverage.GatherRed since upstream 05f3dcac (ported 67645701: a pixel is covered when any of its four
+    # bilinear taps is); it was OverlayCoverage.Load before. The invariant is the gate, not the read: either one inside debug.z's block.
+    check(re.search(r"if\(debug.z!=0\)\s*\{[^}]*OverlayCoverage\.(?:Load|GatherRed)\(", shader, re.S) is not None,
           "upstream debug.z still gates the late-overlay HDR finish")
     check(re.search(r'"mfx"[^;?]{0,40}\?\s*FlatMonoResolveMode::Mfx', runtime_cpp) is not None,
           "%s parses fix.temporal_aa = mfx" % RUNTIME_CPP)
