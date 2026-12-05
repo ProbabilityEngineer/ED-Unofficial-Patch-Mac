@@ -463,6 +463,8 @@ void caseCorpus(ID3D11Device* dev, ID3D11DeviceContext* ctx, const std::string& 
         {"vs_01DA82F8D0EA0C99", "ps_2C3ADCD2FCD47298", {{55, 1000.0f}}, true},
         // an NPC's eyes (2026-11-05): the discard is t11's alpha against max(v2.w, cb2[4].x), so a cb2[4].x of -1000 leaves v2.w to decide
         {"vs_33A5025C48FC8259", "ps_7AA0441EE0E88667", {{16, -1000.0f}}, true},
+        // the eyes' flat pixel shader (2026-12-05, the shop preview): 7AA0's inputs and the same discard, so the same material
+        {"vs_33A5025C48FC8259", "ps_6B8C26FAC5558C6C", {{16, -1000.0f}}, true},
     };
     unsigned present = 0;
     for (const Pair& p : pairs) {

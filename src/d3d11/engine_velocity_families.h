@@ -109,8 +109,12 @@ constexpr Family kFamilies[] = {
     // 2026-11-05, an NPC's eyes (Frontier 14:37, eye run 143722980001, a bartender; docs/vr-npc-eye-motion-2026-11-05.md). No slot and no E, so these
     // pixels took the world path while the face round them had E: 2.8 to 7.7 native px a frame apart while the head moved. Drawn by a depth prepass
     // (vs F516/ps B40B, depth only) and then this forward pass, the shape of the hair above. Its 432- and 168-index meshes are not identified.
-    // Still VR-only: the 2026-11-20 flat concourse created the vertex shader and neither keyed pixel shader (7AA0, nor the flat recipe's 6B8C).
-    {0x33A5025C48FC8259ull, "vs_33A5025C48FC8259", {0x7AA0441EE0E88667ull, 0, 0, 0}, false, 0, true, true},
+    // In flat it is keyed only with fix.character_motion (vrOnly, skinned). 2026-12-05 (the shop preview, Pioneer Supplies): flat draws it with
+    // pixel shader 6B8C26FA, which the family did not list, so its 2 draws a frame were a stock family draw and vetoed every frame of the
+    // near-empty preview room (no-supported-motion-source-pair; AA came back with Character motion off). 6B8C has 7AA0's inputs (v0..v5,
+    // SV_Position last, nothing after it) and the same discard (t11's alpha against max(v2.w, cb2[4].x)), read from its dump: its flatPs,
+    // a skin pair, as the hair's ED91. Motion-only (flatSource false), as the hair and the suit: never a scene source.
+    {0x33A5025C48FC8259ull, "vs_33A5025C48FC8259", {0x7AA0441EE0E88667ull, 0, 0, 0}, false, 0x6B8C26FAC5558C6Cull, true, true, 0, false},
 };
 constexpr int kFamilyCount = static_cast<int>(sizeof(kFamilies) / sizeof(kFamilies[0]));
 // F2: the measured skinned pairs (the NPC's shading pairs, 2026-10-08 F10/F11, and the ones below): the pixel shader exports the vertex shader's E to
@@ -133,6 +137,8 @@ constexpr SkinPair kSkinPairs[] = {
     {0xA6A39338C06E03A1ull, 0xED91F94EC94FA5C2ull},
     {0x01DA82F8D0EA0C99ull, 0x2C3ADCD2FCD47298ull},
     {0x33A5025C48FC8259ull, 0x7AA0441EE0E88667ull},
+    // 2026-12-05: the eyes' flat pixel shader (the family's flatPs). Checked by skin_clone_test --corpus (K9).
+    {0x33A5025C48FC8259ull, 0x6B8C26FAC5558C6Cull},
 };
 constexpr bool skinPair(uint64_t vs, uint64_t ps) noexcept {
     for (const SkinPair& p : kSkinPairs)
