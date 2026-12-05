@@ -87,20 +87,22 @@ constexpr uint32_t kFlatMonoRefusalRawDepth = kFlatMonoRefusalExperimentKept + 1
 constexpr uint32_t kFlatMonoRefusalDrawNear = kFlatMonoRefusalRawDepth + kFlatMonoRawDepthBuckets;
 constexpr uint32_t kFlatMonoRefusalCounters = kFlatMonoRefusalDrawNear + kFlatMonoDrawNearBuckets;
 static_assert(kFlatMonoRefusalCounters == 84, "flat_mono_shader_source.h census: gRefusal[84] and the stride 84");
+// Round 3 reuses the two ranges: kFlatMonoRefusalRawDepth + 0..3 count the map-check-failed pixels by failed check, kFlatMonoRefusalDrawNear
+// + 0..10 by the depth's relative difference.
 inline const char* flatMonoRawDepthBucketName(uint32_t b) {
-    static const char* const names[kFlatMonoRawDepthBuckets] = {"none", "<=0", "<0.01", "<0.05", "<0.1", "<0.2", "<0.5", "<1", "=1", ">1", "not-finite"};
+    static const char* const names[kFlatMonoRawDepthBuckets] = {"raster-depth", "primitive", "provenance", "raw-depth", "-", "-", "-", "-", "-", "-", "-"};
     return b < kFlatMonoRawDepthBuckets ? names[b] : "?";
 }
 inline const char* flatMonoDrawNearBucketName(uint32_t b) {
-    static const char* const names[kFlatMonoDrawNearBuckets] = {"none", "<=0", "<1e-4", "<1e-3", "<0.005", "<0.02", "0.02-0.03", "<0.06",
-                                                                "0.06-0.075", "<0.2", "<1", ">=1", "not-finite"};
+    static const char* const names[kFlatMonoDrawNearBuckets] = {"none", "exact", "<1e-7", "<1e-6", "<1e-5", "<1e-4", "<1e-3", "<1e-2", "<0.1",
+                                                                ">=0.1", "not-finite", "-", "-"};
     return b < kFlatMonoDrawNearBuckets ? names[b] : "?";
 }
 inline const char* flatMonoWeaponCauseName(uint32_t cause) {
     static const char* const names[kFlatMonoWeaponCauses] = {
         "used",
-        "map-no-sample",          // 1 the SDK map has nothing at this pixel (its pixel shader discarded: owner marker, primitive, depth)
-        "map-depth-range",        // 2 the map's canonical depth was outside [0,1]
+        "map-check-failed",       // 1 the map's pixel shader found this draw's marker but a bit-exact check failed (report/tolerant experiments only)
+        "map-empty",              // 2 nothing wrote the map here (the clear): its pixel shader discarded, or the draw never covered it
         "map-prior-invalid",      // 3 rejected by the map with no reason: the previous position not finite, or zero
         "map-reasoned",           // 4 rejected by the map with a reason (the weapon-refused reasons split these)
         "map-odd-w",              // 5 the sample's w is none of 0, 1, 2
@@ -125,7 +127,7 @@ inline const char* flatMonoMotionBucketName(uint32_t bucket) {
 // clamped to the render), 2 still (a refused first-person pixel keeps its history with no motion), 3 world (first-person pixels take the world
 // path: the engine record or the camera term). The prep reads it from debug.w bits 6-7.
 inline const char* flatMonoWeaponExperimentName(uint32_t e) {
-    return e == 1 ? "accept" : e == 2 ? "still" : e == 3 ? "world" : e == 4 ? "clamp" : "off";
+    return e == 1 ? "accept" : e == 2 ? "still" : e == 3 ? "world" : e == 4 ? "report" : e == 5 ? "tolerant" : "off";
 }
 
 // The steady-detail depth check's tolerance (flat_mono_shader_source.h, kStaleDepthRel and kStaleDepthFloor, which the resolver's rig

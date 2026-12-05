@@ -407,15 +407,12 @@ uint motionBucket(float2 m) {
 }
 )HLSL"
 R"HLSL(
-// TEMPORARY (weapon AA diagnostic, round 2): a map-depth-range sample's raw depth (x) and its draw's near (y), bucketed
-// (flat_mono_refusal.h kFlatMonoRawDepthBuckets, kFlatMonoDrawNearBuckets); bits 16-19 and 20-23 of the class value.
-uint rawDepthBucket(float d) {
-    if(!isfinite(d))return 10u;
-    return d<=0?1u:d<.01?2u:d<.05?3u:d<.1?4u:d<.2?5u:d<.5?6u:d<1?7u:d==1?8u:9u;
-}
-uint drawNearBucket(float n) {
-    if(!isfinite(n))return 12u;
-    return n<=0?1u:n<1e-4?2u:n<1e-3?3u:n<.005?4u:n<.02?5u:n<.03?6u:n<.06?7u:n<.075?8u:n<.2?9u:n<1?10u:11u;
+// TEMPORARY (weapon AA diagnostic, round 3): a map-check-failed sample's failed checks (x, a mask of 4) in bits 16-19 of the class value
+// and its depth difference's bucket in bits 20-23.
+// Round 3: a map-check-failed sample's depth difference (y, relative), bucketed (kFlatMonoDepthDiffBuckets).
+uint depthDiffBucket(float r) {
+    if(!isfinite(r))return 10u;
+    return r==0?1u:r<1e-7?2u:r<1e-6?3u:r<1e-5?4u:r<1e-4?5u:r<1e-3?6u:r<1e-2?7u:r<.1?8u:9u;
 }
 [numthreads(8,8,1)]
 void prep(uint3 id:SV_DispatchThreadID) {
@@ -496,10 +493,10 @@ void prep(uint3 id:SV_DispatchThreadID) {
             const float4 fs=foregroundSample;
             const bool oddW=!isfinite(fs.w) || (fs.w!=0 && fs.w!=1 && fs.w!=2);
             const bool inRaster=all(prior>=0) && all(prior<=float2(size.xy));
-            diag=oddW?5u : fs.w==0?(fs.z==-1?2u:1u) : fs.w==2?((fs.x>=1 && fs.x<=7)?4u:3u)
+            diag=oddW?5u : fs.w==0?(fs.z==-2?1u:2u) : fs.w==2?((fs.x>=1 && fs.x<=7)?4u:3u)
                 : !all(isfinite(fs.xyz))?6u : !(fs.z>=0 && fs.z<=1)?7u : flags.x!=0?8u : any(abs(fs.xy)>65504)?9u : !inRaster?10u : 0u;
             mbucket=(!oddW && fs.w==1)?motionBucket(fs.xy):0u;
-            if(diag==2u){zbucket=rawDepthBucket(fs.x);nbucket=drawNearBucket(fs.y);}
+            if(diag==1u){zbucket=uint(clamp(fs.x,0,15));nbucket=depthDiffBucket(fs.y);}
             if(!foregroundValid && experiment==1u && !oddW && fs.w==1 && all(isfinite(fs.xyz)) && flags.x==0) {
                 motion=clamp(fs.xy,-float2(size.xy),float2(size.xy));foregroundActualMotion=true;foregroundValid=true;depth=saturate(fs.z);
             }
@@ -642,11 +639,12 @@ R"HLSL(
 // TEMPORARY (weapon AA diagnostic, 2026-12-05): slots 25..40 the refused first-person pixels by cause (bits 8-11), 41..49 the ACCEPTED
 // first-person pixels by their map motion's length (bits 12-15), 50..58 the refused ones by it, 59 the first-person pixels the live
 // experiment kept (accepted with a cause set). 60 in all (flat_mono_refusal.h kFlatMonoRefusalCounters).
-// Round 2: 60..70 the map-depth-range pixels by raw depth bucket (bits 16-19), 71..83 by their draw's near (bits 20-23). 84 in all.
+// Round 3: 60..63 the map-check-failed pixels by failed check (bits 16-19, one counter a bit), 71..80 by depth difference (bits 20-23).
+// 84 in all, more than the 64 threads of a group: zeroed and flushed in a loop (round 2 lost slots 64..83).
 groupshared uint gRefusal[84];
 [numthreads(8,8,1)]
 void census(uint3 id:SV_DispatchThreadID,uint3 gid:SV_GroupID,uint gi:SV_GroupIndex) {
-    if(gi<84)gRefusal[gi]=0;
+    for(uint z=gi;z<84u;z+=64u)gRefusal[z]=0;
     GroupMemoryBarrierWithGroupSync();
     if(all(id.xy<size.xy)) {
         const uint v=ClassMap.Load(int3(id.xy,0));
@@ -657,7 +655,11 @@ void census(uint3 id:SV_DispatchThreadID,uint3 gid:SV_GroupID,uint gi:SV_GroupIn
                 InterlockedAdd(gRefusal[16+((v>>4)&7u)],1u);
                 InterlockedAdd(gRefusal[25+((v>>8)&15u)],1u);
                 InterlockedAdd(gRefusal[50+min((v>>12)&15u,8u)],1u);
-                if(((v>>8)&15u)==2u){InterlockedAdd(gRefusal[60+min((v>>16)&15u,10u)],1u);InterlockedAdd(gRefusal[71+min((v>>20)&15u,12u)],1u);}
+                if(((v>>8)&15u)==1u) {
+                    const uint mask=(v>>16)&15u;
+                    [unroll]for(uint b=0;b<4u;++b)if((mask>>b)&1u)InterlockedAdd(gRefusal[60+b],1u);
+                    InterlockedAdd(gRefusal[71+min((v>>20)&15u,12u)],1u);
+                }
             }
         }
         else if(kind==kClassStale)InterlockedAdd(gRefusal[15],1u);
@@ -668,7 +670,7 @@ void census(uint3 id:SV_DispatchThreadID,uint3 gid:SV_GroupID,uint gi:SV_GroupIn
         }
     }
     GroupMemoryBarrierWithGroupSync();
-    if(gi<84 && gRefusal[gi]!=0)RefusalCounts.InterlockedAdd(((gid.x&15u)*84u+gi)*4u,gRefusal[gi]);
+    for(uint k=gi;k<84u;k+=64u)if(gRefusal[k]!=0)RefusalCounts.InterlockedAdd(((gid.x&15u)*84u+k)*4u,gRefusal[k]);
 }
 
 // The HDR route accumulates in a bounded space, c / (1 + max3(c)), and inverts it on output: a sun disc or a hot

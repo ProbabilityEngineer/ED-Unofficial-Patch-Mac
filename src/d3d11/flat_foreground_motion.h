@@ -13,8 +13,8 @@
 #include <cstring>
 
 namespace edvr {
-// TEMPORARY (weapon AA diagnostic, 2026-12-05): advanced.flat_weapon_experiment = clamp. The map's pixel shader clamps an out-of-range
-// canonical depth into [0,1] and keeps the sample's motion instead of discarding it (identityMode.w). Set by flat_runtime.cpp.
+// TEMPORARY (weapon AA diagnostic, 2026-12-05): the map pixel shader's mode (identityMode.w): 0 discard as before, 1 report which bit-exact
+// check failed (advanced.flat_weapon_experiment = report), 2 tolerant (= tolerant). Set by flat_runtime.cpp.
 inline std::atomic<uint32_t> g_flatForegroundDepthClamp{0};
 // The largest render size H may qualify at (design doc section 104). The first-person map is RGBA32F at the render size, so 64M
 // pixels (8192x8192) is 1 GB. It covers a 4K screen supersampled 2.0 (7680x4320, 33.2M pixels). The bound it replaced, 16M,
@@ -496,7 +496,7 @@ private:
         c.expected[0]=d.inputs.identity.slot;c.expected[1]=d.inputs.identity.skeleton;c.expected[2]=d.inputs.identity.allocation;c.expected[3]=d.oldPositions?1u:2u;
         c.provenance[0]=d.inputs.writerToken;
         c.identityMode[0]=d.inputs.gpuIdentity?1u:0u;c.identityMode[1]=d.priorCount;
-        c.identityMode[3]=g_flatForegroundDepthClamp.load(std::memory_order_relaxed);   // TEMPORARY (weapon AA diagnostic): the clamp experiment
+        c.identityMode[3]=g_flatForegroundDepthClamp.load(std::memory_order_relaxed);   // TEMPORARY (weapon AA diagnostic): the report/tolerant experiments
         for(unsigned i=0;i<d.priorCount;++i){c.priorPhase[i][0]=d.priors[i].phaseX;c.priorPhase[i][1]=d.priors[i].phaseY;}
         return c;
     }
