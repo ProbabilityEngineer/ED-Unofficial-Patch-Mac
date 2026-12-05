@@ -39,6 +39,10 @@ inline constexpr FlatShaderCaptureKey kFlatShaderCaptureKeys[] = {
     // the world's LUT, HDR scene and bloom at t0..t2). Neither the AA nor the HDR knows it, so the preview drew with no AA
     // (no-known-tone-pass the whole visit) and, very likely, in SDR. Teaching either needs its bytecode.
     {'p', 0x2427BEBC2082175Dull},
+    // 2026-12-05, the shop preview's missing AA: every frame of the visit refused no-supported-motion-source-pair, vetoed by 2 draws of
+    // the NPC eyes' family (vs 33A5025C48FC8259) with its flat pixel shader 6B8C26FAC5558C6C, which the family (keyed for VR's 7AA0441E,
+    // live in flat with fix.character_motion) does not list. Keying it as the family's flat companion, as the hair's ED91, needs both stages.
+    {'v', 0x33A5025C48FC8259ull}, {'p', 0x6B8C26FAC5558C6Cull},
 };
 inline constexpr size_t kFlatShaderCaptureCount =
     sizeof(kFlatShaderCaptureKeys) / sizeof(kFlatShaderCaptureKeys[0]);
@@ -48,6 +52,6 @@ inline constexpr uint32_t flatShaderCaptureBit(bool flat, char stage, uint64_t h
             return uint32_t(1) << i;
     return 0;
 }
-static_assert(kFlatShaderCaptureCount == 25 && kFlatShaderCaptureCount <= 32,
+static_assert(kFlatShaderCaptureCount == 27 && kFlatShaderCaptureCount <= 32,
               "bounded capture mask must cover the exact missing shader set");
 } // namespace edvr
