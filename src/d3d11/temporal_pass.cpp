@@ -24,7 +24,7 @@ void temporalPassConfigure(Config& cfg) {
     // Engine-record velocity (docs/kinematic-motion-injection-2026-09-19.md) and planet patch motion (celestial_motion.h)
     // are part of fix.temporal_aa, with no key of their own: they arm and disarm with the mode, live. The flat resolve
     // reads both (flat_mono_resolve, fetched by the flat runtime).
-    const bool engineMotionOn = runtimeFlatProfile() ? temporalModeEnabled(cfg.requestedTemporalMode())
+    const bool engineMotionOn = runtimeFlatProfile() ? temporalModeEnabled(cfg.activeTemporalMode())
                                                      : detail::g_temporalPassWantedFssChrome;
     engineVelocityConfigure(engineMotionOn);
     celestialMotionConfigure(engineMotionOn);

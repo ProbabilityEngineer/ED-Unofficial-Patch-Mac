@@ -224,6 +224,14 @@ uint32_t journalSeatKind();
 // Built F16 (native on foot, the breathable visor): Status.json Flags2 bit 16 (0x10000), BreathableAtmosphere: on foot on a planet whose air the
 // commander can breathe. `known` is false whenever Flags2 is not in the file (menus, the watcher off). Frontier's documented bit; confirmed by the
 // F16 flight log (the raw Flags2 is logged with each transition).
+// On foot where a weapon, scanner or cutter can be drawn (fix.temporal_aa_on_foot, flat_runtime.cpp): Status.json's Flags2 says on foot
+// (bit 0) and neither in a hangar (bit 13) nor in a social space (bit 14: a station's, port's or carrier's concourse), where they stay holstered.
+constexpr uint32_t kStatusFlags2OnFoot = 1u << 0;
+constexpr uint32_t kStatusFlags2OnFootInHangar = 1u << 13;
+constexpr uint32_t kStatusFlags2OnFootSocialSpace = 1u << 14;
+inline bool statusOnFootWithTools(uint32_t flags2) {
+    return (flags2 & kStatusFlags2OnFoot) != 0 && (flags2 & (kStatusFlags2OnFootInHangar | kStatusFlags2OnFootSocialSpace)) == 0;
+}
 constexpr uint32_t kStatusFlags2Breathable = 1u << 16;
 constexpr bool journalBreathableFromFlags2(uint32_t flags2) {
     return (flags2 & kStatusFlags2Breathable) != 0;

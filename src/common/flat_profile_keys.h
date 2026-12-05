@@ -132,6 +132,9 @@ inline bool flatProfileReadsKey(const char* key) {
         // of the flat panel's Performance tab, directly under UI quality. Unlisted, getBool answers false here whatever the file says, which reads as off, so the
         // row could never turn it on, and the 30 s "flat ui layer smaa:" line shows key=off.
         std::strcmp(key, "fix.hud_antialiasing") == 0 ||
+        // AA on foot (Config::activeTemporalMode, 2026-12-05): off | fsr | mfx, the mode on foot where a weapon or tool can be drawn. Read through
+        // activeTemporalMode, which bypasses this gate as requestedTemporalMode does; listed for the F8 row, which reads through the getters.
+        std::strcmp(key, "fix.temporal_aa_on_foot") == 0 ||
         // HDR output (hdr_output.cpp): on | off, off by default, read once at startup. Flat is the ONLY profile that has it -- the FP16
         // swapchain, the widened post-tone targets and the PQ encode are the flat output chain -- so an unlisted key here is not a
         // degraded feature, it is the whole feature. Unlisted, getString answers exactly "off", which hdrOutputStartup cannot tell

@@ -763,7 +763,7 @@ void sharpenPassTick(ID3D11DeviceContext* ctx) {
     g_noHookNoted = true;
     char text[640];
     sharpenPassNeverRanText(text, sizeof(text), flatPass(),
-                            temporalModeEnabled(Config::get().requestedTemporalMode()),
+                            temporalModeEnabled(Config::get().activeTemporalMode()),
                             g_strength);
     Log::get().note("%s", text);
 }
