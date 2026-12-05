@@ -4722,7 +4722,24 @@ void flatRuntimePresent(IDXGISwapChain* swap, uint64_t frame, HRESULT hr, UINT f
     if (s.observing) ++s.covFramesObserving;
     if (s.covFrameLocallyRefused) ++s.covFramesLocallyRefused;
     s.covFrameLocallyRefused = false;
-    const auto mode = Config::get().requestedTemporalMode();
+    // Where the commander is (fix.temporal_aa_on_foot): on foot where a weapon, scanner or cutter can be drawn, by Status.json. Live only:
+    // the file read this session and changed since its first read (the game writes it as things change; a leftover from the last session,
+    // in the main menu, never changes), or gameplay seen in the journal. The training missions write no LoadGame, so the second alone
+    // would miss them (flight 2026-12-05 15:05: Flags2 33041, on foot on a planet, and no LoadGame).
+    {
+        const JournalRawStatus status = journalRawStatus();
+        const bool live = status.active && status.statusSamples > 0 && (status.gameplay || status.statusContentRevision >= 2);
+        const bool onFoot = live && statusOnFootWithTools(journalStatusFlags2());
+        if (onFoot != Config::get().onFootWithTools()) {
+            const std::string foot = Config::get().getString("fix.temporal_aa_on_foot", "");
+            Log::get().note("flat runtime: %s (Status.json Flags2=0x%x): anti-aliasing follows %s (AA on foot=%s, AA in ship=%s)",
+                            onFoot ? "on foot where a tool can be drawn" : "in a seat, a hangar or a concourse, or off foot", journalStatusFlags2(),
+                            onFoot ? "AA on foot (fix.temporal_aa_on_foot)" : "AA in ship (fix.temporal_aa)",
+                            foot.empty() ? "(unset: follows AA in ship)" : foot.c_str(), Config::get().configuredTemporalMode().c_str());
+        }
+        Config::get().setOnFootWithTools(onFoot);
+    }
+    const auto mode = Config::get().activeTemporalMode();
     const bool enabled = temporalModeEnabled(mode);
     const bool refusalViewWanted = Config::get().getBool("advanced.flat_refusal_view", false);
     if (refusalViewWanted != s.refusalView || !s.refusalViewRead) {

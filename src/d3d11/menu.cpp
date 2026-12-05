@@ -518,7 +518,7 @@ bool isSharpenRow(const MenuRowDef& d) {
 
 bool sharpenRowDisabled() {
     return flatSharpenRowDim(runtimeFlatProfile(),
-                             temporalModeEnabled(Config::get().requestedTemporalMode()));
+                             temporalModeEnabled(Config::get().activeTemporalMode()));
 }
 
 // fix.hud_antialiasing (the HUD Anti-Aliasing row, 2026-10-24 on the flat panel; on VR's Performance page too since 2026-11-03). It smooths the UI layer, which is
@@ -537,7 +537,7 @@ bool hudAntiAliasingUiQualityOn() {
 }
 
 bool hudAntiAliasingModeOn() {
-    return runtimeFlatProfile() ? temporalModeEnabledFor(Config::get().requestedTemporalMode(), true)
+    return runtimeFlatProfile() ? temporalModeEnabledFor(Config::get().activeTemporalMode(), true)
                                 : temporalModeEnabledFor(Config::get().getString("fix.temporal_aa", "off"), false);
 }
 
@@ -1440,9 +1440,9 @@ static_assert(static_cast<int>(kFlatPageRowCount) + 1 + 2 <= kMenuMaxLines,
 static_assert(kFlatStatusMaxLines + FlatSettingsWarning::kMaxLines <= kMenuMaxLines,
               "the flat Status page's lines and a full settings warning fit the card's lines");
 
-// The selected mode as the panel names it on its Anti-aliasing row.
+// The mode that runs here (AA on foot or AA in ship, Config::activeTemporalMode) as the panel names it on its rows (the two share their labels).
 std::string flatModeLabel() {
-    const std::string value = Config::get().requestedTemporalMode();
+    const std::string value = Config::get().activeTemporalMode();
     for (int i = 0; i < kRowDefCount; ++i)
         if (strcmp(kMenuRows[i].section, "fix") == 0 && strcmp(kMenuRows[i].key, "temporal_aa") == 0)
             return displayValue(kMenuRows[i], value);
@@ -1464,7 +1464,7 @@ void flatWarningTick(uint64_t now) {
     bool standing = false;
     // The runtime's atomic first: a treated session pays a load and nothing else.
     const bool refusing = flatRuntimeStructuralRefusal(&reason, &standing) &&
-                          temporalModeEnabled(Config::get().requestedTemporalMode());
+                          temporalModeEnabled(Config::get().activeTemporalMode());
     if (refusing || s.open || s.flatSettingsForce) {
         const bool force = s.flatSettingsForce || (refusing && !s.flatWarnActive);
         s.flatSettingsForce = false;
@@ -2695,7 +2695,7 @@ void buildFlatStatus(MenuContent& c) {
     const int windowed = g_flatWindowed.load(std::memory_order_relaxed);
     in.displayMode = windowed < 0 ? FlatDisplayMode::Unknown : windowed ? FlatDisplayMode::Windowed : FlatDisplayMode::Exclusive;
 
-    const std::string requested = Config::get().requestedTemporalMode();
+    const std::string requested = Config::get().activeTemporalMode();
     in.aaOn = temporalModeEnabled(requested);
     const std::string label = flatModeLabel();
     in.aaLabel = label.c_str();
@@ -3434,7 +3434,7 @@ void buildContent(MenuContent& c) {
             const char* wrapper = contextWrapperFile();
             FlatWarnRuler ruler{c.capPx * 8 / 7};
             FlatSettingsWarning note;
-            flatComposeWrapperNote(temporalModeEnabled(Config::get().requestedTemporalMode()), wrapper,
+            flatComposeWrapperNote(temporalModeEnabled(Config::get().activeTemporalMode()), wrapper,
                                    c.cardPx - 2 * (c.capPx * 8 / 10), &flatWarnMeasure, &ruler, &note);
             if (note.count > 0) {
                 if (c.lineCount < kMenuMaxLines) c.lines[c.lineCount++].style = kMenuNote;

@@ -84,6 +84,16 @@ public:
     std::string requestedTemporalMode() const;
     // The same read with the runtime override ignored: what the settings FILE says (what a restore goes back to).
     std::string configuredTemporalMode() const;
+    // The mode that runs now (flat): the runtime override of fix.temporal_aa first (F7's comparison), then fix.temporal_aa_on_foot while
+    // the commander is on foot where a weapon or tool can be drawn (setOnFootWithTools; the key absent, fix.temporal_aa), else
+    // fix.temporal_aa (ships, SRVs, hangars, concourses). The F8 rows show the two keys; everything that runs AA reads this.
+    std::string activeTemporalMode() const;
+    // activeTemporalMode with F7's override ignored: what the settings give where the commander is now (what F7's restore brings back).
+    std::string configuredActiveTemporalMode() const;
+    // Set by the flat runtime from Status.json, once a frame. A change moves generation(), so the configure sweep re-reads every module
+    // with the other mode, as an F8 change of the mode would.
+    void setOnFootWithTools(bool onFoot);
+    bool onFootWithTools() const { return m_onFootTools.load(std::memory_order_acquire); }
 
     // A runtime-only override of one key (aa_compare.h: the AA comparison key). It lives in memory beside the parsed file and
     // NEVER reaches it: no ini is written, a reload of the file leaves it in place, and getString / requestedTemporalMode answer
@@ -187,6 +197,7 @@ private:
 
     // generation(): bumped under the exclusive lock after the values it describes are in place.
     std::atomic<uint32_t> m_generation{0};
+    std::atomic<bool> m_onFootTools{false};
 
     // A runtime override was set or cleared since reloadIfChanged() last said so.
     std::atomic<bool> m_overrideDirty{false};
