@@ -132,6 +132,9 @@ inline bool flatProfileReadsKey(const char* key) {
         // of the flat panel's Performance tab, directly under UI quality. Unlisted, getBool answers false here whatever the file says, which reads as off, so the
         // row could never turn it on, and the 30 s "flat ui layer smaa:" line shows key=off.
         std::strcmp(key, "fix.hud_antialiasing") == 0 ||
+        // MetalFX 3 or 4 (metal_fx_engine.cpp, the fork's metalfx4 DXMT): 3 | 4, read live a frame at a time. Unlisted, getString answers
+        // the default "3" here whatever the file says, so the Performance tab's MetalFX version row could never pick 4.
+        std::strcmp(key, "fix.metalfx_version") == 0 ||
         // HDR output (hdr_output.cpp): on | off, off by default, read once at startup. Flat is the ONLY profile that has it -- the FP16
         // swapchain, the widened post-tone targets and the PQ encode are the flat output chain -- so an unlisted key here is not a
         // degraded feature, it is the whole feature. Unlisted, getString answers exactly "off", which hdrOutputStartup cannot tell
