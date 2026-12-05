@@ -152,6 +152,9 @@ float4 main(float4 p:SV_Position,float4 old:TEXCOORD0,nointerpolation uint valid
  nointerpolation float2 oldPhase:TEXCOORD4,nointerpolation uint reason:TEXCOORD5,uint primitive:SV_PrimitiveID):SV_Target{
  uint slot=identityMode.x!=0?actualSlot:expected.x;
  if(slot>=0x007fffff)discard;
+ // TEMPORARY (weapon AA diagnostic round 4, flat_weapon_dump.h): the dump frame paints every covered pixel, no check: the slot this
+ // draw read, its primitive, its raster depth, w 5.
+ if(identityMode.w==3u)return float4(float(slot),float(primitive),p.z,5);
  int2 q=int2(p.xy);float4 owner=FinalOwner.Load(int3(q,0));
  float marker=-float(slot*2+3);
  if(asuint(owner.x)!=asuint(marker))discard;

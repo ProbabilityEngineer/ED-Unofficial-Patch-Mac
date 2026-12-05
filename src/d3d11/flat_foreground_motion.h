@@ -7,6 +7,7 @@
 #include "flat_foreground_sibling.h"
 #include "flat_foreground_shadow_gpu.h"
 #include "cs_stage_save.h"
+#include "flat_weapon_dump.h"   // TEMPORARY (weapon AA diagnostic round 4)
 #include <d3d11_1.h>
 #include <array>
 #include <cmath>
@@ -437,9 +438,13 @@ public:
         ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
         ctx->VSSetConstantBuffers(0,1,settings_.GetAddressOf());ctx->PSSetConstantBuffers(0,1,settings_.GetAddressOf());
         ID3D11ShaderResourceView* psViews[2]={owners,rawDepth};ctx->PSSetShaderResources(0,2,psViews);
+        // TEMPORARY (weapon AA diagnostic round 4, flat_weapon_dump.h): the F6 frame's map paints every covered pixel unchecked and is dumped.
+        bool dumpNow=false;
+        if(!current_.empty() && weapon_dump::g_request.load(std::memory_order_acquire)){weapon_dump::g_request.store(0);dumpNow=true;}
         for(unsigned drawIndex=0;drawIndex<current_.size();++drawIndex) {
             const Draw& d=current_[drawIndex];
             Settings c=settingsFor(d,width,height,commonNear);
+            if(dumpNow)c.identityMode[3]=3u;
             c.sibling[0]=(siblings && d.inputs.gpuIdentity)?1u:0u;c.sibling[1]=drawIndex;c.sibling[2]=d.capture.geometry.count;
             ctx->UpdateSubresource(settings_.Get(),0,nullptr,&c,0,0);
             ID3D11ShaderResourceView* vsViews[15]{};
@@ -466,6 +471,7 @@ public:
         ctx->RSSetState(oldRaster.Get());ctx->RSSetViewports(oldViewportCount,oldViewport);ctx->RSSetScissorRects(oldScissorCount,oldScissors);
         for(auto* p:oldTargets)if(p)p->Release();if(oldDsv)oldDsv->Release();
         for(auto* p:oldVsViews)if(p)p->Release();for(auto* p:oldPsViews)if(p)p->Release();
+        if(dumpNow)dumpWeaponFrame(ctx,owners,rawDepth,width,height,commonNear,frame);
         out.motion=view_;out.qualified=true;out.depthNear=commonNear;
         if(out.resetRequired)++stats_.resetFrames;
         return true;
@@ -484,6 +490,49 @@ private:
         bool identityKnown=false,ambiguous=false;
     };
     struct FitSettings {uint32_t counts[4]{};float limits[4]{};};
+    // TEMPORARY (weapon AA diagnostic round 4): flat_weapon_dump.h's frame. Synchronous readbacks: one frame's stall, on the F6 frame only.
+    void dumpWeaponFrame(ID3D11DeviceContext* ctx,ID3D11ShaderResourceView* owners,ID3D11ShaderResourceView* rawDepth,unsigned width,
+                         unsigned height,float commonNear,unsigned frame) {
+        const std::wstring dir=weapon_dump::folderFor(frame);
+        const char* why="";uint32_t w=0,h=0;
+        std::string meta;char line[1024];
+        auto texture=[&](ID3D11View* view,const wchar_t* file,const char* name){
+            Ptr<ID3D11Resource> r;if(view)view->GetResource(&r);
+            const DXGI_FORMAT f=weapon_dump::dumpTexture(ctx,r.Get(),dir+file,w,h,&why);
+            std::snprintf(line,sizeof(line),"texture %s format=%u size=%ux%u%s%s\n",name,unsigned(f),w,h,f?"":" failed=",f?"":why);meta+=line;
+        };
+        texture(owners,L"\\owners.bin","owners");
+        texture(rawDepth,L"\\rawdepth.bin","rawdepth");
+        texture(view_.Get(),L"\\map.bin","map");
+        std::snprintf(line,sizeof(line),"frame=%u render=%ux%u common-near=%.9g draws=%u map-mode=dump (x slot, y primitive, z raster depth, w 5)\n",
+            frame,width,height,commonNear,unsigned(current_.size()));meta+=line;
+        unsigned i=0;
+        for(const Draw& d:current_) {
+            wchar_t pos[64],prior[64];std::swprintf(pos,64,L"\\draw_%03u_positions.bin",i);std::swprintf(prior,64,L"\\draw_%03u_prior0.bin",i);
+            const bool posOk=weapon_dump::dumpBufferView(ctx,d.capture.currentPositions.Get(),16,d.capture.geometry.count*16,dir+pos,nullptr,&why);
+            bool priorOk=false;
+            if(d.inputs.gpuIdentity && d.priorCount)priorOk=weapon_dump::dumpBufferView(ctx,d.priors[0].positions.Get(),16,d.capture.geometry.count*16,dir+prior,nullptr,&why);
+            else if(!d.inputs.gpuIdentity && d.oldPositions)priorOk=weapon_dump::dumpBufferView(ctx,d.oldPositions.Get(),16,d.capture.geometry.count*16,dir+prior,nullptr,&why);
+            std::vector<uint8_t> index,identity;
+            weapon_dump::dumpBufferView(ctx,d.capture.instanceIndex.Get(),4,4,L"",&index,&why);
+            weapon_dump::dumpBufferView(ctx,d.capture.currentIdentity.Get(),16,16,L"",&identity,&why);
+            uint32_t idx=0,idv[4]={};if(index.size()>=4)std::memcpy(&idx,index.data(),4);if(identity.size()>=16)std::memcpy(idv,identity.data(),16);
+            D3D11_RASTERIZER_DESC rd{};if(d.raster)d.raster->GetDesc(&rd);
+            D3D11_SHADER_RESOURCE_VIEW_DESC iv{};if(d.capture.instanceIndex)d.capture.instanceIndex->GetDesc(&iv);
+            std::snprintf(line,sizeof(line),"draw %u vs=%016llX ps=%016llX count=%u start=%u base=%d stride=%u gpu-identity=%u expected-slot=%u "
+                "instance-index=%u (view first-element=%u) identity=%08X,%08X,%08X,%08X priors=%u old=%u positions=%s prior0=%s "
+                "viewport=%.1f,%.1f,%.1fx%.1f,%.3f-%.3f cull=%d front-ccw=%d scissors=%u near=%.9g phase=%.6f,%.6f old-phase=%.6f,%.6f before-world=%u occurrences=%u\n",
+                i,(unsigned long long)d.inputs.vs,(unsigned long long)d.inputs.ps,d.capture.geometry.count,d.capture.geometry.start,d.capture.geometry.base,
+                d.capture.geometry.stride,d.inputs.gpuIdentity?1u:0u,unsigned(d.inputs.identity.slot),idx&0x007fffffu,iv.Buffer.FirstElement,
+                idv[0],idv[1],idv[2],idv[3],d.priorCount,d.oldPositions?1u:0u,posOk?"ok":why,priorOk?"ok":"none",
+                d.viewport.TopLeftX,d.viewport.TopLeftY,d.viewport.Width,d.viewport.Height,d.viewport.MinDepth,d.viewport.MaxDepth,
+                int(rd.CullMode),int(rd.FrontCounterClockwise),d.scissorCount,d.inputs.camera[3][2],d.inputs.phaseX,d.inputs.phaseY,
+                d.oldInputs.phaseX,d.oldInputs.phaseY,d.inputs.beforeWorld?1u:0u,d.capture.occurrences);
+            meta+=line;++i;
+        }
+        weapon_dump::writeFile(dir+L"\\meta.txt",meta.data(),meta.size());
+        Log::get().note("flat weapon dump: frame=%u draws=%u written to edup_logs\\weapon_dump_%u (TEMPORARY diagnostic, round 4)",frame,unsigned(current_.size()),frame);
+    }
     static bool& siblingPassEnabled(){static bool on=true;return on;}
     // The shadow samples one frame in this many (0: none, the default). A rig that wants every frame sets 1.
     static unsigned& shadowEvery(){static unsigned every=kFlatShadowDefaultEvery;return every;}
