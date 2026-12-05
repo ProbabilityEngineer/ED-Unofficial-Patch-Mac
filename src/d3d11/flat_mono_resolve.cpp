@@ -386,6 +386,7 @@ struct State {
     // texture size there is one scaler per output size, whatever the render size.
     Image mfxDepth, mfxMotion;
     uint32_t mfxWidth=0, mfxHeight=0;
+    bool mfxExact=false;   // TEMPORARY (round 9): the inputs were made at the render size (FlatMonoResolveFrame::mfxExactInput)
     uint32_t width=0, height=0, outWidth=0, outHeight=0, evalWidth=0, evalHeight=0, current=0;
     // The spatial recovery's own images (spatialImages), for a frame the temporal set above does not fit: the input copy by format ([0] the
     // copy route's RGBA8 or FP16, [1] the HDR route's R11G11B10F) at the render size, and the copy route's output at the evaluation size. Each is made
@@ -714,7 +715,7 @@ bool resources(const FlatMonoResolveFrame& f,const char** reason) {
     // the finish pass would fill only the E rectangle of it.
     if(g.width==f.renderWidth && g.height==f.renderHeight && g.outWidth==f.outputWidth &&
        g.outHeight==f.outputHeight && g.mode==f.mode && g.hdr==f.hdr && g.fp16==f.fp16 &&
-       g.evalWidth==evalW && g.evalHeight==evalH)return true;
+       g.evalWidth==evalW && g.evalHeight==evalH && g.mfxExact==f.mfxExactInput)return true;
     ++stats.allocations;
     g.color={};g.rawOverlay={};g.depth[0]={};g.depth[1]={};g.motion={};g.rejection={};g.expected={};g.output[0]={};g.output[1]={};
     g.outputDomain[0]={};g.outputDomain[1]={};g.untrustedCoverageLast=false;
@@ -783,7 +784,7 @@ bool resources(const FlatMonoResolveFrame& f,const char** reason) {
     // of the render and evaluation sizes, so a render size at or below the output keeps the same textures' size and
     // DXMT's cached scaler, and one above it (which MetalFX's 1x-3x content scale does not take anyway) still fits.
     if(mfx) {
-        const uint32_t mw=(std::max)(f.renderWidth,evalW),mh=(std::max)(f.renderHeight,evalH);
+        const uint32_t mw=f.mfxExactInput?f.renderWidth:(std::max)(f.renderWidth,evalW),mh=f.mfxExactInput?f.renderHeight:(std::max)(f.renderHeight,evalH);
         made=made && image(g.device.Get(),mw,mh,DXGI_FORMAT_R16G16B16A16_FLOAT,g.mfxColor,true,role(g.mfxColor)) &&
             image(g.device.Get(),mw,mh,DXGI_FORMAT_R32_FLOAT,g.mfxDepth,false,role(g.mfxDepth)) &&
             image(g.device.Get(),mw,mh,DXGI_FORMAT_R16G16_FLOAT,g.mfxMotion,false,role(g.mfxMotion));
@@ -796,7 +797,7 @@ bool resources(const FlatMonoResolveFrame& f,const char** reason) {
     }
     if(!made)return fail(reason,"flat-resolve-texture-create-failed");
     g.width=f.renderWidth;g.height=f.renderHeight;g.outWidth=f.outputWidth;g.outHeight=f.outputHeight;g.mode=f.mode;
-    g.evalWidth=evalW;g.evalHeight=evalH;g.hdr=f.hdr;g.fp16=f.fp16;
+    g.evalWidth=evalW;g.evalHeight=evalH;g.hdr=f.hdr;g.fp16=f.fp16;g.mfxExact=f.mfxExactInput;
     return true;
 }
 // `hdr`: the colour is the game's HDR scene target H itself (FlatMonoResolveFrame::hdr): an R11G11B10_FLOAT shader

@@ -196,6 +196,9 @@ struct FlatMonoResolveFrame {
     bool firstPersonStillFallback = false;
     // TEMPORARY (weapon AA diagnostic, 2026-12-05): advanced.flat_weapon_experiment, 0 off, 1 accept, 2 still, 3 world (flatMonoWeaponExperimentName).
     uint32_t weaponExperiment = 0;
+    // TEMPORARY (round 9): MetalFX's inputs at exactly the render size (experiment exact, 7) instead of the fixed larger size, so the
+    // scaler DXMT makes is a true render-to-output upscaler rather than a 1:1 one told a smaller content size each frame.
+    bool mfxExactInput = false;
     // The flat census's slot probe (2026-11-20, the shop glass edge; docs/fsr-upscaler-design-2026-09-16.md journal).
     // The flat NumLock draw census is armed: log the 9x9 block at the render target's centre (slot code, stored depth, scene depth,
     // class byte) the prep read. slotProbeCensus is that census's number, for the log line.
