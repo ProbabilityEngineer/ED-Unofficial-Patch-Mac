@@ -43,8 +43,12 @@ Cached &cached() { return *new Cached; }
 // stars and some holograms against AA off and FSR, as NVIDIA's did on this route (design-flat-temporal-aa section 106).
 // Null when it could not be made; the caller then keeps automatic exposure, as before.
 ID3D11Texture2D *unitExposure(ID3D11DeviceContext *ctx) {
-    static ID3D11Device *madeFor = nullptr;
-    static ID3D11Texture2D *tex = nullptr;
+    // TEMPORARY (weapon AA diagnostic round 12): brighter/darker hand MetalFX an exposure of 8 or 1/8 instead (g_mfxExposureChoice).
+    const uint32_t choice = g_mfxExposureChoice.load(std::memory_order_relaxed) % 3u;
+    static ID3D11Device *madeForN[3] = {};
+    static ID3D11Texture2D *texN[3] = {};
+    ID3D11Device *&madeFor = madeForN[choice];
+    ID3D11Texture2D *&tex = texN[choice];
     ID3D11Device *dev = nullptr;
     ctx->GetDevice(&dev);
     if (!dev) return nullptr;
@@ -57,11 +61,12 @@ ID3D11Texture2D *unitExposure(ID3D11DeviceContext *ctx) {
         d.SampleDesc.Count = 1;
         d.Usage = D3D11_USAGE_IMMUTABLE;
         d.BindFlags = D3D11_BIND_SHADER_RESOURCE;
-        const uint16_t one = 0x3C00;   // 1.0 as a half
+        const uint16_t one = choice == 1u ? 0x4800 : choice == 2u ? 0x3000 : 0x3C00;   // 1.0 as a half (8.0, 0.125 for round 12)
         D3D11_SUBRESOURCE_DATA init{&one, sizeof(one), 0};
         if (FAILED(dev->CreateTexture2D(&d, &init, &tex))) tex = nullptr;
         madeFor = dev;
-        Log::get().note("MFX: the HDR route's exposure is a fixed 1.0 (a 1x1 texture, automatic exposure off)%s.",
+        Log::get().note("MFX: the HDR route's exposure is a fixed %s (a 1x1 texture, automatic exposure off)%s.",
+                        choice == 1u ? "8.0 (TEMPORARY round 12, brighter)" : choice == 2u ? "0.125 (TEMPORARY round 12, darker)" : "1.0",
                         tex ? "" : " -- the texture could not be made, so MetalFX keeps its automatic exposure");
     }
     dev->Release();

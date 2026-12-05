@@ -236,6 +236,8 @@ inline float mfxJitterOffsetY(float jy) { return kJitterSign * jy; }
 // interface: one descriptor in, no generation select, no fallback.
 // TEMPORARY (weapon AA diagnostic round 10): the copy route gets the HDR route's fixed exposure texture too (experiment exposure, 8).
 inline std::atomic<bool> g_mfxCopyUnitExposure{false};
+// TEMPORARY (weapon AA diagnostic round 12): the fixed exposure's value, 0 1.0, 1 8.0 (brighter), 2 0.125 (darker).
+inline std::atomic<uint32_t> g_mfxExposureChoice{0};
 bool mfxEvaluate(ID3D11DeviceContext* ctx, ID3D11Texture2D* colour, ID3D11Texture2D* depth,
                  ID3D11Texture2D* mv, ID3D11Texture2D* out, uint32_t w, uint32_t h, uint32_t outW,
                  uint32_t outH, float jx, float jy, bool reset, const char** why, bool hdr);
