@@ -29,7 +29,8 @@ inline int flatShaderCaptureTests() {
         check((attempted.fetch_or(bit) & bit) != 0, "duplicate refusal");
     }
     check(all == (uint32_t(1) << edvr::kFlatShaderCaptureCount) - 1u, "all exact targets");
-    check(edvr::kFlatShaderCaptureCount == 25, "the on-foot stages, the maps' tone and copy, the shop preview pair and its tone included");
+    check(edvr::kFlatShaderCaptureCount == 27, "the on-foot stages, the maps' tone and copy, the shop preview pair, its tone and the eyes' flat pair included");
+    check(edvr::flatShaderCaptureBit(true, 'p', 0x6B8C26FAC5558C6Cull) != 0, "eyes' flat PS");
     check(edvr::flatShaderCaptureBit(true, 'p', 0x2427BEBC2082175Dull) != 0, "shop preview tone PS");
     check(edvr::flatShaderCaptureBit(true, 'p', 0x9270C355389DA302ull) != 0, "System Map tone PS");
     check(edvr::flatShaderCaptureBit(true, 'p', 0xDED8796049C7BB4Aull) != 0, "System Map copy PS");

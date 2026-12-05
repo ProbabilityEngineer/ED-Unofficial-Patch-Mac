@@ -89,7 +89,11 @@ constexpr Family kFamilies[] = {
     // 2026-11-20 concourse did not create it. 7B0D, 114A and D99A are keyed on flat too (Epic concourse edvr_gfx_20261120_082441).
     // 7B0D and 114A are also weapon vertex shaders; flat's foreground candidate ignores a draw that shares the world camera,
     // so an NPC body is not captured as the gun.
-    {0x8B589D25B2A0ADDCull, "vs_8B589D25B2A0ADDC", {0x7268762D11A610F2ull, 0, 0, 0}, false, 0, true, true},
+    // Motion-only in flat (flatSource false, 2026-12-05), as the other character families: with fix.character_motion on it was keyed and a
+    // scene source, and on the suit loadout page (about 40 draws a frame of the commander's suit, census 2026-12-05 08:48:00) it named the
+    // frame with its own constants, so every frame was declined producer-source-identity-mismatch (AA back with Character motion off).
+    // With character motion off it is unkeyed in flat, so motion-only gives the frame the naming it has there.
+    {0x8B589D25B2A0ADDCull, "vs_8B589D25B2A0ADDC", {0x7268762D11A610F2ull, 0, 0, 0}, false, 0, true, true, 0, false},
     {0x7B0DC42D383F694Cull, "vs_7B0DC42D383F694C", {0x0DF03E64DF9DBEF1ull, 0, 0, 0}, false, 0, false, true, 0, false},
     {0x114AF608F86D9ED8ull, "vs_114AF608F86D9ED8", {0xA17504A2627767F2ull, 0, 0, 0}, false, 0, false, true, 0, false},
     {0xD99AFDC250D19A3Full, "vs_D99AFDC250D19A3F", {0xE86271E464CCDC1Dull, 0, 0, 0}, false, 0, false, true, 0, false},
@@ -109,8 +113,12 @@ constexpr Family kFamilies[] = {
     // 2026-11-05, an NPC's eyes (Frontier 14:37, eye run 143722980001, a bartender; docs/vr-npc-eye-motion-2026-11-05.md). No slot and no E, so these
     // pixels took the world path while the face round them had E: 2.8 to 7.7 native px a frame apart while the head moved. Drawn by a depth prepass
     // (vs F516/ps B40B, depth only) and then this forward pass, the shape of the hair above. Its 432- and 168-index meshes are not identified.
-    // Still VR-only: the 2026-11-20 flat concourse created the vertex shader and neither keyed pixel shader (7AA0, nor the flat recipe's 6B8C).
-    {0x33A5025C48FC8259ull, "vs_33A5025C48FC8259", {0x7AA0441EE0E88667ull, 0, 0, 0}, false, 0, true, true},
+    // In flat it is keyed only with fix.character_motion (vrOnly, skinned). 2026-12-05 (the shop preview, Pioneer Supplies): flat draws it with
+    // pixel shader 6B8C26FA, which the family did not list, so its 2 draws a frame were a stock family draw and vetoed every frame of the
+    // near-empty preview room (no-supported-motion-source-pair; AA came back with Character motion off). 6B8C has 7AA0's inputs (v0..v5,
+    // SV_Position last, nothing after it) and the same discard (t11's alpha against max(v2.w, cb2[4].x)), read from its dump: its flatPs,
+    // a skin pair, as the hair's ED91. Motion-only (flatSource false), as the hair and the suit: never a scene source.
+    {0x33A5025C48FC8259ull, "vs_33A5025C48FC8259", {0x7AA0441EE0E88667ull, 0, 0, 0}, false, 0x6B8C26FAC5558C6Cull, true, true, 0, false},
 };
 constexpr int kFamilyCount = static_cast<int>(sizeof(kFamilies) / sizeof(kFamilies[0]));
 // F2: the measured skinned pairs (the NPC's shading pairs, 2026-10-08 F10/F11, and the ones below): the pixel shader exports the vertex shader's E to
@@ -133,6 +141,8 @@ constexpr SkinPair kSkinPairs[] = {
     {0xA6A39338C06E03A1ull, 0xED91F94EC94FA5C2ull},
     {0x01DA82F8D0EA0C99ull, 0x2C3ADCD2FCD47298ull},
     {0x33A5025C48FC8259ull, 0x7AA0441EE0E88667ull},
+    // 2026-12-05: the eyes' flat pixel shader (the family's flatPs). Checked by skin_clone_test --corpus (K9).
+    {0x33A5025C48FC8259ull, 0x6B8C26FAC5558C6Cull},
 };
 constexpr bool skinPair(uint64_t vs, uint64_t ps) noexcept {
     for (const SkinPair& p : kSkinPairs)

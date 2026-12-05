@@ -244,6 +244,8 @@ void corpus(ID3D11Device* device, ID3D11DeviceContext* context, const std::wstri
         {L"vs_01DA82F8D0EA0C99", L"ps_2C3ADCD2FCD47298", false},
         // 2026-11-05 (Frontier 14:37, a bartender): an NPC's eyes, keyed for VR with the second skin.
         {L"vs_33A5025C48FC8259", L"ps_7AA0441EE0E88667", false},
+        // 2026-12-05 (Pioneer Supplies, the shop preview): the eyes' flat pixel shader. Same vertex shader, flatPs.
+        {L"vs_33A5025C48FC8259", L"ps_6B8C26FAC5558C6C", false},
         // 2026-11-08 (Frontier 11:03, on foot beside the SRV at a planet): the family's stock G-buffer material that
         // refused the view for want of a source, drawn with the HDR world camera's bytes. Keyed in both profiles.
         {L"vs_DE545DC8EE4FBB87", L"ps_60D69AB6C65C549A", false},
@@ -490,6 +492,25 @@ int wmain(int argc, wchar_t** argv) {
         check(!edvr::engineVelocityPoolFamilyVs(a.vs) && !edvr::engineVelocityPoolFamilyPair(a.vs, a.ps) &&
               !edvr::engine_velocity_family::supportedPair(a.vs, a.ps),
               "flat: the rigid body and the eyes stay unkeyed");
+    }
+    {
+        // The eyes in flat (2026-12-05): unkeyed with fix.character_motion off (above), and with it on their flat pixel shader is keyed,
+        // exports E and is never a scene source, so a frame holding them is not vetoed as a stock family draw.
+        namespace evf = edvr::engine_velocity_family;
+        const uint64_t eyesVs = 0x33A5025C48FC8259ull, eyesFlatPs = 0x6B8C26FAC5558C6Cull;
+        evf::g_flatSkinnedFamilies.store(true);
+        const int family = evf::familyForProfile(eyesVs, true);
+        check(family >= 0 && evf::keyedPs(family, eyesFlatPs, true) && !evf::supportedPair(eyesVs, eyesFlatPs) &&
+                  !evf::flatSceneSource(family) && evf::skinPair(eyesVs, eyesFlatPs),
+              "flat, character motion on: the eyes' flat pixel shader is keyed for motion, exports E and is not a scene source");
+        // The rigid family (2026-12-05, the suit loadout page): keyed for motion with character motion on, never a scene source.
+        const uint64_t rigidVs = 0x8B589D25B2A0ADDCull, rigidPs = 0x7268762D11A610F2ull;
+        const int rigid = evf::familyForProfile(rigidVs, true);
+        check(rigid >= 0 && evf::keyedPs(rigid, rigidPs, true) && !evf::supportedPair(rigidVs, rigidPs) && !evf::flatSceneSource(rigid),
+              "flat, character motion on: the rigid family is keyed for motion and is not a scene source");
+        evf::g_flatSkinnedFamilies.store(false);
+        check(!evf::keyedPs(evf::familyOfVs(eyesVs), eyesFlatPs, true),
+              "flat, character motion off: the eyes stay unkeyed");
     }
     edvr::g_runtimeProfile = edvr::RuntimeProfile::Vr;
     for (const auto& a : flatOnlyNpcPairs) {
