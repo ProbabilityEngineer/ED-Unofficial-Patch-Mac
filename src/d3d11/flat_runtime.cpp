@@ -4724,6 +4724,7 @@ void flatRuntimePresent(IDXGISwapChain* swap, uint64_t frame, HRESULT hr, UINT f
     s.covFrameLocallyRefused = false;
     const auto mode = Config::get().requestedTemporalMode();
     const bool enabled = temporalModeEnabled(mode);
+    g_mfxVersionWanted.store(Config::get().getString("fix.metalfx_version", "3") == "4" ? 4u : 3u, std::memory_order_relaxed);
     const bool refusalViewWanted = Config::get().getBool("advanced.flat_refusal_view", false);
     if (refusalViewWanted != s.refusalView || !s.refusalViewRead) {
         s.refusalView = refusalViewWanted; s.refusalViewRead = true;

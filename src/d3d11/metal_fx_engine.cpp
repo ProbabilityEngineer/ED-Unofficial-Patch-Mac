@@ -1,6 +1,7 @@
 // metal_fx_engine.cpp -- see metal_fx_engine.h for what this is and why it
 // exists. All of it is the DXMT extension interface: a QueryInterface, one
 // capability query, and one call. There is no Metal here.
+#include <cstdio>
 #include "metal_fx_engine.h"
 
 #include <d3d11.h>
@@ -82,7 +83,6 @@ void sayUnavailable(const char *what, const char *reason) {
 }
 
 // Said once a session, so the dispatch proof below is logged once.
-bool g_saidGeneration = false;
 
 // The one-time query. Returns the cached extension or null, and sets *why on
 // every path that did not get one. A failed QI is the load-bearing refusal:
@@ -268,11 +268,47 @@ bool mfxEvaluate(ID3D11DeviceContext *ctx, ID3D11Texture2D *colour, ID3D11Textur
     // Said once a session, next to the dispatch and not at initialisation,
     // so it proves a scaler call actually went out this run rather than
     // only that the capability check passed.
-    if (!g_saidGeneration) {
-        g_saidGeneration = true;
-        Log::get().note("MFX: dispatching TemporalUpscale, MetalFX generation = 3");
+    // MetalFX 4 when fix.metalfx_version asks for it and the fork's DXMT has it. A change of version is a reset: the other
+    // generation's scaler (DXMT caches both) holds history from whenever it last ran.
+    const uint32_t wanted = g_mfxVersionWanted.load(std::memory_order_relaxed) == 4u ? 4u : 3u;
+    static uint32_t s_lastVersion = 0;
+    static const char *s_mfx4Refused = nullptr;   // why MetalFX 4 is not used, once known for this session
+    uint32_t used = 3;
+    if (wanted == 4u && !s_mfx4Refused) {
+        mfx::ContextExt3 *ext3 = nullptr;
+        BOOL have4 = FALSE;
+        if (FAILED(ext->QueryInterface(mfx::kIidContextExt3, reinterpret_cast<void **>(&ext3))) || !ext3) {
+            s_mfx4Refused = "this DXMT has no MetalFX 4 interface (IMTLD3D11ContextExt3; the fork's metalfx4 build has it)";
+        } else if (FAILED(ext3->CheckFeatureSupport(mfx::Feature::MetalFxTemporalScalerMetal4, &have4, sizeof(have4))) ||
+                   !have4) {
+            s_mfx4Refused = "DXMT says MetalFX 4 is unavailable on this GPU or macOS";
+        } else {
+            if (s_lastVersion != 4u) desc.InReset = TRUE;
+            const HRESULT hr = ext3->TemporalUpscaleEx(&desc, mfx::kFxGenerationMetal4);
+            if (SUCCEEDED(hr)) {
+                used = 4;
+            } else {
+                static char why4[96];
+                std::snprintf(why4, sizeof(why4), "DXMT refused the MetalFX 4 request (hr=0x%08lx)",
+                              static_cast<unsigned long>(hr));
+                s_mfx4Refused = why4;
+            }
+        }
+        if (ext3) ext3->Release();
+        if (s_mfx4Refused)
+            Log::get().note("MFX: MetalFX 4 asked for (fix.metalfx_version = 4), not used: %s; MetalFX 3 runs instead",
+                            s_mfx4Refused);
     }
-    ext->TemporalUpscale(&desc);
+    if (used == 3u) {
+        if (s_lastVersion != 3u && s_lastVersion != 0u) desc.InReset = TRUE;
+        ext->TemporalUpscale(&desc);
+    }
+    if (used != s_lastVersion) {
+        Log::get().note("MFX: dispatching %s, MetalFX generation = %u", used == 4u ? "TemporalUpscaleEx" : "TemporalUpscale",
+                        used);
+        s_lastVersion = used;
+    }
+    if (wanted == 3u) s_mfx4Refused = nullptr;   // asking for 4 again tries again
     return true;
 }
 

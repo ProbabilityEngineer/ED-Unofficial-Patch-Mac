@@ -124,7 +124,9 @@ BANNED_IN_BACKEND = [
     ("NVSDK_NGX", "the backend must not route through the NGX SDK"),
     ("NvAPI", "the backend must not route through NVAPI"),
     ("DXMT_ENABLE_NVEXT", "the backend must not require the NVEXT registry gate"),
-    ("TemporalUpscaleEx", "there is no MetalFX 4 path: the backend speaks TemporalUpscale only"),
+    # TemporalUpscaleEx is allowed since the metalfx4 branch (2026-12-05): fix.metalfx_version = 4 asks the fork's DXMT for
+    # MetalFX 4 through IMTLD3D11ContextExt3, the same descriptor with the generation named. DXMT still builds, encodes and
+    # commits every Metal 4 object; the MTL4 bans below are what keep it that way.
     ("IMTLD3D11ContextExt2", "there is no MetalFX 4 path: Ext/Ext1 are the whole interface"),
     ("MTL4FX", "MetalFX 4 is not reached from here at all, neither through DXMT nor directly"),
     ("MTL4Compiler", "MetalFX 4's compiler is DXMT's; EDVR must not create one"),

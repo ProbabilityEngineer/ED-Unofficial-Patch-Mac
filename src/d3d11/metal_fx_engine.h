@@ -49,6 +49,7 @@
 // field as evidence the picture is right.
 #pragma once
 
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <type_traits>
@@ -144,6 +145,9 @@ static_assert(sizeof(TemporalUpscaleDesc) % alignof(TemporalUpscaleDesc) == 0, "
 // and not a fault.
 enum class Feature : int {
     MetalFxTemporalScaler = 0,
+    // The fork's metalfx4 branch (local only): whether this GPU and macOS have MetalFX 4's temporal scaler
+    // (MTL_FEATURE_METALFX_TEMPORAL_SCALER_METAL4). FALSE, not an error, where they do not; stock DXMT answers E_INVALIDARG.
+    MetalFxTemporalScalerMetal4 = 1,
     // ed-metalfx's DXMT fork only (its d3d11_interfaces.hpp, MTL_FEATURE_PRIVATE_PARTIAL_WRITEMASK_DISCARD_FIXED): the build emulates
     // partial colour write masks in pixel shaders that discard, which the Apple driver mishandles. Stock DXMT answers E_INVALIDARG.
     PrivatePartialWriteMaskDiscardFixed = 0x45440001,
@@ -177,6 +181,17 @@ struct ContextExt1 : public ContextExt {
                                                           UINT featureSupportDataSize) = 0;
 };
 
+// The fork's metalfx4 branch (local only, d3d11_interfaces.hpp IMTLD3D11ContextExt3): the same descriptor with the scaler's
+// generation named (0 MetalFX 3, 1 MetalFX 4). It answers whether DXMT accepted the request: S_OK accepted (not "ran"),
+// DXGI_ERROR_UNSUPPORTED the generation is unavailable, E_INVALIDARG a bad request, E_OUTOFMEMORY / E_FAIL MetalFX 4's own
+// objects could not be made. A refused request leaves the output untouched: DXMT never substitutes MetalFX 3 for 4.
+constexpr GUID kIidContextExt3 = {0xe6fc275cu, 0x395cu, 0x4134u,
+                                  {0xaf, 0xaf, 0x58, 0x26, 0xdd, 0xc0, 0x7e, 0x4e}};
+constexpr UINT kFxGenerationMetal4 = 1;
+struct ContextExt3 : public ContextExt1 {
+    virtual HRESULT STDMETHODCALLTYPE TemporalUpscaleEx(const TemporalUpscaleDesc *pDesc, UINT fxGeneration) = 0;
+};
+
 } // namespace mfx
 
 // Is MetalFX temporal scaling usable from this context? Asks the live DXMT
@@ -192,6 +207,10 @@ struct ContextExt1 : public ContextExt {
 // only the vendor-extension entry point, not this one. Cheap after the first
 // call; the extension pointer is cached per context.
 bool mfxAvailable(ID3D11DeviceContext* ctx, const char** why);
+
+// fix.metalfx_version (live): 4 asks for MetalFX 4 through the fork's IMTLD3D11ContextExt3; 3, or anything DXMT refuses,
+// is MetalFX 3 through the original TemporalUpscale. Set by flat_runtime.cpp each frame.
+inline std::atomic<uint32_t> g_mfxVersionWanted{3};
 
 // One frame. colour is fp16 RGBA at w x h (the canonical MetalFX colour
 // format), depth r32f and mv rg16f at the same size, out fp16 RGBA at
