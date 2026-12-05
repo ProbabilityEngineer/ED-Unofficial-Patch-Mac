@@ -502,12 +502,15 @@ void prep(uint3 id:SV_DispatchThreadID) {
             }
             if(!foregroundValid && experiment==2u && flags.x==0){motion=0;foregroundActualMotion=true;foregroundValid=true;}
         }
+        if(foregroundValid && experiment==6u)motion=0;   // TEMPORARY (weapon AA diagnostic): zero, the map's motion left out
         reject=foregroundValid?0:1;expected=foregroundValid?depth:0;
         cls=foregroundValid?kClassWeapon:kClassWeaponRefused;
         // Why a rejected draw has no history: the map's vertex shader names the cause in x of its class-2 samples, 1..7, and only there
         // (x is motion in a valid sample). Bits 4-6 of the class byte carry it to the census and nothing else reads it back: no value
         // the prep writes below depends on it. A pixel with no sample, or a valid sample refused here, carries 0.
         if(!foregroundValid && foregroundSample.w==2 && foregroundSample.x>=1 && foregroundSample.x<=7)cls|=uint(foregroundSample.x)<<4;
+)HLSL"
+R"HLSL(
     } else if(attached) {
         float4 m=fpMotionLoaded?fpMotion:FirstPersonMotion.Load(int3(q,0));
         // The previous position in render pixels. Leaving the frame is disocclusion, not something to extrapolate.
