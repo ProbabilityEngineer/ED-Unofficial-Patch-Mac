@@ -154,17 +154,28 @@ float4 main(float4 p:SV_Position,float4 old:TEXCOORD0,nointerpolation uint valid
  if(slot>=0x007fffff)discard;
  int2 q=int2(p.xy);float4 owner=FinalOwner.Load(int3(q,0));
  float marker=-float(slot*2+3);
- if(asuint(owner.x)!=asuint(marker) || asuint(owner.y)!=asuint(p.z) ||
-    asuint(owner.z)!=asuint(float(primitive)) || asuint(owner.w)!=asuint(float(provenance.x)) ||
-    asuint(RawDepth.Load(int3(q,0)))!=asuint(owner.y))discard;
- float canonical=p.z*previousPhaseDepth.z/actualNear;
- // TEMPORARY (weapon AA diagnostic, 2026-12-05): every held-gun pixel in the training mission landed here. Off, the sample says so as before
- // (z -1, w 0) and carries the raw depth and the draw's near in x and y, which nothing reads when w is 0 but the prep's diagnostic; with the
- // experiment's clamp (identityMode.w) the depth is clamped into [0,1] (1, the near plane, when it is not finite) and the motion is kept.
- if(!isfinite(canonical) || canonical<0 || canonical>1){
-  if(identityMode.w==0)return float4(p.z,actualNear,-1,0);
-  canonical=isfinite(canonical)?saturate(canonical):1;
+ if(asuint(owner.x)!=asuint(marker))discard;
+ // TEMPORARY (weapon AA diagnostic round 3, 2026-12-05): on the training mission's held gun nearly every pixel had no sample (the map's
+ // clear, z -1). Which bit-exact check failed: 1 this raster's depth is not the owner's, 2 the primitive, 4 the provenance, 8 the raw depth
+ // is not the owner's. identityMode.w (advanced.flat_weapon_experiment): 0 discard as before; 1 report (a sample with z -2, w 0: x the
+ // mask, y the depth's relative difference; the prep treats it as no sample, exactly as the clear); 2 tolerant (a depth within 1e-4 relative
+ // and any primitive are accepted, other failures reported).
+ const float rawDepth=RawDepth.Load(int3(q,0));
+ uint fail=0u;
+ if(asuint(owner.y)!=asuint(p.z))fail|=1u;
+ if(asuint(owner.z)!=asuint(float(primitive)))fail|=2u;
+ if(asuint(owner.w)!=asuint(float(provenance.x)))fail|=4u;
+ if(asuint(rawDepth)!=asuint(owner.y))fail|=8u;
+ if(fail!=0u){
+  const float rel=abs(p.z-owner.y)/max(abs(owner.y),1e-30);
+  const bool tolerated=identityMode.w==2u && (fail&~3u)==0u && rel<=1e-4;
+  if(!tolerated){
+   if(identityMode.w==0u)discard;
+   return float4(float(fail),rel,-2,0);
+  }
  }
+ float canonical=p.z*previousPhaseDepth.z/actualNear;
+ if(!isfinite(canonical) || canonical<0 || canonical>1)return float4(0,0,-1,0);
  // A rejected sample has no motion; its x says why (the table above the vertex shader's source).
  if(valid!=1)return float4(float(reason),0,canonical,2);
  // Preserve the actual homogeneous projection, including negative W and its

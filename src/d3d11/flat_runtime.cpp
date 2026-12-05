@@ -4733,13 +4733,13 @@ void flatRuntimePresent(IDXGISwapChain* swap, uint64_t frame, HRESULT hr, UINT f
     }
     {
         const std::string e = Config::get().getString("advanced.flat_weapon_experiment", "off");
-        const uint32_t wanted = e == "accept" ? 1u : e == "still" ? 2u : e == "world" ? 3u : e == "clamp" ? 4u : 0u;
-        g_flatForegroundDepthClamp.store(wanted == 4u ? 1u : 0u, std::memory_order_relaxed);
+        const uint32_t wanted = e == "accept" ? 1u : e == "still" ? 2u : e == "world" ? 3u : e == "report" ? 4u : e == "tolerant" ? 5u : 0u;
+        g_flatForegroundDepthClamp.store(wanted == 4u ? 1u : wanted == 5u ? 2u : 0u, std::memory_order_relaxed);
         if (wanted != s.weaponExperiment || !s.weaponExperimentRead) {
             s.weaponExperiment = wanted; s.weaponExperimentRead = true;
             Log::get().note("flat runtime: weapon experiment %s (advanced.flat_weapon_experiment, TEMPORARY diagnostic): accept uses a valid "
                             "first-person map sample the prep refuses, still keeps a refused first-person pixel's history with no motion, world "
-                            "sends first-person pixels down the world path, clamp has the SDK map keep a sample whose depth is out of range (its depth clamped); the census runs while it is not off",
+                            "sends first-person pixels down the world path, report has the SDK map say which bit-exact check failed, tolerant accepts a depth within 1e-4 and any primitive; the census runs while it is not off",
                             flatMonoWeaponExperimentName(wanted));
         }
     }
@@ -5387,8 +5387,8 @@ void flatRuntimePresent(IDXGISwapChain* swap, uint64_t frame, HRESULT hr, UINT f
                     }
                     if(!u)std::snprintf(depths[k],sizeof(depths[k]),"none");
                 }
-                Log::get().note("flat weapon diag depth 5s: map-depth-range pixels by raw depth: %s; by the draw's near (clip z): %s; common near=%.9g "
-                                "(the map's canonical depth is raw depth x common near / the draw's near; TEMPORARY diagnostic)",
+                Log::get().note("flat weapon diag checks 5s: map-check-failed pixels by failed check: %s; by the depth's relative difference: %s; "
+                                "common near=%.9g (report/tolerant only; TEMPORARY diagnostic)",
                     depths[0],depths[1],s.weaponDiagCommonNear);
                 Log::get().note("flat weapon diag 5s: experiment=%s accepted=%llu refused=%llu experiment-kept=%llu; refused by cause: %s; "
                                 "map motion px, accepted: %s; refused: %s (TEMPORARY diagnostic; none = no sample with motion)",

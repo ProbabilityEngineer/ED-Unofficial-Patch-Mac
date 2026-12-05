@@ -1646,7 +1646,7 @@ bool flatMonoResolve(ID3D11Device* device,ID3D11DeviceContext* context,const Fla
     constants.debug[2]=overlay?1u:0u;
     constants.debug[3]=(foreground?2u:(untrusted?1u:0u))|(skin?4u:0u);
     if(f.staleRecordTerm && depthCheck)constants.debug[3]|=16u;
-    constants.debug[3]|=(f.weaponExperiment<4u?f.weaponExperiment:0u)<<6;   // clamp (4) is the map's, not the prep's   // TEMPORARY (weapon AA diagnostic): advanced.flat_weapon_experiment
+    constants.debug[3]|=(f.weaponExperiment<4u?f.weaponExperiment:0u)<<6;   // report (4) and tolerant (5) are the map's, not the prep's   // TEMPORARY (weapon AA diagnostic): advanced.flat_weapon_experiment
     if(vehicleNow) {
         constants.debug[3]|=32u;
         for(int i=0;i<3;++i){constants.vehiclePosNow[i]=f.vehiclePosition[0][i];constants.vehiclePosPrev[i]=f.vehiclePosition[1][i];}
