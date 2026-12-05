@@ -242,7 +242,7 @@ bool mfxEvaluate(ID3D11DeviceContext *ctx, ID3D11Texture2D *colour, ID3D11Textur
     desc.AutoExposure = FALSE;
     // The HDR route: a fixed exposure of 1.0 (unitExposure), automatic exposure only if that texture could not be made. The LDR copy
     // route keeps what it always had: automatic exposure off and no texture.
-    if (hdr) {
+    if (hdr || g_mfxCopyUnitExposure.load(std::memory_order_relaxed)) {   // TEMPORARY round 10: or the copy route, experiment exposure
         ID3D11Texture2D *unit = unitExposure(ctx);
         desc.ExposureTexture = unit;
         desc.AutoExposure = unit ? FALSE : TRUE;

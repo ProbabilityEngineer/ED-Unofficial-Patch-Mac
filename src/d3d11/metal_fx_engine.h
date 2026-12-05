@@ -49,6 +49,7 @@
 // field as evidence the picture is right.
 #pragma once
 
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <type_traits>
@@ -233,6 +234,8 @@ inline float mfxJitterOffsetY(float jy) { return kJitterSign * jy; }
 
 // The call below is the ORIGINAL TemporalUpscale on the ORIGINAL Ext1
 // interface: one descriptor in, no generation select, no fallback.
+// TEMPORARY (weapon AA diagnostic round 10): the copy route gets the HDR route's fixed exposure texture too (experiment exposure, 8).
+inline std::atomic<bool> g_mfxCopyUnitExposure{false};
 bool mfxEvaluate(ID3D11DeviceContext* ctx, ID3D11Texture2D* colour, ID3D11Texture2D* depth,
                  ID3D11Texture2D* mv, ID3D11Texture2D* out, uint32_t w, uint32_t h, uint32_t outW,
                  uint32_t outH, float jx, float jy, bool reset, const char** why, bool hdr);

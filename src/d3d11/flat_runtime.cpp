@@ -4735,13 +4735,14 @@ void flatRuntimePresent(IDXGISwapChain* swap, uint64_t frame, HRESULT hr, UINT f
     }
     {
         const std::string e = Config::get().getString("advanced.flat_weapon_experiment", "off");
-        const uint32_t wanted = e == "accept" ? 1u : e == "still" ? 2u : e == "world" ? 3u : e == "report" ? 4u : e == "tolerant" ? 5u : e == "zero" ? 6u : e == "exact" ? 7u : 0u;
+        const uint32_t wanted = e == "accept" ? 1u : e == "still" ? 2u : e == "world" ? 3u : e == "report" ? 4u : e == "tolerant" ? 5u : e == "zero" ? 6u : e == "exact" ? 7u : e == "exposure" ? 8u : 0u;
         g_flatForegroundDepthClamp.store(wanted == 4u ? 1u : wanted == 5u ? 2u : 0u, std::memory_order_relaxed);
+        g_mfxCopyUnitExposure.store(wanted == 8u, std::memory_order_relaxed);
         if (wanted != s.weaponExperiment || !s.weaponExperimentRead) {
             s.weaponExperiment = wanted; s.weaponExperimentRead = true;
             Log::get().note("flat runtime: weapon experiment %s (advanced.flat_weapon_experiment, TEMPORARY diagnostic): accept uses a valid "
                             "first-person map sample the prep refuses, still keeps a refused first-person pixel's history with no motion, world "
-                            "sends first-person pixels down the world path, report has the SDK map say which bit-exact check failed, tolerant accepts a depth within 1e-4 and any primitive, zero gives every first-person pixel the map keeps no motion at all, exact makes MetalFX's inputs the render size (a true upscaler); the census runs while it is not off",
+                            "sends first-person pixels down the world path, report has the SDK map say which bit-exact check failed, tolerant accepts a depth within 1e-4 and any primitive, zero gives every first-person pixel the map keeps no motion at all, exact makes MetalFX's inputs the render size (a true upscaler), exposure gives the copy route MetalFX's fixed exposure of 1.0 as the HDR route has; the census runs while it is not off",
                             flatMonoWeaponExperimentName(wanted));
         }
     }
