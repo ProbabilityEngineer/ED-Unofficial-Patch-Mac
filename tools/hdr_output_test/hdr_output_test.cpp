@@ -497,9 +497,11 @@ void shaderIdentities() {
     const HdrShaderIdentity ids[] = {
         {3192, 0xD7E646E3u, 0x75028D69C8E1B8E9ull},
         {2244, 0x6BE69EF3u, 0x3B86E25519AA3DA6ull},
-        {268, 0xD6A846C8u, 0x3C4D865B7031B44Cull}};
-    const HdrShaderKind kinds[] = {HdrShaderKind::ToneBloom, HdrShaderKind::ToneNoBloom, HdrShaderKind::Copy};
-    for (unsigned i = 0; i < 3; ++i) {
+        {268, 0xD6A846C8u, 0x3C4D865B7031B44Cull},
+        {1568, 0x7D1FB0C5u, 0x753C024E1CF240D4ull}};
+    const HdrShaderKind kinds[] = {HdrShaderKind::ToneBloom, HdrShaderKind::ToneNoBloom, HdrShaderKind::Copy,
+                                   HdrShaderKind::MapTone};
+    for (unsigned i = 0; i < 4; ++i) {
         check(hdrShaderMatch(ids[i]) == kinds[i], "exact identity chooses its own HDR variant");
         auto bad = ids[i]; ++bad.bytes;
         check(hdrShaderMatch(bad) == HdrShaderKind::None, "wrong length refuses");

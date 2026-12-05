@@ -3,7 +3,7 @@
 #include <cstdint>
 
 namespace edvr {
-enum class HdrShaderKind { None, ToneBloom, ToneNoBloom, Copy };
+enum class HdrShaderKind { None, ToneBloom, ToneNoBloom, Copy, MapTone };
 
 struct HdrShaderIdentity {
     size_t bytes;
@@ -35,11 +35,14 @@ inline HdrShaderKind hdrShaderMatch(const HdrShaderIdentity& id) {
         return HdrShaderKind::ToneNoBloom;
     if (id.bytes == 268 && id.crc == 0xD6A846C8u && id.fnv == 0x3C4D865B7031B44Cull)
         return HdrShaderKind::Copy;
+    // The System and Galaxy maps' tone pass, ps 9270C355389DA302 (2026-12-05 capture; kHdrMapToneReplacementPs).
+    if (id.bytes == 1568 && id.crc == 0x7D1FB0C5u && id.fnv == 0x753C024E1CF240D4ull)
+        return HdrShaderKind::MapTone;
     return HdrShaderKind::None;
 }
 
 inline HdrShaderKind hdrShaderKind(const void* data, size_t bytes) {
-    if (!data || (bytes != 3192 && bytes != 2244 && bytes != 268))
+    if (!data || (bytes != 3192 && bytes != 2244 && bytes != 268 && bytes != 1568))
         return HdrShaderKind::None;
     return hdrShaderMatch(hdrShaderIdentity(data, bytes));
 }

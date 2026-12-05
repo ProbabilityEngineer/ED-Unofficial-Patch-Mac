@@ -482,6 +482,135 @@ float4 m(float3 v0 : TEXCOORD1) : SV_Target {
     return float4(y, 1.0);
 })HLSL";
 
+// map_tone_hdr_ps (ED-UP for Mac, 2026-12-05)
+// The System and Galaxy maps' own tone pass, replaced: vs CFA91824129ECBBC with ps 9270C355389DA302 (len 1568, CRC32 7D1FB0C5,
+// FNV-1a 753C024E1CF240D4), full screen into a 16-bit float target, then the game's final copy (which ED-UP's copy replacement scales
+// as it does the world's). Read from the bytecode the capture build dumped (local only); the game's shader is a filmic curve with
+// its own constants, not the world's tone, and it ended in a saturate, so the maps reached the display as SDR. Here it is the same
+// curve up to a release, then the straight line it was heading along, then the knee to the display's peak; below the release the
+// picture is the game's own. The bytecode, written out:
+//     s = t0(uv) * E, b = clamp(t1(uv) * E, 0, 64500 E)                         E = cb2[2].x
+//     x = cb2[1].w >= 0 ? s + cb2[1].w (b - s) : s + b;  x = clamp(x, 0, 64500 E) * cb2[7].x
+//     h = ((x (A x + C B) + D E') / (x (A x + B) + D F) - E'/F) / W              A..D = cb2[3], E' F W = cb2[4].xyz
+//     g = saturate(h^cb2[9].z * cb2[10].y + cb2[9].y)                             the game's gamma, contrast and lift
+//     g = l + cb2[10].z (g - l), l = dot(g, (0.3086, 0.6094, 0.082));  rgb = g cb2[10].x;  a = clamp(t0(uv).a E, 0, 64500 E)
+inline constexpr char kHdrMapToneReplacementPs[] = R"HLSL(
+Texture2D<float4> t0 : register(t0);
+SamplerState      s0 : register(s0);
+Texture2D<float4> t1 : register(t1);
+SamplerState      s1 : register(s1);
+cbuffer           cb2 : register(b2) { float4 cb2[11]; };
+#ifdef EDVR_LIVE_NITS
+// The same nits buffer as the world's tone (hdr_output.cpp); unbound it reads 0 and the values compiled in stand.
+cbuffer edvrHdrNits : register(b13) { float4 edvrNits; float4 edvrRelease; };
+#endif
+#ifndef PEAK_WHITE_NITS
+#define PEAK_WHITE_NITS 1000.0
+#endif
+#ifndef DIFFUSE_WHITE_NITS
+#define DIFFUSE_WHITE_NITS 203.0
+#endif
+#ifndef HDR_TONE_HUE_PRESERVE
+#define HDR_TONE_HUE_PRESERVE 1
+#endif
+#ifndef HDR_TONE_KNEE
+#define HDR_TONE_KNEE 1
+#endif
+#define PEAK_RATIO (PEAK_WHITE_NITS / DIFFUSE_WHITE_NITS)
+#define KNEE_FRACTION 0.75
+#define ANCHOR 0.163979921774
+#define SHOULDER_COMPRESSION 1.5
+#define DISPLAY_GAMMA 2.2
+#define FP16_HEADROOM 64500.0
+// Where the straight line takes over: the curve's output at 60% of white, as the world tone's default release (advanced.hdr_release
+// late), so everything the map shows below that is SDR's own and only what the curve squeezes towards its ceiling extends.
+#define MAP_RELEASE_Y 0.6
+
+float3 mapCurve(float3 x) {
+    const float A = cb2[3].x, B = cb2[3].y, C = cb2[3].z, D = cb2[3].w, E = cb2[4].x, F = cb2[4].y;
+    return ((x * (A * x + C * B) + D * E) / (x * (A * x + B) + D * F) - E / F) / cb2[4].z;
+}
+float mapCurveSlope(float x) {
+    const float A = cb2[3].x, B = cb2[3].y, C = cb2[3].z, D = cb2[3].w, E = cb2[4].x, F = cb2[4].y;
+    const float num = x * (A * x + C * B) + D * E, den = x * (A * x + B) + D * F;
+    return ((2.0 * A * x + C * B) * den - num * (2.0 * A * x + B)) / (den * den * cb2[4].z);
+}
+// The input at which the curve reaches MAP_RELEASE_Y: the larger root of A(1-g)x^2 + B(C-g)x + D(E-gF) = 0, g = y W + E/F. 0 when
+// the curve never gets there (its ceiling is lower) or the constants make no rising curve: then the curve stands alone, unclipped.
+float mapRelease() {
+    const float A = cb2[3].x, B = cb2[3].y, C = cb2[3].z, D = cb2[3].w, E = cb2[4].x, F = cb2[4].y;
+    if (!(F != 0.0) || !(cb2[4].z > 0.0)) return 0.0;
+    const float g = MAP_RELEASE_Y * cb2[4].z + E / F;
+    const float a = A * (1.0 - g), b = B * (C - g), c = D * (E - g * F);
+    const float disc = b * b - 4.0 * a * c;
+    if (!(a > 1e-8) || !(disc >= 0.0)) return 0.0;
+    const float x = (-b + sqrt(disc)) / (2.0 * a);
+    return x > 0.0 && mapCurveSlope(x) > 0.0 ? x : 0.0;
+}
+float3 kneeRolloff(float3 x, float peak) {
+    const float k = KNEE_FRACTION * peak;
+    const float r = peak - k;
+    float3 d = max(x - k, 0.0);
+    return min(x, k) + r * d / (d + r);
+}
+float3 anchoredShoulder(float3 color, float peak, float anchor, float strength) {
+    float3 shoulder_range = peak - anchor;
+    float3 dist = max(color - anchor, 0.0);
+    float3 flat_weight = exp2(-shoulder_range / (strength * dist));
+    float3 denom = mad(dist, flat_weight, shoulder_range);
+    return mad(shoulder_range, dist / denom, color - dist);
+}
+
+// The whole pass on one pixel's samples: scene (t0, with its alpha) and bloom (t1).
+float4 mapTone(float4 scene, float3 bloom) {
+    const float E = cb2[2].x;
+    const float cap = FP16_HEADROOM * E;
+    const float4 s = scene * E;
+    const float3 b = clamp(bloom * E, 0.0, cap);
+    float3 x = cb2[1].w >= 0.0 ? s.rgb + cb2[1].w * (b - s.rgb) : s.rgb + b;
+    x = clamp(x, 0.0, cap) * cb2[7].x;
+    const float alpha = clamp(s.a, 0.0, cap);
+
+    // The curve to the release, then its tangent there: same value, same slope, rising without a ceiling.
+    const float xr = mapRelease();
+    float3 h = mapCurve(x);
+    if (xr > 0.0) h = x > xr ? MAP_RELEASE_Y + mapCurveSlope(xr) * (x - xr) : h;
+    h = max(h, 0.0);
+
+    // The game's gamma, contrast, lift and saturation, as it ran them, less the saturate.
+    float3 g = max(pow(h, cb2[9].z) * cb2[10].y + cb2[9].y, 0.0);
+    const float l = dot(g, float3(0.308600008, 0.609399974, 0.0820000023));
+    g = max(cb2[10].z * (g - l) + l, 0.0);
+
+    // Highlights to the display's peak, in scene whites, as the world's tone does (advanced.hdr_highlights, hdr_rolloff).
+#ifdef EDVR_LIVE_NITS
+    const uint liveFlags = (uint)(edvrNits.w + 0.5);
+    const bool doHue = liveFlags != 0 ? (liveFlags & 2) != 0 : HDR_TONE_HUE_PRESERVE != 0;
+    const bool doKnee = liveFlags != 0 ? (liveFlags & 8) != 0 : HDR_TONE_KNEE != 0;
+#else
+    const bool doHue = HDR_TONE_HUE_PRESERVE != 0;
+    const bool doKnee = HDR_TONE_KNEE != 0;
+#endif
+    float3 y = pow(g, DISPLAY_GAMMA);
+    if (doHue) {
+        const float peakChannel = max(max(y.r, y.g), y.b);
+        if (doKnee)
+            y *= peakChannel > KNEE_FRACTION * PEAK_RATIO ? kneeRolloff(peakChannel.xxx, PEAK_RATIO).x / peakChannel : 1.0;
+        else
+            y *= peakChannel > ANCHOR ? anchoredShoulder(peakChannel.xxx, PEAK_RATIO, ANCHOR, SHOULDER_COMPRESSION).x / peakChannel : 1.0;
+    } else {
+        y = doKnee ? kneeRolloff(y, PEAK_RATIO) : anchoredShoulder(y, PEAK_RATIO, ANCHOR, SHOULDER_COMPRESSION);
+    }
+    // Back to the game's display encoding, where the world's tone replacement leaves its image too, and its output scale.
+    g = pow(max(y, 0.0), 1.0 / DISPLAY_GAMMA) * cb2[10].x;
+    return float4(min(g, FP16_HEADROOM), alpha);
+}
+
+float4 m(float2 v0 : TEXCOORD1) : SV_Target {
+    return mapTone(t0.Sample(s0, v0), t1.Sample(s1, v0).rgb);
+}
+)HLSL";
+
 // copyscale_ps.hlsl
 // The game's final-copy passthrough, replaced: it rescales the tone shader's
 // 261-nit diffuse-white unit into the 500-nit graphics-white unit the output

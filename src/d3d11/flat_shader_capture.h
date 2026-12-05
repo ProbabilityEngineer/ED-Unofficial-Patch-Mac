@@ -35,6 +35,10 @@ inline constexpr FlatShaderCaptureKey kFlatShaderCaptureKeys[] = {
     // 2026-12-04, shop preview models without AA (Pioneer Supplies): the small blended draws of the 2026-11-24 census into the
     // 1024x1024 preview target.
     {'v', 0x78F5F08D02EE38CCull}, {'p', 0x80D2471DFF02654Full},
+    // 2026-12-05: the shop preview's tone (census 2026-12-05 07:41:00, Pioneer Supplies with the suit up, draw #127: vs CFA91824129ECBBC,
+    // the world's LUT, HDR scene and bloom at t0..t2). Neither the AA nor the HDR knows it, so the preview drew with no AA
+    // (no-known-tone-pass the whole visit) and, very likely, in SDR. Teaching either needs its bytecode.
+    {'p', 0x2427BEBC2082175Dull},
 };
 inline constexpr size_t kFlatShaderCaptureCount =
     sizeof(kFlatShaderCaptureKeys) / sizeof(kFlatShaderCaptureKeys[0]);
@@ -44,6 +48,6 @@ inline constexpr uint32_t flatShaderCaptureBit(bool flat, char stage, uint64_t h
             return uint32_t(1) << i;
     return 0;
 }
-static_assert(kFlatShaderCaptureCount == 24 && kFlatShaderCaptureCount <= 32,
+static_assert(kFlatShaderCaptureCount == 25 && kFlatShaderCaptureCount <= 32,
               "bounded capture mask must cover the exact missing shader set");
 } // namespace edvr
