@@ -118,6 +118,8 @@ inline constexpr FlatPageRow kFlatDebugRows[] = {
     {"advanced", "haze_count", FlatRowRead::Allowlist},
     // HDR scene light in the log (2026-12-02): advanced.hdr_scene_log, the 30 s "hdr scene light" line. Live, off by default. After haze_count: edvr.ini order.
     {"advanced", "hdr_scene_log", FlatRowRead::Allowlist},
+    // TEMPORARY (weapon AA diagnostic, 2026-12-05): advanced.flat_weapon_experiment, off | accept | still | world. Live. After hdr_scene_log: edvr.ini order.
+    {"advanced", "flat_weapon_experiment", FlatRowRead::Allowlist},
 };
 inline constexpr size_t kFlatDebugRowCount = sizeof(kFlatDebugRows) / sizeof(kFlatDebugRows[0]);
 // The generated page name the Debug rows carry (the `menu debug` token).

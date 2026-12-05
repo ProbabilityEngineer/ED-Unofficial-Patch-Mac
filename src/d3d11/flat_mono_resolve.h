@@ -194,6 +194,8 @@ struct FlatMonoResolveFrame {
     // a refused first-person pixel keeps its history with no motion instead (the prep, debug.w bit 6). A held weapon moves with the
     // camera, so no motion on screen is close to true even in turns; its own sway, recoil and animation can trail a little.
     bool firstPersonStillFallback = false;
+    // TEMPORARY (weapon AA diagnostic, 2026-12-05): advanced.flat_weapon_experiment, 0 off, 1 accept, 2 still, 3 world (flatMonoWeaponExperimentName).
+    uint32_t weaponExperiment = 0;
     // The flat census's slot probe (2026-11-20, the shop glass edge; docs/fsr-upscaler-design-2026-09-16.md journal).
     // The flat NumLock draw census is armed: log the 9x9 block at the render target's centre (slot code, stored depth, scene depth,
     // class byte) the prep read. slotProbeCensus is that census's number, for the log line.

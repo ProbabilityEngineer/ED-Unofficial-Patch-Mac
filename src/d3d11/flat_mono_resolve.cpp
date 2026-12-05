@@ -829,7 +829,8 @@ bool inputTexture(ID3D11ShaderResourceView* view,uint32_t width,uint32_t height,
 bool ensureClassTexture(uint32_t width,uint32_t height) {
     if(g.klass.texture && g.klass.srv && g.klass.uav && g.classWidth==width && g.classHeight==height)return true;
     g.klass={};g.classWidth=g.classHeight=0;
-    if(!image(g.device.Get(),width,height,DXGI_FORMAT_R8_UINT,g.klass,true,"class")) {g.klass={};return false;}
+    // R16_UINT (was R8_UINT until the weapon AA diagnostic, 2026-12-05): bits 8-15 carry a first-person pixel's cause and motion length.
+    if(!image(g.device.Get(),width,height,DXGI_FORMAT_R16_UINT,g.klass,true,"class")) {g.klass={};return false;}
     g.classWidth=width;g.classHeight=height;
     return true;
 }
@@ -893,6 +894,12 @@ void pollRefusalCensus(ID3D11DeviceContext* context) {
             for(uint32_t slot=0;slot<kFlatMonoRefusalSlots;++slot)g_refusal.counts[slot]+=row[slot];
             for(uint32_t reason=0;reason<kFlatMonoWeaponReasons;++reason)g_refusal.weaponReasons[reason]+=row[kFlatMonoRefusalSlots+reason];
             g_refusal.skinned+=row[kFlatMonoRefusalSkinned];
+            for(uint32_t c=0;c<kFlatMonoWeaponCauses;++c)g_refusal.weaponCauses[c]+=row[kFlatMonoRefusalCause+c];
+            for(uint32_t b=0;b<kFlatMonoMotionBuckets;++b) {
+                g_refusal.motionAccepted[b]+=row[kFlatMonoRefusalMotionAccepted+b];
+                g_refusal.motionRefused[b]+=row[kFlatMonoRefusalMotionRefused+b];
+            }
+            g_refusal.experimentKept+=row[kFlatMonoRefusalExperimentKept];
         }
         context->Unmap(g.refusalStaging[i].Get(),0);
         ++g_refusal.frames;
@@ -982,8 +989,8 @@ void slotProbeCapture(ID3D11Device* device,ID3D11DeviceContext* context,const Fl
         char text[64];std::snprintf(text,sizeof(text),"depth-%s",why);slotProbeUnreadable(f.frame,f.slotProbeCensus,text,detail);return;
     }
     if(!classTexture){slotProbeUnreadable(f.frame,f.slotProbeCensus,"class-texture-missing");return;}
-    {   // the class texture is ours: R8_UINT at the render size, never a depth-stencil
-        D3D11_TEXTURE2D_DESC sd{};sd.Width=kSlotProbeSize;sd.Height=kSlotProbeSize;sd.MipLevels=1;sd.ArraySize=1;sd.Format=DXGI_FORMAT_R8_UINT;
+    {   // the class texture is ours: R16_UINT at the render size (R8_UINT before the weapon AA diagnostic), never a depth-stencil
+        D3D11_TEXTURE2D_DESC sd{};sd.Width=kSlotProbeSize;sd.Height=kSlotProbeSize;sd.MipLevels=1;sd.ArraySize=1;sd.Format=DXGI_FORMAT_R16_UINT;
         sd.SampleDesc.Count=1;sd.Usage=D3D11_USAGE_STAGING;sd.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
         if(FAILED(device->CreateTexture2D(&sd,nullptr,p.klass.staging.GetAddressOf()))){slotProbeUnreadable(f.frame,f.slotProbeCensus,"class-staging-create-failed");return;}
         const D3D11_BOX box{p.left,p.top,0,p.left+kSlotProbeSize,p.top+kSlotProbeSize,1};
@@ -1005,7 +1012,7 @@ void slotProbeReport(const SlotProbePending& p,const uint8_t* slotsData,UINT slo
         o.dx=static_cast<int>(x)-static_cast<int>(kSlotProbeSize/2);o.dy=static_cast<int>(y)-static_cast<int>(kSlotProbeSize/2);
         o.code=es[0];o.stored=es[1];o.depth=d;
         std::memcpy(&o.storedBits,&es[1],4);std::memcpy(&o.depthBits,&d,4);
-        o.cls=classData[(p.klass.y+y)*classPitch+(p.klass.x+x)];
+        {uint16_t c16=0;std::memcpy(&c16,classData+(p.klass.y+y)*classPitch+(p.klass.x+x)*2u,2);o.cls=c16&0xFFu;}   // R16: the low byte is the old class byte
         // Stale as the prep sees it (engineBefore): a slot code of at least 1 whose stored depth is not, bit for bit, the pixel's depth.
         o.stale=o.code>=1.f && o.depthBits!=o.storedBits;
         if(o.stale)++stale;
@@ -1638,6 +1645,7 @@ bool flatMonoResolve(ID3D11Device* device,ID3D11DeviceContext* context,const Fla
     constants.debug[3]=(foreground?2u:(untrusted?1u:0u))|(skin?4u:0u);
     if(f.staleRecordTerm && depthCheck)constants.debug[3]|=16u;
     if(f.firstPersonStillFallback)constants.debug[3]|=64u;   // a refused first-person pixel keeps its history, no motion (stock DXMT)
+    constants.debug[3]|=(f.weaponExperiment&7u)<<8;   // TEMPORARY (weapon AA diagnostic): advanced.flat_weapon_experiment
     if(vehicleNow) {
         constants.debug[3]|=32u;
         for(int i=0;i<3;++i){constants.vehiclePosNow[i]=f.vehiclePosition[0][i];constants.vehiclePosPrev[i]=f.vehiclePosition[1][i];}

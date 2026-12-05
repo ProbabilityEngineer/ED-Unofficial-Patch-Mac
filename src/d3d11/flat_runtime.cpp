@@ -512,6 +512,9 @@ struct State {
     bool refusalView = false, refusalViewRead = false;
     // Whether the held-weapon fallback's decision was logged (firstPersonFallback below): once a session.
     bool firstPersonFallbackLogged = false;
+    // TEMPORARY (weapon AA diagnostic, 2026-12-05): advanced.flat_weapon_experiment, off | accept | still | world (flatMonoWeaponExperimentName),
+    // read once a Present like the view; the census runs while it is not off, or while the view is on, as well as after F6.
+    uint32_t weaponExperiment = 0; bool weaponExperimentRead = false;
     // advanced.flat_cpu_timing: the census's clocks. Read once a Present; cpuTimingRead makes the first read say its state in the log.
     bool cpuTimingRead = false;
     // The camera term's translation precision (design doc section 104): row 275 is the render origin the camera term subtracts
@@ -4729,6 +4732,17 @@ void flatRuntimePresent(IDXGISwapChain* swap, uint64_t frame, HRESULT hr, UINT f
         s.refusalView = refusalViewWanted; s.refusalViewRead = true;
         Log::get().note("flat runtime: refusal view %s (advanced.flat_refusal_view): %s", refusalViewWanted ? "on" : "off", flatMonoViewLegend());
     }
+    {
+        const std::string e = Config::get().getString("advanced.flat_weapon_experiment", "off");
+        const uint32_t wanted = e == "accept" ? 1u : e == "still" ? 2u : e == "world" ? 3u : 0u;
+        if (wanted != s.weaponExperiment || !s.weaponExperimentRead) {
+            s.weaponExperiment = wanted; s.weaponExperimentRead = true;
+            Log::get().note("flat runtime: weapon experiment %s (advanced.flat_weapon_experiment, TEMPORARY diagnostic): accept uses a valid "
+                            "first-person map sample the prep refuses, still keeps a refused first-person pixel's history with no motion, world "
+                            "sends first-person pixels down the world path; the census runs while it is not off",
+                            flatMonoWeaponExperimentName(wanted));
+        }
+    }
     // mfx as FSR. Stock DXMT keeps every MetalFX scaler it makes, one per output size. Above 1.0 Supersampling MetalFX's output is the
     // render size itself (mfx-native-aa-supersample), so every Supersampling value above 1.0 would leave a scaler behind; FSR runs the
     // same route (fsr-native-aa-supersample) and destroys its context on each size change. So on a DXMT that does not report the
@@ -5347,6 +5361,28 @@ void flatRuntimePresent(IDXGISwapChain* swap, uint64_t frame, HRESULT hr, UINT f
                     (unsigned long long)refused,steady.pixels?100.0*double(refused)/double(steady.pixels):0.0,
                     (unsigned long long)steady.counts[kFlatMonoRefusalStaleKept],(unsigned long long)steady.skinned,s.refusalView?"on":"off",
                     used?classes:"none",usedReasons?reasons:"none");
+                // TEMPORARY (weapon AA diagnostic, 2026-12-05): the first-person pixels in detail (flat_mono_refusal.h kFlatMonoRefusalCause).
+                char causes[512]{};size_t usedCauses=0;
+                for(uint32_t i=0;i<kFlatMonoWeaponCauses && usedCauses<sizeof(causes);++i)if(steady.weaponCauses[i]) {
+                    const int n=std::snprintf(causes+usedCauses,sizeof(causes)-usedCauses,"%s%s=%llu",usedCauses?" ":"",
+                        flatMonoWeaponCauseName(i),(unsigned long long)steady.weaponCauses[i]);
+                    if(n<0)break;usedCauses+=static_cast<size_t>(n);
+                }
+                char motions[2][256]{};
+                for(int k=0;k<2;++k) {
+                    size_t u=0;const uint64_t* m=k?steady.motionRefused:steady.motionAccepted;
+                    for(uint32_t b=0;b<kFlatMonoMotionBuckets && u<sizeof(motions[k]);++b)if(m[b]) {
+                        const int n=std::snprintf(motions[k]+u,sizeof(motions[k])-u,"%s%s=%llu",u?" ":"",flatMonoMotionBucketName(b),(unsigned long long)m[b]);
+                        if(n<0)break;u+=static_cast<size_t>(n);
+                    }
+                    if(!u)std::snprintf(motions[k],sizeof(motions[k]),"none");
+                }
+                uint64_t fpAccepted=0;for(uint32_t b=0;b<kFlatMonoMotionBuckets;++b)fpAccepted+=steady.motionAccepted[b];
+                Log::get().note("flat weapon diag 5s: experiment=%s accepted=%llu refused=%llu experiment-kept=%llu; refused by cause: %s; "
+                                "map motion px, accepted: %s; refused: %s (TEMPORARY diagnostic; none = no sample with motion)",
+                    flatMonoWeaponExperimentName(s.weaponExperiment),(unsigned long long)fpAccepted,
+                    (unsigned long long)steady.counts[kFlatMonoClassWeaponRefused],(unsigned long long)steady.experimentKept,
+                    usedCauses?causes:"none",motions[0],motions[1]);
             }
             // The camera term's translation precision (section 104): float32 spacing at row 275's size against its per-frame step.
             // A spacing near a walking step (a few centimetres a frame) quantises the motion the camera term hands the upscaler.
@@ -8049,7 +8085,8 @@ FlatRuntimeDrawScope::FlatRuntimeDrawScope(ID3D11DeviceContext* context, uint32_
     // The refusal census on the copy route too (render below the output: DLSS or FSR upscaling), as on the HDR route.
     f.refusalView = s.refusalView ? 1u : 0u;
     f.firstPersonStillFallback = firstPersonFallback(s, ctx);
-    f.refusalCensus = s.refusalCensusFrames > 0;
+    f.refusalCensus = s.refusalCensusFrames > 0 || s.refusalView || s.weaponExperiment != 0;
+    f.weaponExperiment = s.weaponExperiment;
     if (s.refusalCensusFrames) --s.refusalCensusFrames;
     // The flat census's slot probe (2026-11-20, the shop glass edge; docs/fsr-upscaler-design-2026-09-16.md journal).
     // The slot probe rides the flat NumLock census: unarmed this is one bool read. The "requested" line says the runtime reached the
@@ -8473,7 +8510,8 @@ void FlatRuntimeDrawScope::treatHdr(const FlatMonoFrame& selected, uint32_t srvS
     FlatMonoResolveFrame f{}; f.color = hdrView.Get(); f.depth = s.depthView.Get(); f.hdr = true;
     f.refusalView = s.refusalView ? 1u : 0u;
     f.firstPersonStillFallback = firstPersonFallback(s, ctx);
-    f.refusalCensus = s.refusalCensusFrames > 0;
+    f.refusalCensus = s.refusalCensusFrames > 0 || s.refusalView || s.weaponExperiment != 0;
+    f.weaponExperiment = s.weaponExperiment;
     if (s.refusalCensusFrames) --s.refusalCensusFrames;
     // The census's slot probe: see the copy route's block.
     if (flatSlotProbeWanted(f.slotProbeCensus)) {
