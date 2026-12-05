@@ -267,7 +267,8 @@ inline FlatMonoFrame flatCopyAdmit(FlatRuntimePrefix& p, const FlatHdrFrame& f, 
     }
     if (!policy.structure) { g.outcome = FlatCopyOutcome::Disabled; return whitelist; }
     // Where the HDR route serves the frame it is the route's, byte for byte as before this existed.
-    if (!policy.routeLatched &&
+    // TEMPORARY (weapon AA diagnostic round 11): not while the experiment Copy makes the route decline (g_flatHdrRouteForceCopy).
+    if (!policy.routeLatched && !g_flatHdrRouteForceCopy.load(std::memory_order_relaxed) &&
         flatHdrRouteEvaluatesAtRender(policy.mode, scene.width, scene.height, p.width, p.height)) {
         g.outcome = FlatCopyOutcome::RouteServes;
         return whitelist;
