@@ -23,6 +23,7 @@
 #include "flat_cpu.h"
 #include "flat_hdr_crumbs.h"
 #include "flat_pixel_capture.h"
+#include "flat_weapon_dump.h"   // TEMPORARY (weapon AA diagnostic round 6): the MetalFX step's images after F6
 #include "flat_resolve_input_capture.h"
 #include "flat_projection_math.h"
 #include "flat_origin_witness.h"
@@ -1801,6 +1802,33 @@ bool flatMonoResolve(ID3D11Device* device,ID3D11DeviceContext* context,const Fla
         ID3D11SamplerState* sampler=g.sampler.Get();context->CSSetSamplers(0,1,&sampler);
         ID3D11UnorderedAccessView* out=g.output[1].uav.Get();context->CSSetUnorderedAccessViews(4,1,&out,nullptr);
         context->CSSetShader(g.finish.Get(),nullptr,0);context->Dispatch((evalW+7)/8,(evalH+7)/8,1);
+    }
+    // TEMPORARY (weapon AA diagnostic round 6, 2026-12-05): upscaling with MetalFX on the copy route breaks the held weapon up while moving
+    // (black dots that grow into 2x2 squares), with or without its motion. After F6 the next MetalFX resolve writes its input colour,
+    // MetalFX's own output, the finished picture, the rejection mask, the motion and the depth it was handed, full size, to
+    // edup_logs\mfx_dump_<frame>, so the black pixels can be looked for in each. One stall of a synchronous readback, once.
+    if(mfx && weapon_dump::g_mfxRequest.load(std::memory_order_acquire) && !weapon_dump::dumpRoot().empty()) {
+        weapon_dump::g_mfxRequest.store(0);
+        const std::wstring dir=weapon_dump::folderFor(static_cast<unsigned>(f.frame),L"mfx_dump");
+        std::string meta;char line[512];
+        std::snprintf(line,sizeof(line),"frame=%llu route=%s render=%ux%u eval=%ux%u output=%ux%u jitter=(%.6f,%.6f) reset=%u fp16=%u\n",
+            (unsigned long long)f.frame,hdr?"hdr":"copy",f.renderWidth,f.renderHeight,evalW,evalH,f.outputWidth,f.outputHeight,
+            f.jitterX,f.jitterY,reset?1u:0u,f.fp16?1u:0u);
+        meta+=line;
+        struct {ID3D11Resource* r;const wchar_t* file;const char* name;} items[]={
+            {g.mfxColor.texture.Get(),L"\\input.bin","input (mfxColor)"},{g.output[0].texture.Get(),L"\\mfx_out.bin","mfx_out (output0)"},
+            {hdr?nullptr:g.output[1].texture.Get(),L"\\final.bin","final (output1)"},{g.rejection.texture.Get(),L"\\rejection.bin","rejection"},
+            {g.mfxMotion.texture.Get(),L"\\motion.bin","motion (mfxMotion)"},{g.mfxDepth.texture.Get(),L"\\depth.bin","depth (mfxDepth)"},
+            {g.klass.texture.Get(),L"\\class.bin","class"}};
+        for(const auto& it:items) {
+            if(!it.r)continue;
+            uint32_t w=0,h=0;const char* why="none";
+            const DXGI_FORMAT fmt=weapon_dump::dumpTexture(context,it.r,dir+it.file,w,h,&why);
+            std::snprintf(line,sizeof(line),"texture %s format=%u size=%ux%u result=%s\n",it.name,(unsigned)fmt,w,h,fmt?"ok":why);
+            meta+=line;
+        }
+        weapon_dump::writeFile(dir+L"\\meta.txt",meta.data(),meta.size());
+        Log::get().note("flat mfx dump (TEMPORARY diagnostic): frame=%llu written to %ls",(unsigned long long)f.frame,dir.c_str());
     }
     if(pixels.active()) {
         // FSR and EDVR's TAA too (2026-11-13: stationary edges flicker under both, not with AA off, so the capture has to see them).

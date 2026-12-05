@@ -26,12 +26,15 @@
 namespace edvr::weapon_dump {
 
 inline std::atomic<uint32_t> g_request{0};
+// TEMPORARY (weapon AA diagnostic round 6): the MetalFX copy-route step's images, the next MetalFX resolve after F6 (flat_mono_resolve.cpp).
+inline std::atomic<uint32_t> g_mfxRequest{0};
 inline std::wstring& dumpRoot() { static std::wstring* d = new std::wstring; return *d; }   // leaked: no destruction order at unload
 
 // Set by the census key's handler (flat_runtime.cpp): the logs folder and the request.
 inline void request(const std::wstring& logDir) {
     dumpRoot() = logDir;
     g_request.store(1, std::memory_order_release);
+    g_mfxRequest.store(1, std::memory_order_release);
 }
 
 inline uint32_t texelBytes(DXGI_FORMAT f) {
@@ -43,6 +46,8 @@ inline uint32_t texelBytes(DXGI_FORMAT f) {
         case DXGI_FORMAT_R32_TYPELESS: case DXGI_FORMAT_D32_FLOAT: case DXGI_FORMAT_R32_FLOAT: case DXGI_FORMAT_R32_UINT:
         case DXGI_FORMAT_R24G8_TYPELESS: case DXGI_FORMAT_D24_UNORM_S8_UINT: case DXGI_FORMAT_R24_UNORM_X8_TYPELESS:
         case DXGI_FORMAT_R8G8B8A8_UNORM: case DXGI_FORMAT_R11G11B10_FLOAT: return 4;
+        case DXGI_FORMAT_R16G16_FLOAT: case DXGI_FORMAT_R16G16_TYPELESS: return 4;
+        case DXGI_FORMAT_R8_UNORM: case DXGI_FORMAT_R8_TYPELESS: return 1;
         default: return 0;
     }
 }
@@ -131,9 +136,9 @@ inline bool dumpBufferView(ID3D11DeviceContext* ctx, ID3D11ShaderResourceView* v
     return ok;
 }
 
-inline std::wstring folderFor(unsigned frame) {
-    wchar_t name[64];
-    std::swprintf(name, 64, L"\\weapon_dump_%u", frame);
+inline std::wstring folderFor(unsigned frame, const wchar_t* kind = L"weapon_dump") {
+    wchar_t name[96];
+    std::swprintf(name, 96, L"\\%ls_%u", kind, frame);
     std::wstring dir = dumpRoot() + name;
     CreateDirectoryW(dir.c_str(), nullptr);
     return dir;
