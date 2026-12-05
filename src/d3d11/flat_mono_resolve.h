@@ -189,6 +189,11 @@ struct FlatMonoResolveFrame {
     //     refused pixels can be SEEN. Painted every frame it is set. A reset frame does neither.
     bool refusalCensus = false;
     uint32_t refusalView = 0;
+    // Held first-person weapons on a DXMT without the indexed stream-output fix (dxmtFixesIndexedStreamOutput false; 2026-12-05):
+    // the SDK foreground map's captured positions are scrambled, so nearly every weapon pixel is refused and shows raw. With this set
+    // a refused first-person pixel keeps its history with no motion instead (the prep, debug.w bit 6). A held weapon moves with the
+    // camera, so no motion on screen is close to true even in turns; its own sway, recoil and animation can trail a little.
+    bool firstPersonStillFallback = false;
     // The flat census's slot probe (2026-11-20, the shop glass edge; docs/fsr-upscaler-design-2026-09-16.md journal).
     // The flat NumLock draw census is armed: log the 9x9 block at the render target's centre (slot code, stored depth, scene depth,
     // class byte) the prep read. slotProbeCensus is that census's number, for the log line.

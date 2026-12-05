@@ -510,6 +510,8 @@ struct State {
     // advanced.flat_refusal_view: paint the prep's classes into the resolved image. Read once a Present; refusalViewRead makes the first read
     // say its value, so a refused key shows in the log as "off" rather than as silence.
     bool refusalView = false, refusalViewRead = false;
+    // Whether the held-weapon fallback's decision was logged (firstPersonFallback below): once a session.
+    bool firstPersonFallbackLogged = false;
     // advanced.flat_cpu_timing: the census's clocks. Read once a Present; cpuTimingRead makes the first read say its state in the log.
     bool cpuTimingRead = false;
     // The camera term's translation precision (design doc section 104): row 275 is the render origin the camera term subtracts
@@ -6289,6 +6291,22 @@ static bool domainDrawPreservesSurface(ID3D11DeviceContext* context) {
 // as they are at the call, so a depth write between H and the copy takes those pixels' ownership (tools\weapon_motion_test pins it)
 // and the map the SDK is handed is the picture's. `foregroundOutput` outlives the resolve: the frame's map view is borrowed from it.
 // Sets f.foregroundRequired and, when that is true, the map, its qualification, frame, reset request and depth convention.
+// Held first-person weapons (2026-12-05): the SDK foreground map's captured positions come from an indexed stream-output draw, which stock
+// DXMT writes in vertex order (its emulation stores each vertex at its index value), so the map is empty or wrong at nearly every
+// weapon pixel and they would all show raw. With a DXMT that reports the fix (dxmtFixesIndexedStreamOutput) the map is used as it is on
+// Windows; without it a refused weapon pixel keeps its history with no motion (FlatMonoResolveFrame::firstPersonStillFallback).
+static bool firstPersonFallback(State& s, ID3D11DeviceContext* ctx) {
+    const bool fallback = !dxmtFixesIndexedStreamOutput(ctx);
+    if (!s.firstPersonFallbackLogged) {
+        s.firstPersonFallbackLogged = true;
+        Log::get().note("flat first-person: %s", fallback
+            ? "this DXMT does not report the indexed stream-output fix, so held weapons keep their history with no motion of their own "
+              "(their sway and recoil can trail a little); the fork's DXMT gives them their own motion"
+            : "this DXMT reports the indexed stream-output fix: held weapons take their own motion from the foreground map");
+    }
+    return fallback;
+}
+
 static void foregroundContractAtH(State& s,ID3D11DeviceContext* ctx,const FlatMonoFrame& selected,FlatMonoResolveFrame& f,
                                   FlatForegroundMotion::Output& foregroundOutput) {
     f.foregroundRequired=f.mode!=FlatMonoResolveMode::Taa && selected.mixedCamera;
@@ -8030,6 +8048,7 @@ FlatRuntimeDrawScope::FlatRuntimeDrawScope(ID3D11DeviceContext* context, uint32_
     f.jitterCycle=s.phase.phaseCount;
     // The refusal census on the copy route too (render below the output: DLSS or FSR upscaling), as on the HDR route.
     f.refusalView = s.refusalView ? 1u : 0u;
+    f.firstPersonStillFallback = firstPersonFallback(s, ctx);
     f.refusalCensus = s.refusalCensusFrames > 0;
     if (s.refusalCensusFrames) --s.refusalCensusFrames;
     // The flat census's slot probe (2026-11-20, the shop glass edge; docs/fsr-upscaler-design-2026-09-16.md journal).
@@ -8453,6 +8472,7 @@ void FlatRuntimeDrawScope::treatHdr(const FlatMonoFrame& selected, uint32_t srvS
     };
     FlatMonoResolveFrame f{}; f.color = hdrView.Get(); f.depth = s.depthView.Get(); f.hdr = true;
     f.refusalView = s.refusalView ? 1u : 0u;
+    f.firstPersonStillFallback = firstPersonFallback(s, ctx);
     f.refusalCensus = s.refusalCensusFrames > 0;
     if (s.refusalCensusFrames) --s.refusalCensusFrames;
     // The census's slot probe: see the copy route's block.

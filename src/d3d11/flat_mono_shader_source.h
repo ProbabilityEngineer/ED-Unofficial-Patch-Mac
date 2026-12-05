@@ -27,7 +27,9 @@ cbuffer Mono : register(b0) {
                  // t18 and the celestial tangents below are set (celestialBefore; the VR world route never sets it). Bit 4 (value 16): a stale slot's pixel
                  // asks the record under it first (staleRecordBefore; flat only). Bit 5 (value 32): the vehicle frame is set (flat, in a vehicle, with the
                  // steady-detail depth check): the player vehicle's cockpit rig root, its pose this frame and last and its sphere, below; a near pixel inside the
-                 // sphere with no motion of its own rides it (vehicleBefore). Zero leaves the old shader path unchanged.
+                 // sphere with no motion of its own rides it (vehicleBefore). Bit 6 (value 64): a first-person pixel whose history would be
+                 // refused keeps it with no motion (FlatMonoResolveFrame::firstPersonStillFallback: stock DXMT scrambles the
+                 // foreground map's captured positions). Zero leaves the old shader path unchanged.
     float4 foregroundDepth; // SDK common-near/world-near scale, only read with debug.w bit 1
     float4 celestialTanNow; float4 celestialTanPrev; // the planet records' tangents (l, r, b, t) now and last frame: only read with debug.w bit 3
     float4 vehiclePosNow; float4 vehiclePosPrev; // the vehicle's cockpit rig root position (xyz, world, as the pool holds it) at this frame's emit and last frame's
@@ -462,6 +464,8 @@ void prep(uint3 id:SV_DispatchThreadID) {
         if(foregroundActualMotion)motion=foregroundSample.xy;
         float2 prior=float2(q)+.5-jitter.xy+foregroundSample.xy+jitter.zw;
         foregroundValid=foregroundValid && all(prior>=0) && all(prior<=float2(size.xy));
+        // Stock DXMT (debug.w bit 6): the map is unusable, so a refused first-person pixel keeps its history with no motion.
+        if(!foregroundValid && (debug.w&64)!=0 && flags.x==0){motion=0;foregroundActualMotion=true;foregroundValid=true;}
         reject=foregroundValid?0:1;expected=foregroundValid?depth:0;
         cls=foregroundValid?kClassWeapon:kClassWeaponRefused;
         // Why a rejected draw has no history: the map's vertex shader names the cause in x of its class-2 samples, 1..7, and only there
@@ -487,6 +491,7 @@ void prep(uint3 id:SV_DispatchThreadID) {
         // and that is where the map says the surface was drawn. The sign is proven against a map built from explicit
         // positions (tools\flat_mono_resolve_test, flat_first_person_phase_gpu_tests.h).
         if(route.w==1)m.xy+=jitter.xy-jitter.zw; else if(route.w!=0)valid=false;
+        if(!valid && (debug.w&64)!=0 && flags.x==0){valid=true;m.xy=0;}   // stock DXMT: see the foreground branch
         motion=valid?m.xy:0; reject=valid?0:1; expected=valid?depth:0;
         cls=valid?kClassWeapon:kClassWeaponRefused;
     } else if(flags.x==0 && isfinite(depth) && depth>=0 && depth<=1) {

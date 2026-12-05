@@ -150,6 +150,9 @@ enum class Feature : int {
     // The ProbabilityEngineer fork: SetHDRMetaData reaches the present shader's BT.2408 EETF (upstream drops it), black maps to
     // black there, and the swapchain's private data kDxmtHdrReferenceWhite (a float, nits) keeps the EETF's knee at or above it.
     PrivateHdrReferenceWhite = 0x45440002,
+    // The fork: emulated stream output of an indexed draw writes one entry per index, in order (stock DXMT writes each vertex at
+    // its index value, so the SDK foreground map's captured positions are in vertex order and mostly zero; held weapons get no motion).
+    PrivateIndexedStreamOutputFixed = 0x45440003,
 };
 
 // dxmt/src/d3d11/d3d11_interfaces.hpp:24. The base is IUnknown with DXMT's
@@ -243,6 +246,11 @@ bool dxmtFixesPartialWriteMaskDiscard(ID3D11DeviceContext* ctx);
 // Whether this DXMT maps HDR10 content to the display itself with a client's reference white (Feature::PrivateHdrReferenceWhite).
 // False for stock DXMT, which drops the metadata, and for any other D3D11.
 bool dxmtMapsHdrWithReferenceWhite(ID3D11DeviceContext* ctx);
+
+// Whether this DXMT writes an indexed draw's stream output one entry per index, in order (Feature::PrivateIndexedStreamOutputFixed).
+// False for stock DXMT and for any other D3D11. Under Wine on Windows' own D3D11 there is no DXMT interface and this is false too,
+// so the caller asks only where the capture runs on DXMT (flat on macOS, where this port runs).
+bool dxmtFixesIndexedStreamOutput(ID3D11DeviceContext* ctx);
 // {464f2dfc-e6b1-4e9d-b853-6d67d84dcef0}: the swapchain private data that DXMT reads as that reference white.
 inline constexpr GUID kDxmtHdrReferenceWhite = {0x464f2dfc, 0xe6b1, 0x4e9d, {0xb8, 0x53, 0x6d, 0x67, 0xd8, 0x4d, 0xce, 0xf0}};
 
