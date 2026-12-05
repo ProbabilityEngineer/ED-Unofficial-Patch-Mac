@@ -68,7 +68,50 @@ constexpr uint32_t kFlatMonoRefusalStripes = 16;     // the counter buffer's str
 // motion from target 7, which is how a log shows the route read E; in the flat profile the near pixels that rode the vehicle frame (the cockpit rig's root pose), and with fix.character_motion on also the
 // skinned pixels that took their motion from target 7 (the second skin).
 constexpr uint32_t kFlatMonoRefusalSkinned = kFlatMonoRefusalSlots + kFlatMonoWeaponReasons;
-constexpr uint32_t kFlatMonoRefusalCounters = kFlatMonoRefusalSlots + kFlatMonoWeaponReasons + 1;
+// TEMPORARY (weapon AA diagnostic, 2026-12-05; held first-person weapons never anti-aliased, every gun pixel weapon-refused with reason 0).
+// The prep writes, into bits 8-11 of the class value, why a first-person pixel's map sample was or was not used (kFlatMonoWeaponCause*,
+// first failing check wins; 0 the sample was used), and into bits 12-15 its motion's length in render pixels (kFlatMonoMotionBucket*, 0 no
+// sample with motion). The class texture is R16_UINT for them. After the skinned slot the census counts the refused first-person pixels by
+// cause, the accepted and the refused ones by motion length, and the ones advanced.flat_weapon_experiment kept.
+constexpr uint32_t kFlatMonoWeaponCauses = 16;
+constexpr uint32_t kFlatMonoMotionBuckets = 9;
+constexpr uint32_t kFlatMonoRefusalCause = kFlatMonoRefusalSkinned + 1;
+constexpr uint32_t kFlatMonoRefusalMotionAccepted = kFlatMonoRefusalCause + kFlatMonoWeaponCauses;
+constexpr uint32_t kFlatMonoRefusalMotionRefused = kFlatMonoRefusalMotionAccepted + kFlatMonoMotionBuckets;
+constexpr uint32_t kFlatMonoRefusalExperimentKept = kFlatMonoRefusalMotionRefused + kFlatMonoMotionBuckets;
+constexpr uint32_t kFlatMonoRefusalCounters = kFlatMonoRefusalExperimentKept + 1;
+static_assert(kFlatMonoRefusalCounters == 60, "flat_mono_shader_source.h census: gRefusal[60] and the stride 60");
+inline const char* flatMonoWeaponCauseName(uint32_t cause) {
+    static const char* const names[kFlatMonoWeaponCauses] = {
+        "used",
+        "map-no-sample",          // 1 the SDK map has nothing at this pixel (its pixel shader discarded: owner marker, primitive, depth)
+        "map-depth-range",        // 2 the map's canonical depth was outside [0,1]
+        "map-prior-invalid",      // 3 rejected by the map with no reason: the previous position not finite, or zero
+        "map-reasoned",           // 4 rejected by the map with a reason (the weapon-refused reasons split these)
+        "map-odd-w",              // 5 the sample's w is none of 0, 1, 2
+        "sample-not-finite",      // 6 a valid sample with a non-finite motion or depth
+        "sample-depth-range",     // 7 a valid sample whose depth is outside [0,1]
+        "reset",                  // 8 a reset frame
+        "motion-huge",            // 9 a valid sample with motion past 65504 px
+        "prior-off-raster",       // 10 a valid sample whose previous position falls off the render
+        "attached-no-sample",     // 11 the VR-style first-person map (route.z): w != 1
+        "attached-depth-differs", // 12 its depth is not the pixel's
+        "attached-off-raster",    // 13 its previous position falls off the render
+        "attached-phase-unknown", // 14 its phase mode is unknown
+        "attached-reset",         // 15 a reset frame or a non-finite texel
+    };
+    return cause < kFlatMonoWeaponCauses ? names[cause] : "?";
+}
+inline const char* flatMonoMotionBucketName(uint32_t bucket) {
+    static const char* const names[kFlatMonoMotionBuckets] = {"none", "<0.25", "<1", "<4", "<16", "<64", "<256", "<1024", ">=1024"};
+    return bucket < kFlatMonoMotionBuckets ? names[bucket] : "?";
+}
+// advanced.flat_weapon_experiment (TEMPORARY, live, the Debug tab): 0 off, 1 accept (a valid map sample the prep refuses is used, its motion
+// clamped to the render), 2 still (a refused first-person pixel keeps its history with no motion), 3 world (first-person pixels take the world
+// path: the engine record or the camera term). The prep reads it from debug.w bits 6-7.
+inline const char* flatMonoWeaponExperimentName(uint32_t e) {
+    return e == 1 ? "accept" : e == 2 ? "still" : e == 3 ? "world" : "off";
+}
 
 // The steady-detail depth check's tolerance (flat_mono_shader_source.h, kStaleDepthRel and kStaleDepthFloor, which the resolver's rig
 // holds to these): a stale pixel keeps its camera-term history only where last frame's depth, in the best of the four texels around the
@@ -128,6 +171,10 @@ struct FlatMonoRefusalCensus {
     uint64_t pixels = 0;       // pixels those samples examined (render width x height each)
     uint64_t counts[kFlatMonoRefusalSlots] = {};   // refused pixels by class; [kFlatMonoRefusalStaleKept] stale pixels the steady-detail rule kept
     uint64_t weaponReasons[kFlatMonoWeaponReasons] = {};   // the refused first-person pixels (counts[kFlatMonoClassWeaponRefused]) by reason
+    // TEMPORARY (weapon AA diagnostic, 2026-12-05): see kFlatMonoRefusalCause.
+    uint64_t weaponCauses[kFlatMonoWeaponCauses] = {};
+    uint64_t motionAccepted[kFlatMonoMotionBuckets] = {}, motionRefused[kFlatMonoMotionBuckets] = {};
+    uint64_t experimentKept = 0;
     uint64_t skinned = 0;      // ACCEPTED skinned pixels that took their exact motion from target 7 (F2 on foot); not part of refused()
     // The steady-detail rule's own frames since the last take, whatever the census asked: resolves with the key on whose prep ran the
     // depth check (last frame's depth was there to check against) and resolves with the key on that could not (a reset frame is neither:

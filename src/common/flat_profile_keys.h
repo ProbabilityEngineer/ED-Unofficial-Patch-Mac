@@ -21,6 +21,8 @@ inline bool flatProfileReadsKey(const char* key) {
         // The refusal view (flat_runtime.cpp): paints the prep's per-pixel class over the resolved image. A flat panel row on the Debug tab.
         // Unlisted, getBool answers false here whatever the file says.
         std::strcmp(key, "advanced.flat_refusal_view") == 0 ||
+        // TEMPORARY (weapon AA diagnostic, 2026-12-05): flat_runtime.cpp's weapon experiment, a Debug tab row.
+        std::strcmp(key, "advanced.flat_weapon_experiment") == 0 ||
         // The CPU timing in the log (flat_runtime.cpp, flat_cpu.h Census::setClocks): the census's clocks, off unless this is on. A flat panel row
         // on the Debug tab. Unlisted, getBool answers false here whatever the file says, and the timing could never be turned on from the panel.
         std::strcmp(key, "advanced.flat_cpu_timing") == 0 ||

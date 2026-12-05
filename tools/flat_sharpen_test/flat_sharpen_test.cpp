@@ -569,7 +569,7 @@ void panelTable(const std::string& root, const std::string& gen) {
         check(!noVrTick.empty() && !sourceSaysStarGlowBloom(noVrTick), "control: a menu that never ticks the Star glow's Bloom is caught");
         check(!noVrConfigure.empty() && !sourceSaysStarGlowBloom(noVrConfigure), "control: a menu that never gives the Bloom reader its folders is caught");
     }
-    check(kFlatDebugRowCount == 4 && std::strcmp(kFlatDebugRows[3].key, "hdr_scene_log") == 0 && flatProfileReadsKey("advanced.hdr_scene_log") && flatDebugHasRow("advanced", "flat_cpu_timing") && flatDebugHasRow("advanced", "flat_refusal_view") &&
+    check(kFlatDebugRowCount == 5 && std::strcmp(kFlatDebugRows[3].key, "hdr_scene_log") == 0 && std::strcmp(kFlatDebugRows[4].key, "flat_weapon_experiment") == 0 && flatProfileReadsKey("advanced.flat_weapon_experiment") && flatProfileReadsKey("advanced.hdr_scene_log") && flatDebugHasRow("advanced", "flat_cpu_timing") && flatDebugHasRow("advanced", "flat_refusal_view") &&
               std::strcmp(kFlatDebugRows[0].key, "flat_cpu_timing") == 0 && std::strcmp(kFlatDebugRows[1].key, "flat_refusal_view") == 0 &&
               std::strcmp(kFlatDebugRows[2].key, "haze_count") == 0,
           "the Debug tab has CPU timing, then the motion source view, then the haze count (2026-12-02)");

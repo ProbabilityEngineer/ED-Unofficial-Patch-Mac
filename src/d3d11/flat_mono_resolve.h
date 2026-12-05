@@ -189,6 +189,8 @@ struct FlatMonoResolveFrame {
     //     refused pixels can be SEEN. Painted every frame it is set. A reset frame does neither.
     bool refusalCensus = false;
     uint32_t refusalView = 0;
+    // TEMPORARY (weapon AA diagnostic, 2026-12-05): advanced.flat_weapon_experiment, 0 off, 1 accept, 2 still, 3 world (flatMonoWeaponExperimentName).
+    uint32_t weaponExperiment = 0;
     // The flat census's slot probe (2026-11-20, the shop glass edge; docs/fsr-upscaler-design-2026-09-16.md journal).
     // The flat NumLock draw census is armed: log the 9x9 block at the render target's centre (slot code, stored depth, scene depth,
     // class byte) the prep read. slotProbeCensus is that census's number, for the log line.

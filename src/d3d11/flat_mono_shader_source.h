@@ -68,7 +68,7 @@ RWTexture2D<float> OutRejection : register(u2);
 RWTexture2D<float> OutExpected : register(u3);
 RWTexture2D<float4> OutColor : register(u4);
 RWTexture2D<uint> OutClass : register(u5);            // prep only, bound when debug.x or debug.y: what the pixel is and whether its history was refused
-RWByteAddressBuffer RefusalCounts : register(u6);     // the census kernel's: 16 stripes of 25 counters, 16 by class, 8 by weapon-refused reason and the accepted skinned pixels (flat_mono_refusal.h)
+RWByteAddressBuffer RefusalCounts : register(u6);     // the census kernel's: 16 stripes of 60 counters, 16 by class, 8 by weapon-refused reason, the accepted skinned pixels and the weapon diagnostic's 35 (flat_mono_refusal.h)
 RWTexture2D<float> OutOutputDomain : register(u7);    // TAA only: 1 when all current colour taps are trusted world
 
 // The pixel classes (flat_mono_refusal.h kFlatMonoClass*, which tools\flat_mono_resolve_test holds these to). The byte the prep writes is the
@@ -396,6 +396,13 @@ bool recordTermKeeps(float4 b,float2 uv,out float2 motion,out float expected) {
 }
 )HLSL"
 R"HLSL(
+// TEMPORARY (weapon AA diagnostic, 2026-12-05; flat_mono_refusal.h kFlatMonoMotionBucket*): a first-person map sample's motion
+// length in render pixels, 1..8 (0 is no sample with motion). Bits 12-15 of the class value; the census counts it.
+uint motionBucket(float2 m) {
+    if(!all(isfinite(m)))return 8u;
+    const float l=length(m);
+    return l<.25?1u:l<1?2u:l<4?3u:l<16?4u:l<64?5u:l<256?6u:l<1024?7u:8u;
+}
 [numthreads(8,8,1)]
 void prep(uint3 id:SV_DispatchThreadID) {
     if(any(id.xy>=size.xy))return;
@@ -409,6 +416,12 @@ void prep(uint3 id:SV_DispatchThreadID) {
     // What the pixel is (kClass*), for the refusal census and view alone: nothing below reads it back. Until a check says
     // otherwise a pixel the checks below do not reach is a reset frame's, or one whose own depth is no depth.
     uint cls=flags.x!=0?kClassReset:kClassDepth;
+    // TEMPORARY (weapon AA diagnostic, 2026-12-05): why a first-person pixel's map sample was or was not used (kFlatMonoWeaponCause*,
+    // bits 8-11 of the class value) and its motion's length (bits 12-15), and the live experiment (debug.w bits 6-7,
+    // advanced.flat_weapon_experiment): 1 accept a valid sample the prep would refuse, 2 still (a refused first-person pixel keeps
+    // its history with no motion), 3 world (first-person pixels take the world path).
+    uint diag=0u, mbucket=0u;
+    const uint experiment=(debug.w>>6)&3u;
     // First-person pixels (section 82). The depth texture's stencil bit 0x10 marks what the first-person draws wrote, and the
     // VR weapon map says, per texel, where that surface was a frame ago. Such a pixel takes the map's motion or rejects its
     // history, and NEVER the engine or camera term below: the weapon is not world geometry, and the camera term at its depth
@@ -446,6 +459,7 @@ void prep(uint3 id:SV_DispatchThreadID) {
             if(fpMotion.w==0)attached=false;
         }
     }
+    if(experiment==3u){foreground=false;attached=false;}
     if(untrusted) {
         // A later world draw may have overwritten the same encoded depth.
         // Coverage remains a conservative camera-ambiguity veto.
@@ -462,6 +476,18 @@ void prep(uint3 id:SV_DispatchThreadID) {
         if(foregroundActualMotion)motion=foregroundSample.xy;
         float2 prior=float2(q)+.5-jitter.xy+foregroundSample.xy+jitter.zw;
         foregroundValid=foregroundValid && all(prior>=0) && all(prior<=float2(size.xy));
+        {
+            const float4 fs=foregroundSample;
+            const bool oddW=!isfinite(fs.w) || (fs.w!=0 && fs.w!=1 && fs.w!=2);
+            const bool inRaster=all(prior>=0) && all(prior<=float2(size.xy));
+            diag=oddW?5u : fs.w==0?(fs.z==-1?2u:1u) : fs.w==2?((fs.x>=1 && fs.x<=7)?4u:3u)
+                : !all(isfinite(fs.xyz))?6u : !(fs.z>=0 && fs.z<=1)?7u : flags.x!=0?8u : any(abs(fs.xy)>65504)?9u : !inRaster?10u : 0u;
+            mbucket=(!oddW && fs.w==1)?motionBucket(fs.xy):0u;
+            if(!foregroundValid && experiment==1u && !oddW && fs.w==1 && all(isfinite(fs.xyz)) && flags.x==0) {
+                motion=clamp(fs.xy,-float2(size.xy),float2(size.xy));foregroundActualMotion=true;foregroundValid=true;depth=saturate(fs.z);
+            }
+            if(!foregroundValid && experiment==2u && flags.x==0){motion=0;foregroundActualMotion=true;foregroundValid=true;}
+        }
         reject=foregroundValid?0:1;expected=foregroundValid?depth:0;
         cls=foregroundValid?kClassWeapon:kClassWeaponRefused;
         // Why a rejected draw has no history: the map's vertex shader names the cause in x of its class-2 samples, 1..7, and only there
@@ -486,7 +512,12 @@ void prep(uint3 id:SV_DispatchThreadID) {
         // an invalid texel. The validity test above runs on the UNcorrected m: prevPx is a position in the previous RASTER,
         // and that is where the map says the surface was drawn. The sign is proven against a map built from explicit
         // positions (tools\flat_mono_resolve_test, flat_first_person_phase_gpu_tests.h).
+        diag=flags.x!=0?15u : m.w!=1?11u : !all(isfinite(m))?15u : !(abs(m.z-depth)<=max(abs(depth)*.0005,3e-8))?12u
+            : !(all(prevPx>=0) && all(prevPx<=float2(size.xy)))?13u : route.w>1?14u : 0u;
+        mbucket=m.w==1?motionBucket(m.xy):0u;
         if(route.w==1)m.xy+=jitter.xy-jitter.zw; else if(route.w!=0)valid=false;
+        if(!valid && experiment==1u && m.w==1 && all(isfinite(m)) && flags.x==0){valid=true;m.xy=clamp(m.xy,-float2(size.xy),float2(size.xy));}
+        if(!valid && experiment==2u && flags.x==0){valid=true;m.xy=0;}
         motion=valid?m.xy:0; reject=valid?0:1; expected=valid?depth:0;
         cls=valid?kClassWeapon:kClassWeaponRefused;
     } else if(flags.x==0 && isfinite(depth) && depth>=0 && depth<=1) {
@@ -577,7 +608,7 @@ void prep(uint3 id:SV_DispatchThreadID) {
         OutColor[q]=float4(clamp(c,0.0,65504.0),1.0);
     }
     // The refusal census and view: one byte, the class and (bit 7) whether this pixel's history was refused.
-    if(debug.x!=0 || debug.y!=0)OutClass[q]=cls|(reject!=0?0x80u:0u);
+    if(debug.x!=0 || debug.y!=0)OutClass[q]=cls|(reject!=0?0x80u:0u)|(diag<<8)|(mbucket<<12);
 }
 )HLSL"
 R"HLSL(
@@ -590,23 +621,34 @@ R"HLSL(
 // Slots 16..23 count the refused first-person pixels (class kClassWeaponRefused) by the reason in bits 4-6 of their byte, so the 24
 // counters of a stripe are the class counters and then the reasons' (and the skinned slot, 25 in all). The weapon-refused pixels are in slot 13 as well: a reason slot is a
 // split of that one, never an addition to the refused total.
-groupshared uint gRefusal[25];
+// TEMPORARY (weapon AA diagnostic, 2026-12-05): slots 25..40 the refused first-person pixels by cause (bits 8-11), 41..49 the ACCEPTED
+// first-person pixels by their map motion's length (bits 12-15), 50..58 the refused ones by it, 59 the first-person pixels the live
+// experiment kept (accepted with a cause set). 60 in all (flat_mono_refusal.h kFlatMonoRefusalCounters).
+groupshared uint gRefusal[60];
 [numthreads(8,8,1)]
 void census(uint3 id:SV_DispatchThreadID,uint3 gid:SV_GroupID,uint gi:SV_GroupIndex) {
-    if(gi<25)gRefusal[gi]=0;
+    if(gi<60)gRefusal[gi]=0;
     GroupMemoryBarrierWithGroupSync();
     if(all(id.xy<size.xy)) {
         const uint v=ClassMap.Load(int3(id.xy,0));
         const uint kind=v&0x0Fu;
         if((v&0x80u)!=0) {
             InterlockedAdd(gRefusal[min(kind,14u)],1u);
-            if(kind==kClassWeaponRefused)InterlockedAdd(gRefusal[16+((v>>4)&7u)],1u);
+            if(kind==kClassWeaponRefused) {
+                InterlockedAdd(gRefusal[16+((v>>4)&7u)],1u);
+                InterlockedAdd(gRefusal[25+((v>>8)&15u)],1u);
+                InterlockedAdd(gRefusal[50+min((v>>12)&15u,8u)],1u);
+            }
         }
         else if(kind==kClassStale)InterlockedAdd(gRefusal[15],1u);
         else if(kind==kClassSkinned)InterlockedAdd(gRefusal[24],1u);
+        else if(kind==kClassWeapon) {
+            InterlockedAdd(gRefusal[41+min((v>>12)&15u,8u)],1u);
+            if(((v>>8)&15u)!=0)InterlockedAdd(gRefusal[59],1u);
+        }
     }
     GroupMemoryBarrierWithGroupSync();
-    if(gi<25 && gRefusal[gi]!=0)RefusalCounts.InterlockedAdd(((gid.x&15u)*25u+gi)*4u,gRefusal[gi]);
+    if(gi<60 && gRefusal[gi]!=0)RefusalCounts.InterlockedAdd(((gid.x&15u)*60u+gi)*4u,gRefusal[gi]);
 }
 
 // The HDR route accumulates in a bounded space, c / (1 + max3(c)), and inverts it on output: a sun disc or a hot
@@ -675,7 +717,7 @@ void taa(uint3 id:SV_DispatchThreadID) {
 // stale slot the depth check kept, pink 4 stale slot it refused (bit 7: the pixel shows the raw frame), magenta 5 corrupt, orange 6
 // stale stamp, cyan 12 first-person, white any other refusal, and a pixel with no engine slot is dimmed to a quarter.
 float3 refusalPaint(float3 c,uint v) {
-    const uint kind=v&0x0Fu;   // the class: bits 4-6 are a first-person pixel's reason and do not change its colour
+    const uint kind=v&0x0Fu;   // the class: bits 4-6 and 8-15 are a first-person pixel's reason and do not change its colour
     const float y=max(dot(c,float3(.2126,.7152,.0722)),.02)*2;
     return kind==kClassJoined?float3(0,y,0):kind==kClassSkinned?float3(0,y,.5*y):kind==kClassMasked?float3(y,0,0)
          :kind==kClassNotRig?float3(0,.3*y,y):kind==kClassStale?((v&0x80u)!=0?float3(y,.4*y,.7*y):float3(y,y,0))
