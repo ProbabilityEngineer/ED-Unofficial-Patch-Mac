@@ -1186,6 +1186,25 @@ RWStructuredBuffer<uint4> Identity:register(u0);
 }
 )HLSL";
 
+// Stock DXMT's stream output of an indexed draw (animated_vertex_history.h, stock indexed stream output): it writes each vertex at the
+// entry its index value names, not at its position in the draw, so the capture goes to a table indexed by vertex and this pass puts it in
+// the draw's order, entry i = Table[index i], as D3D11 (and the fork's DXMT) write it. Indices holds the draw's own index range copied
+// from the game's index buffer from byte 0; c.x the index count, c.y the index size in bytes (2 or 4), c.z the table's entries. An index
+// past the table gives zero, which every reader takes as no position (w and z zero).
+constexpr char kStockStreamOutputReorderCs[]=R"HLSL(
+ByteAddressBuffer Indices:register(t0);
+Buffer<float4> Table:register(t1);
+RWBuffer<float4> Ordered:register(u0);
+cbuffer Settings:register(b0){uint4 c;}
+[numthreads(64,1,1)]void main(uint3 t:SV_DispatchThreadID){
+    const uint i=t.x;if(i>=c.x)return;
+    uint v;
+    if(c.y==2){const uint w=Indices.Load((i*2)&~3u);v=(i&1)?(w>>16):(w&0xffffu);}
+    else v=Indices.Load(i*4);
+    Ordered[i]=v<c.z?Table[v]:float4(0,0,0,0);
+}
+)HLSL";
+
 constexpr char kWeaponMotionVs[]=R"HLSL(
 Buffer<float4> Now:register(t0);
 Buffer<float4> Before0:register(t1);

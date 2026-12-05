@@ -86,6 +86,17 @@ public:
         if(shader && bytes && size && size<=65536)
             shader->SetPrivateData(bytecodeKey,UINT(size),bytes);
     }
+    // Stock indexed stream output (2026-12-05). A DXMT without the indexed stream-output fix (dxmtFixesIndexedStreamOutput false; stock
+    // DXMT) writes each vertex of the indexed capture draw at the entry its index VALUE names, unbounded, where D3D11 writes one entry per
+    // index in draw order. With this set, the capture goes to a table of kStockSoTableEntries entries indexed by vertex, and the reorder
+    // pass (kStockStreamOutputReorderCs) writes entry i = table[index i] into the record's positions: the record holds what D3D11 and the
+    // fork's DXMT give. A draw is captured only when its largest index fits the table: always for 16-bit indices, and for 32-bit ones once
+    // the vertex set read back from its indices says so (until then it is refused, "stock-so-extent-unknown", and its pixels take the
+    // resolver's still fallback). The flat adapter sets it per capture; VR never does.
+    static constexpr unsigned kStockSoTableEntries = maxVertices;
+    void setStockIndexedStreamOutput(bool on){stockSo_=on;}
+    struct StockSoStats {unsigned reordered=0,waitingForExtent=0,resourceFailures=0;};
+    const StockSoStats& stockSoStats() const{return stockSoStats_;}
     bool initializeIdentity(ID3D11DeviceContext* ctx,ID3D11Device* dev,
                             const char* role="animated vertex identity",const char* owner="animated vertex history") {
         if(instanceView_)return true;
@@ -241,6 +252,17 @@ public:
             bytes_+=count*32;records_.push_back(std::move(record));found=records_.end()-1;
             peakRecords_=(std::max)(peakRecords_,unsigned(records_.size()));peakBytes_=(std::max)(peakBytes_,bytes_);
         }
+        if(stockSo_ && !stockSoSafe(*found)) {
+            // Its largest index is not known to fit the table yet: ask for the vertex set (read back from the indices, a few frames) and
+            // capture nothing, so stock DXMT never writes past the table.
+            if(extended && !found->invalidated) {
+                out.recordIndex=unsigned(found-records_.begin());ensureVertexSet(ctx,out);out.recordIndex=~0u;
+            }
+            if(!stockSoSafe(*found)) {
+                ++stockSoStats_.waitingForExtent;
+                return refuseKeyed("stock-so-extent-unknown",HistoryLedger::RefusedOther);
+            }
+        }
         found->invalidated=false;found->invalidReasons=0;
         if(extended)out.ledgerToken=ledger_.note(frame,ledgerKey,HistoryLedger::Captured);
         out.recordEpoch=found->mutationEpoch;
@@ -276,7 +298,7 @@ public:
         ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_POINTLIST);ctx->GSSetShader(out.streamOutput.Get(),nullptr,0);
     }
     void drawPositions(ID3D11DeviceContext* ctx,PanelCurveDrawFn draw,unsigned startInstance,const Capture& out) {
-        UINT zero=0;ID3D11Buffer* target=out.positionBuffer.Get();
+        UINT zero=0;ID3D11Buffer* target=stockSo_?soTable_.Get():out.positionBuffer.Get();
         ctx->SOSetTargets(1,&target,&zero);
         draw(ctx,out.geometry.count,1,out.geometry.start,out.geometry.base,startInstance);
     }
@@ -299,10 +321,14 @@ public:
     }
     void submitPositions(ID3D11DeviceContext* ctx,PanelCurveDrawFn draw,unsigned startInstance,const Capture& out) {
         bindPositions(ctx,out);drawPositions(ctx,draw,startInstance,out);restorePositions(ctx,out);
+        // Stock DXMT: the table is unbound from stream output now; put it in draw order in the record's positions. The GPU runs these in
+        // order, so the positions are written before anything this frame reads them.
+        if(stockSo_)reorderStock(ctx,out);
     }
     bool capture(ID3D11DeviceContext* ctx,PanelCurveDrawFn draw,unsigned count,unsigned instances,
                   unsigned start,int base,unsigned startInstance,unsigned frame,Capture& out,bool retainIndex=false,bool extended=false) {
         if(!draw){out=Capture{};out.refusal="missing-draw";return false;}
+        if(stockSo_ && !initializeStockSo(ctx)){out=Capture{};out.refusal="stock-so-resources";return false;}
         if(!prepareCapture(ctx,count,instances,start,base,startInstance,frame,out,extended))return false;
         if(!instanceView_) {
             Ptr<ID3D11Device> dev;ctx->GetDevice(&dev);
@@ -547,6 +573,74 @@ private:
         unsigned bornFrame=0,setRetryAt=0;
         unsigned invalidatedAt=0;    // the history's frame when a write invalidated it: how long advance() keeps it for its key to draw again
     };
+    // Stock indexed stream output: whether the record's draw can be captured into the table. 16-bit indices are below 65536, inside it;
+    // 32-bit ones need the vertex set's largest index. The index range must lie in the index buffer (the reorder copies it).
+    bool stockSoSafe(const Record& r) const {
+        D3D11_BUFFER_DESC ib{};r.geometry.indices->GetDesc(&ib);
+        if(r.ibEnd>ib.ByteWidth || r.ibEnd<=r.ibFirst || r.geometry.count>maxVertices)return false;
+        if(r.geometry.format==DXGI_FORMAT_R16_UINT)return true;
+        return r.geometry.format==DXGI_FORMAT_R32_UINT && r.vset && r.vset!=wholeVertexSet() && r.vset->high<kStockSoTableEntries;
+    }
+    bool initializeStockSo(ID3D11DeviceContext* ctx) {
+        if(soReorder_)return true;
+        if(soFailed_)return false;
+        Ptr<ID3D11Device> dev;ctx->GetDevice(&dev);
+        auto fail=[&]{soFailed_=true;++stockSoStats_.resourceFailures;soTable_.Reset();soTableView_.Reset();soIndices_.Reset();
+            soIndexView_.Reset();soOrdered_.Reset();soOrderedUav_.Reset();soSettings_.Reset();soReorder_.Reset();return false;};
+        if(!dev)return fail();
+        D3D11_BUFFER_DESC t{};t.ByteWidth=kStockSoTableEntries*16;t.BindFlags=D3D11_BIND_STREAM_OUTPUT|D3D11_BIND_SHADER_RESOURCE;
+        D3D11_SHADER_RESOURCE_VIEW_DESC tv{};tv.Format=DXGI_FORMAT_R32G32B32A32_FLOAT;tv.ViewDimension=D3D11_SRV_DIMENSION_BUFFER;
+        tv.Buffer.NumElements=kStockSoTableEntries;
+        if(FAILED(dev->CreateBuffer(&t,nullptr,&soTable_)) || FAILED(dev->CreateShaderResourceView(soTable_.Get(),&tv,&soTableView_)))return fail();
+        D3D11_BUFFER_DESC i{};i.ByteWidth=maxVertices*4;i.BindFlags=D3D11_BIND_SHADER_RESOURCE;i.MiscFlags=D3D11_RESOURCE_MISC_BUFFER_ALLOW_RAW_VIEWS;
+        D3D11_SHADER_RESOURCE_VIEW_DESC iv{};iv.Format=DXGI_FORMAT_R32_TYPELESS;iv.ViewDimension=D3D11_SRV_DIMENSION_BUFFEREX;
+        iv.BufferEx.NumElements=maxVertices;iv.BufferEx.Flags=D3D11_BUFFEREX_SRV_FLAG_RAW;
+        if(FAILED(dev->CreateBuffer(&i,nullptr,&soIndices_)) || FAILED(dev->CreateShaderResourceView(soIndices_.Get(),&iv,&soIndexView_)))return fail();
+        D3D11_BUFFER_DESC o{};o.ByteWidth=maxVertices*16;o.BindFlags=D3D11_BIND_UNORDERED_ACCESS;
+        D3D11_UNORDERED_ACCESS_VIEW_DESC ov{};ov.Format=DXGI_FORMAT_R32G32B32A32_FLOAT;ov.ViewDimension=D3D11_UAV_DIMENSION_BUFFER;
+        ov.Buffer.NumElements=maxVertices;
+        if(FAILED(dev->CreateBuffer(&o,nullptr,&soOrdered_)) || FAILED(dev->CreateUnorderedAccessView(soOrdered_.Get(),&ov,&soOrderedUav_)))return fail();
+        D3D11_BUFFER_DESC c{};c.ByteWidth=16;c.BindFlags=D3D11_BIND_CONSTANT_BUFFER;
+        if(FAILED(dev->CreateBuffer(&c,nullptr,&soSettings_)))return fail();
+        soReorder_.Attach(shaderSwapCreateCs(ctx,kStockStreamOutputReorderBytecode,sizeof(kStockStreamOutputReorderBytecode),
+                                             "stock stream-output reorder","animated vertex history"));
+        if(!soReorder_)return fail();
+        return true;
+    }
+    // Entry i of the capture = the table's entry at index i of the draw, written to the record's positions. The compute state it touches is
+    // the game's again afterwards.
+    void reorderStock(ID3D11DeviceContext* ctx,const Capture& out) {
+        const Geometry& g=out.geometry;
+        uint64_t first=0,end=0;indexRange(g,first,end);
+        const D3D11_BOX ib{UINT(first),0,0,UINT(end),1,1};
+        ctx->CopySubresourceRegion(soIndices_.Get(),0,0,0,0,g.indices.Get(),0,&ib);
+        const uint32_t settings[4]={g.count,g.format==DXGI_FORMAT_R16_UINT?2u:4u,kStockSoTableEntries,0};
+        ctx->UpdateSubresource(soSettings_.Get(),0,nullptr,settings,0,0);
+        Ptr<ID3D11ComputeShader> saved;UINT count=0;
+        ctx->CSGetShader(&saved,nullptr,&count);
+        ID3D11ClassInstance* classes[256];
+        if(count) {
+            if(count>256)count=256;
+            saved.Reset();
+            ctx->CSGetShader(&saved,classes,&count);
+        }
+        ID3D11ShaderResourceView* srvs[2]{};ctx->CSGetShaderResources(0,2,srvs);
+        Ptr<ID3D11UnorderedAccessView> uav;ctx->CSGetUnorderedAccessViews(0,1,&uav);
+        Ptr<ID3D11Buffer> cb;ctx->CSGetConstantBuffers(0,1,&cb);
+        ID3D11ShaderResourceView* in[2]={soIndexView_.Get(),soTableView_.Get()};
+        ctx->CSSetShaderResources(0,2,in);ID3D11UnorderedAccessView* target=soOrderedUav_.Get();
+        ctx->CSSetUnorderedAccessViews(0,1,&target,nullptr);ctx->CSSetConstantBuffers(0,1,soSettings_.GetAddressOf());
+        ctx->CSSetShader(soReorder_.Get(),nullptr,0);ctx->Dispatch((g.count+63)/64,1,1);
+        ID3D11ShaderResourceView* none[2]{};ID3D11UnorderedAccessView* noUav=nullptr;
+        ctx->CSSetShaderResources(0,2,none);ctx->CSSetUnorderedAccessViews(0,1,&noUav,nullptr);
+        ctx->CSSetShader(saved.Get(),count?classes:nullptr,count);ctx->CSSetShaderResources(0,2,srvs);
+        ctx->CSSetConstantBuffers(0,1,cb.GetAddressOf());
+        UINT keep=~0u;ctx->CSSetUnorderedAccessViews(0,1,uav.GetAddressOf(),&keep);
+        for(auto* p:srvs)if(p)p->Release();for(UINT i=0;i<count;++i)if(classes[i])classes[i]->Release();
+        const D3D11_BOX ordered{0,0,0,g.count*16,1,1};
+        ctx->CopySubresourceRegion(out.positionBuffer.Get(),0,0,0,0,soOrdered_.Get(),0,&ordered);
+        ++stockSoStats_.reordered;
+    }
     // The index range a geometry reads, in bytes of its index buffer.
     static void indexRange(const Geometry& g,uint64_t& first,uint64_t& end) {
         const uint64_t size=g.format==DXGI_FORMAT_R16_UINT?2u:4u;
@@ -944,6 +1038,10 @@ private:
     Ptr<ID3D11Buffer> retain_;Ptr<ID3D11ShaderResourceView> retainViews_[retainSlots];
     unsigned retainFrame_=~0u,retainNext_=0;uint64_t retainCreated_=0,retainUsed_=0;
     Ptr<ID3D11ComputeShader> identify_;Ptr<ID3D11Buffer> instance_;Ptr<ID3D11ShaderResourceView> instanceView_;
+    // Stock indexed stream output (setStockIndexedStreamOutput): made at the first such capture, about 4.5 MB in all.
+    bool stockSo_=false,soFailed_=false;StockSoStats stockSoStats_{};
+    Ptr<ID3D11Buffer> soTable_,soIndices_,soOrdered_,soSettings_;Ptr<ID3D11ShaderResourceView> soTableView_,soIndexView_;
+    Ptr<ID3D11UnorderedAccessView> soOrderedUav_;Ptr<ID3D11ComputeShader> soReorder_;
     unsigned bytes_=0,reclaimedRecords_=0,reclaimedBytes_=0;bool failed_=false;
     ID3D11DeviceContext* auxNullCtx_=nullptr;uint64_t auxNullEpoch_=0;
     // What erased records leave for the next ones (allocateBuffers): the stream-output shaders by VS, and the two buffer sets.

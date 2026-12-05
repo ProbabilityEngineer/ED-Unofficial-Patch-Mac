@@ -39,6 +39,9 @@ public:
         Certificate certificate;
         bool gpuIdentity=false;
         bool beforeWorld=false;
+        // The DXMT does not report the indexed stream-output fix: the capture goes through the history's table and reorder pass
+        // (AnimatedVertexHistory::setStockIndexedStreamOutput).
+        bool stockIndexedStreamOutput=false;
         // The draw's shader pair, for the examples the no-candidate and identity lines name (section 104). Naming only: nothing reads them.
         uint64_t vs=0,ps=0;
     };
@@ -209,6 +212,7 @@ public:
         ~RigShadowEvery(){shadowEvery()=was;}
         RigShadowEvery(const RigShadowEvery&)=delete;RigShadowEvery& operator=(const RigShadowEvery&)=delete;
     };
+    const AnimatedVertexHistory::StockSoStats& stockSoStats() const{return history_.stockSoStats();}
     const CaptureStats& stats() const{stats_.history=history_.writeStats();stats_.shadow=shadow_.stats();return stats_;}
     // The window's history gauges and write instrument (section 104): the resources written most, the records and bytes at their peak, and what is
     // held now. Each Take forgets what it hands over.
@@ -299,6 +303,7 @@ public:
             return defer("foreground-certificate-bound");}
         if(current_.size()>=AnimatedVertexHistory::maxRecords)return defer("foreground-draw-bound");
         const bool warming=refusal_!=nullptr;++stats_.gpuAttempts;
+        history_.setStockIndexedStreamOutput(inputs.stockIndexedStreamOutput);
         if(!history_.capture(ctx,draw,count,instances,start,base,startInstance,frame,d.capture,true,true)){
             // The budget receipt names the first budget refusal of the frame, covered or not.
             if(d.capture.refusal && std::strcmp(d.capture.refusal,"history-budget")==0 &&
