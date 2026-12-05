@@ -296,6 +296,26 @@ bool dxmtFixesPartialWriteMaskDiscard(ID3D11DeviceContext *ctx) {
     return s_fixed;
 }
 
+bool dxmtFixesIndexedStreamOutput(ID3D11DeviceContext *ctx) {
+    static ID3D11DeviceContext *s_context = nullptr;
+    static bool s_fixed = false;
+    if (!ctx) return false;
+    if (ctx == s_context) return s_fixed;
+    s_context = ctx;
+    s_fixed = false;
+    mfx::ContextExt *base = nullptr;
+    if (FAILED(ctx->QueryInterface(mfx::kIidContextExt, reinterpret_cast<void **>(&base))) || !base) return false;
+    mfx::ContextExt1 *ext1 = nullptr;
+    const bool haveExt1 = SUCCEEDED(base->QueryInterface(mfx::kIidContextExt1, reinterpret_cast<void **>(&ext1))) && ext1;
+    base->Release();
+    if (!haveExt1) return false;
+    BOOL fixed = FALSE;
+    const HRESULT hr = ext1->CheckFeatureSupport(mfx::Feature::PrivateIndexedStreamOutputFixed, &fixed, sizeof(fixed));
+    ext1->Release();
+    s_fixed = SUCCEEDED(hr) && fixed;
+    return s_fixed;
+}
+
 bool dxmtMapsHdrWithReferenceWhite(ID3D11DeviceContext *ctx) {
     static ID3D11DeviceContext *s_context = nullptr;
     static bool s_maps = false;

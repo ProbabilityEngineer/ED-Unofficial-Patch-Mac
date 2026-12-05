@@ -1637,6 +1637,7 @@ bool flatMonoResolve(ID3D11Device* device,ID3D11DeviceContext* context,const Fla
     constants.debug[2]=overlay?1u:0u;
     constants.debug[3]=(foreground?2u:(untrusted?1u:0u))|(skin?4u:0u);
     if(f.staleRecordTerm && depthCheck)constants.debug[3]|=16u;
+    if(f.firstPersonStillFallback)constants.debug[3]|=64u;   // a refused first-person pixel keeps its history, no motion (stock DXMT)
     if(vehicleNow) {
         constants.debug[3]|=32u;
         for(int i=0;i<3;++i){constants.vehiclePosNow[i]=f.vehiclePosition[0][i];constants.vehiclePosPrev[i]=f.vehiclePosition[1][i];}
