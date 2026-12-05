@@ -345,6 +345,8 @@ static std::vector<Variant> fixedVariants(const std::string& core) {
     variants.insert(variants.end(), cockpitGlass.begin(), cockpitGlass.end());
     const auto hudAaFxaa = hudAaFxaaVariants();
     variants.insert(variants.end(), hudAaFxaa.begin(), hudAaFxaa.end());
+    const auto stockSo = stockStreamOutputVariants();
+    variants.insert(variants.end(), stockSo.begin(), stockSo.end());
     const auto hudMerge = hudMergeVariants();
     variants.insert(variants.end(), hudMerge.begin(), hudMerge.end());
     return variants;
@@ -615,8 +617,8 @@ static void selfTest() {
     coreLegacy.insert(coreLegacy.end(), originalCore.begin(), originalCore.end());
     coreLegacy.insert(coreLegacy.end(), originalExtra.begin(), originalExtra.end());
     auto coreFixed = fixedVariants(extractCore(edvr::kTemporalCsHlsl));
-    check(originalCore.size() == 28 && originalExtra.size() == 12 && coreFixed.size() == 104 && coreLegacy.size() + 57 == coreFixed.size(),
-          "all original fixed shader contracts, three bounded diagnostics, six flat foreground shaders, the supercruise bars' geometry shader, the foreground map's four sibling-pass compute shaders (donor, fit and the shadow's two), the sky ring's compute shader, the UI layer's in-place composite, the explosion billboards' five facing transcriptions the sharp weapons' two source-pass shaders, the shield ripple's door pass, the HUD bloom feed pass, the star light pass, the visor's axis-centred vertex shader, the desktop window's two draw shaders, the scope lens's three compute passes, the SRV turret HUD's eleven geometry shaders, the VR maps' twelve (five transcribed vertex shaders, the probe's vertex and pixel shader, the sprites' depth issue's two pixel shaders, the System Map's marker vertex shader and the cut-out's vertex and pixel shader) the legacy cockpit glass's three pixel shaders (intact, ice overlay, condensation overlay), the HUD layer's FXAA and the HUD merge pass are registered");
+    check(originalCore.size() == 28 && originalExtra.size() == 12 && coreFixed.size() == 105 && coreLegacy.size() + 58 == coreFixed.size(),
+          "all original fixed shader contracts, three bounded diagnostics, six flat foreground shaders, the supercruise bars' geometry shader, the foreground map's four sibling-pass compute shaders (donor, fit and the shadow's two), the sky ring's compute shader, the UI layer's in-place composite, the explosion billboards' five facing transcriptions the sharp weapons' two source-pass shaders, the shield ripple's door pass, the HUD bloom feed pass, the star light pass, the visor's axis-centred vertex shader, the desktop window's two draw shaders, the scope lens's three compute passes, the SRV turret HUD's eleven geometry shaders, the VR maps' twelve (five transcribed vertex shaders, the probe's vertex and pixel shader, the sprites' depth issue's two pixel shaders, the System Map's marker vertex shader and the cut-out's vertex and pixel shader) the legacy cockpit glass's three pixel shaders (intact, ice overlay, condensation overlay), the HUD layer's FXAA, the stock-DXMT stream-output reorder and the HUD merge pass are registered");
     for(size_t i=0;i<coreFixed.size();++i)for(size_t j=0;j<i;++j)
         check(std::strcmp(coreFixed[i].symbol,coreFixed[j].symbol)!=0,"generated shader symbols do not collide");
     using ReflectFn = HRESULT(WINAPI*)(LPCVOID, SIZE_T, REFIID, void**);
@@ -997,6 +999,36 @@ static void selfTest() {
             ok = ok && SUCCEEDED(reflection->GetResourceBindingDescByName("HudLayer", &layer)) && layer.Type == D3D_SIT_TEXTURE && layer.BindPoint == 0 &&
                  SUCCEEDED(reflection->GetResourceBindingDescByName("Scene", &scene)) && scene.Type == D3D_SIT_TEXTURE && scene.BindPoint == 1;
             check(ok, "the HUD bloom feed pass: the pixel shader reads the HUD layer at t0 and the scene at t1, with no constant buffer or sampler");
+        }
+    }
+
+    // The stock-DXMT stream-output reorder (src/d3d11/fixed_shader_source.h kStockStreamOutputReorderCs; 2026-12-05): new, held to its own
+    // contract -- the symbol, source name, entry, profile and flags, the text it compiles, and the compute stage animated_vertex_history.h binds
+    // it with: the indices (raw) at t0, the table at t1, the ordered positions at u0 and its settings at b0, 64 threads a group.
+    {
+        auto& shader = coreFixed[coreFixed.size() - 2];
+        check(!std::strcmp(shader.symbol, "kStockStreamOutputReorderBytecode") && !std::strcmp(shader.sourceName, "stock stream-output reorder") &&
+              !std::strcmp(shader.entry, "main") && !std::strcmp(shader.profile, "cs_5_0") && shader.alternate == edvr::kStockStreamOutputReorderCs &&
+              shader.macros == nullptr && !shader.flags1 && !shader.flags2,
+              "the stock-DXMT stream-output reorder has its distinct symbol and exact source/stage contract");
+        check(compile(compiler.fn, shader.alternate, shader, true) && shader.bytes.size() > 4 && !std::memcmp(shader.bytes.data(), "DXBC", 4),
+              "the stock-DXMT stream-output reorder compiles to fixed DXBC");
+        if (reflect && !shader.bytes.empty()) {
+            ComPtr<ID3D11ShaderReflection> reflection;
+            D3D11_SHADER_DESC desc{};
+            const HRESULT hr = reflect(shader.bytes.data(), shader.bytes.size(), __uuidof(ID3D11ShaderReflection),
+                                       reinterpret_cast<void**>(reflection.GetAddressOf()));
+            UINT x = 0, y = 0, z = 0;
+            bool ok = SUCCEEDED(hr) && reflection && SUCCEEDED(reflection->GetDesc(&desc)) &&
+                      D3D11_SHVER_GET_TYPE(desc.Version) == D3D11_SHVER_COMPUTE_SHADER && D3D11_SHVER_GET_MAJOR(desc.Version) == 5 &&
+                      desc.ConstantBuffers == 1 && desc.BoundResources == 4;
+            if (ok) { reflection->GetThreadGroupSize(&x, &y, &z); ok = x == 64 && y == 1 && z == 1; }
+            D3D11_SHADER_INPUT_BIND_DESC indices{}, table{}, ordered{}, settings{};
+            ok = ok && SUCCEEDED(reflection->GetResourceBindingDescByName("Indices", &indices)) && indices.Type == D3D_SIT_BYTEADDRESS && indices.BindPoint == 0 &&
+                 SUCCEEDED(reflection->GetResourceBindingDescByName("Table", &table)) && table.Type == D3D_SIT_TEXTURE && table.BindPoint == 1 &&
+                 SUCCEEDED(reflection->GetResourceBindingDescByName("Ordered", &ordered)) && ordered.Type == D3D_SIT_UAV_RWTYPED && ordered.BindPoint == 0 &&
+                 SUCCEEDED(reflection->GetResourceBindingDescByName("Settings", &settings)) && settings.Type == D3D_SIT_CBUFFER && settings.BindPoint == 0;
+            check(ok, "the stock-DXMT stream-output reorder: 64 threads a group, indices at t0, the table at t1, the ordered positions at u0, settings at b0");
         }
     }
 

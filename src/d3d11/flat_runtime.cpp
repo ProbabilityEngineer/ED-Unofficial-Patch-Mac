@@ -512,6 +512,8 @@ struct State {
     bool refusalView = false, refusalViewRead = false;
     // Whether the held-weapon fallback's decision was logged (firstPersonFallback below): once a session.
     bool firstPersonFallbackLogged = false;
+    // Whether the stock-DXMT capture's first reorder (or its resource failure) was logged: once a session.
+    bool stockSoLogged = false;
     // advanced.flat_cpu_timing: the census's clocks. Read once a Present; cpuTimingRead makes the first read say its state in the log.
     bool cpuTimingRead = false;
     // The camera term's translation precision (design doc section 104): row 275 is the render origin the camera term subtracts
@@ -6311,14 +6313,16 @@ static bool domainDrawPreservesSurface(ID3D11DeviceContext* context) {
 // Held first-person weapons (2026-12-05): the SDK foreground map's captured positions come from an indexed stream-output draw, which stock
 // DXMT writes in vertex order (its emulation stores each vertex at its index value), so the map is empty or wrong at nearly every
 // weapon pixel and they would all show raw. With a DXMT that reports the fix (dxmtFixesIndexedStreamOutput) the map is used as it is on
-// Windows; without it a refused weapon pixel keeps its history with no motion (FlatMonoResolveFrame::firstPersonStillFallback).
+// Windows. Without it the capture goes through a table indexed by vertex and a reorder pass (AnimatedVertexHistory, stock indexed stream
+// output), which gives the same positions, and a weapon pixel the map still refuses (a draw waiting for its index extent, for one) keeps
+// its history with no motion (FlatMonoResolveFrame::firstPersonStillFallback).
 static bool firstPersonFallback(State& s, ID3D11DeviceContext* ctx) {
     const bool fallback = !dxmtFixesIndexedStreamOutput(ctx);
     if (!s.firstPersonFallbackLogged) {
         s.firstPersonFallbackLogged = true;
         Log::get().note("flat first-person: %s", fallback
-            ? "this DXMT does not report the indexed stream-output fix, so held weapons keep their history with no motion of their own "
-              "(their sway and recoil can trail a little); the fork's DXMT gives them their own motion"
+            ? "this DXMT does not report the indexed stream-output fix: held weapons are captured through the stock-DXMT table and "
+              "reorder (a line follows when it first works); a weapon pixel the map still refuses keeps its history with no motion"
             : "this DXMT reports the indexed stream-output fix: held weapons take their own motion from the foreground map");
     }
     return fallback;
@@ -8848,6 +8852,7 @@ void FlatRuntimeDrawScope::beginActualDraw(ID3D11Buffer* indirectArgs,UINT indir
                 inputs.writerToken=domainWriterToken;
                 inputs.gpuIdentity=true;
                 inputs.beforeWorld=domainBeforeWorld;
+                inputs.stockIndexedStreamOutput=!dxmtFixesIndexedStreamOutput(ctx);
                 inputs.vs=domainVs;inputs.ps=domainPs;
                 Ptr<ID3D11VertexShader> originalVs=domainBoundVs;
                 if(!originalVs)ctx->VSGetShader(&originalVs,nullptr,nullptr);
@@ -8860,6 +8865,18 @@ void FlatRuntimeDrawScope::beginActualDraw(ID3D11Buffer* indirectArgs,UINT indir
                     weaponDrawStartInstance,static_cast<unsigned>(s.prefix.frame),inputs))++s.foregroundCounts.captured;
                 // False with no draw refusal is a capture that succeeded under a frame refusal already standing: nothing more to say.
                 else deferredCapture=candidate->motion.drawRefusal();
+                if(inputs.stockIndexedStreamOutput && !s.stockSoLogged) {
+                    const auto& so=candidate->motion.stockSoStats();
+                    if(so.reordered || so.resourceFailures) {
+                        s.stockSoLogged=true;
+                        Log::get().note(so.reordered
+                            ? "flat first-person: stock DXMT capture: held weapons' positions are captured into a table by vertex and put in draw "
+                              "order (%u draws so far, %u waited for their index extent): they take their own motion as with the fork's DXMT"
+                            : "flat first-person: stock DXMT capture: its buffers or shader could not be made (%u draws reordered, %u waited); "
+                              "held weapons keep the still fallback",
+                            so.reordered,so.waitingForExtent);
+                    }
+                }
             }
             if(!producer) {
                 const char* reason=nullptr;

@@ -35,6 +35,15 @@ static std::vector<Variant> coreVariants(const std::string& core) {
     };
 }
 
+// Held weapons on stock DXMT (src/d3d11/animated_vertex_history.h, stock indexed stream output; 2026-12-05): the pass that puts a capture
+// written by vertex into draw order. New, held to its own contract (symbol, source, stage and bindings). Registered just before the HUD
+// merge pass, which stays the final variant.
+static std::vector<Variant> stockStreamOutputVariants() {
+    return {
+        {"kStockStreamOutputReorderBytecode", "stock stream-output reorder", "main", nullptr, {}, false, edvr::kStockStreamOutputReorderCs, "cs_5_0"},
+    };
+}
+
 static std::vector<Variant> foregroundVariants() {
     return {
         {"kFlatForegroundMotionVsBytecode", "flat foreground motion", "main", nullptr, {}, false, edvr::kFlatForegroundMotionVs, "vs_5_0"},
