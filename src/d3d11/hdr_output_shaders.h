@@ -146,6 +146,17 @@ SamplerState      s1 : register(s1);
 #ifndef HDR_TONE_HUE_PRESERVE
 #define HDR_TONE_HUE_PRESERVE 1
 #endif
+// 1 (2026-12-05): the shop preview's tone, ps 2427BEBC2082175D (len 1936, CRC32 90FF3672; Pioneer Supplies and, by the 2026-11-05
+// trace, Holo-Me): the world's tone with the same LUT, scene and bloom slots, but a fixed exposure (cb2[7].x, no auto exposure from
+// the vertex shader), a gamma step of a fixed 2.2 where the world's has cb2[9].z x 2.2, and no fade. Read from its dumped bytecode.
+#ifndef HDR_TONE_FIXED_EXPOSURE
+#define HDR_TONE_FIXED_EXPOSURE 0
+#endif
+#if HDR_TONE_FIXED_EXPOSURE
+#define HDR_TONE_GAMMA_EXP 2.2
+#else
+#define HDR_TONE_GAMMA_EXP (cb2[9].z * 2.2)
+#endif
 #ifndef HDR_TONE_NO_BLOOM
 #define HDR_TONE_NO_BLOOM 0
 #endif
@@ -345,7 +356,7 @@ float3 gameLut(float3 g) {
 
 // The game's display grading, in gamma space, in the game's order.
 float3 gameGrading(float3 g) {
-    g = signPow(g, cb2[9].z * 2.2);                      // the game's gamma setting
+    g = signPow(g, HDR_TONE_GAMMA_EXP);                  // the game's gamma setting (the shop's: 2.2)
     g = gameLut(g);                                      // colour LUT
     g = g * cb2[10].y + cb2[9].y;                        // contrast and black lift
     float l = dot(g, float3(0.308600008, 0.609399974, 0.0820000023));
@@ -353,12 +364,20 @@ float3 gameGrading(float3 g) {
 }
 #endif
 
+#if HDR_TONE_FIXED_EXPOSURE
+float4 m(float2 v0 : TEXCOORD1) : SV_Target {            // the shop's reads only xy, as the game's does
+#else
 float4 m(float3 v0 : TEXCOORD1) : SV_Target {
+#endif
     float E = cb2[2].x;                                  // engine exposure
 
     float3 s = t1.Sample(s1, v0.xy).rgb;                 // full-res scene
     s = clamp(s * E, 0.0, FP16_HEADROOM * E);            // tokens 47-73
+#if HDR_TONE_FIXED_EXPOSURE
+    float f = cb2[7].x;                                  // the shop's fixed exposure
+#else
     float f = autoExposure(v0.z);                        // tokens 116-267
+#endif
 
 #if HDR_TONE_NO_BLOOM
     // CRC 6BE69EF3: t1/s1 and b2 only for the scene-referred chain.
@@ -458,7 +477,9 @@ float4 m(float3 v0 : TEXCOORD1) : SV_Target {
 
     y *= cb2[10].x;                                      // token 712, output scale
 
-    if (cb2[15].y != 0.0) y = 0.0;                       // token 740, fade out
+#if !HDR_TONE_FIXED_EXPOSURE
+    if (cb2[15].y != 0.0) y = 0.0;                       // token 740, fade out (the shop's has none; its buffer ends at cb2[11])
+#endif
 
     // Gamma ENCODE, exactly as RenoDX's tonemap.hlsli ends
     // ApplyPostLUTToneMap:  return gamma::EncodeSafe(tonemapped, 2.2f);
@@ -522,9 +543,14 @@ cbuffer edvrHdrNits : register(b13) { float4 edvrNits; float4 edvrRelease; };
 #define SHOULDER_COMPRESSION 1.5
 #define DISPLAY_GAMMA 2.2
 #define FP16_HEADROOM 64500.0
-// Where the straight line takes over: the curve's output at 60% of white, as the world tone's default release (advanced.hdr_release
-// late), so everything the map shows below that is SDR's own and only what the curve squeezes towards its ceiling extends.
-#define MAP_RELEASE_Y 0.6
+// Where the straight line takes over, following F8 HDR highlights (advanced.hdr_release): Auto (and late) at the curve's output at
+// 60% of white, so everything the map shows below that is SDR's own and only what the curve squeezes towards its ceiling extends;
+// Vivid (midgrey) at mid grey, as the world's tone releases there, so more of the map rises above SDR.
+#define MAP_RELEASE_LATE 0.6
+#define MAP_RELEASE_MIDGREY 0.163979921774
+#ifndef MAP_RELEASE_Y
+#define MAP_RELEASE_Y MAP_RELEASE_LATE
+#endif
 
 float3 mapCurve(float3 x) {
     const float A = cb2[3].x, B = cb2[3].y, C = cb2[3].z, D = cb2[3].w, E = cb2[4].x, F = cb2[4].y;
@@ -537,10 +563,10 @@ float mapCurveSlope(float x) {
 }
 // The input at which the curve reaches MAP_RELEASE_Y: the larger root of A(1-g)x^2 + B(C-g)x + D(E-gF) = 0, g = y W + E/F. 0 when
 // the curve never gets there (its ceiling is lower) or the constants make no rising curve: then the curve stands alone, unclipped.
-float mapRelease() {
+float mapRelease(float releaseY) {
     const float A = cb2[3].x, B = cb2[3].y, C = cb2[3].z, D = cb2[3].w, E = cb2[4].x, F = cb2[4].y;
     if (!(F != 0.0) || !(cb2[4].z > 0.0)) return 0.0;
-    const float g = MAP_RELEASE_Y * cb2[4].z + E / F;
+    const float g = releaseY * cb2[4].z + E / F;
     const float a = A * (1.0 - g), b = B * (C - g), c = D * (E - g * F);
     const float disc = b * b - 4.0 * a * c;
     if (!(a > 1e-8) || !(disc >= 0.0)) return 0.0;
@@ -571,10 +597,17 @@ float4 mapTone(float4 scene, float3 bloom) {
     x = clamp(x, 0.0, cap) * cb2[7].x;
     const float alpha = clamp(s.a, 0.0, cap);
 
-    // The curve to the release, then its tangent there: same value, same slope, rising without a ceiling.
-    const float xr = mapRelease();
+    // The curve to the release, then its tangent there: same value, same slope, rising without a ceiling. edvrNits.w (live flags, as
+    // the world's tone reads them): 16 late, 128 auto fitted; neither (and not unbound) is midgrey or scene light, Vivid.
+#ifdef EDVR_LIVE_NITS
+    const uint releaseFlags = (uint)(edvrNits.w + 0.5);
+    const float releaseY = releaseFlags == 0 || (releaseFlags & (16 | 128)) != 0 ? MAP_RELEASE_Y : MAP_RELEASE_MIDGREY;
+#else
+    const float releaseY = MAP_RELEASE_Y;
+#endif
+    const float xr = mapRelease(releaseY);
     float3 h = mapCurve(x);
-    if (xr > 0.0) h = x > xr ? MAP_RELEASE_Y + mapCurveSlope(xr) * (x - xr) : h;
+    if (xr > 0.0) h = x > xr ? releaseY + mapCurveSlope(xr) * (x - xr) : h;
     h = max(h, 0.0);
 
     // The game's gamma, contrast, lift and saturation, as it ran them, less the saturate.

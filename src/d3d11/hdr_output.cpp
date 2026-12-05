@@ -126,6 +126,7 @@ struct State {
     ID3D11PixelShader* tonePs = nullptr;
     ID3D11PixelShader* toneNoBloomPs = nullptr;
     ID3D11PixelShader* toneMapPs = nullptr;   // the System and Galaxy maps' tone (kHdrMapToneReplacementPs)
+    ID3D11PixelShader* toneShopPs = nullptr;  // the shop preview's tone (HDR_TONE_FIXED_EXPOSURE)
     ID3D11PixelShader* copyPs = nullptr;
 
     // The transform, in place.
@@ -225,7 +226,7 @@ State g;
 // copyByTarget (2026-11-29): output copies recognised by their target, the swapchain's backbuffer, where the flat runtime did not name
 // the draw (stood down, as at a window size that does not fit, or paused): without it those frames showed the scene unscaled at UI
 // white between the runtime's probe frames, and the picture flashed.
-struct NitsBindCounts { uint64_t hudTone = 0, tone = 0, toneNoBloom = 0, toneMap = 0, copy = 0, copyByContext = 0, copyOther = 0, copyIdentity = 0, copyByTarget = 0; uint64_t sinceMs = 0; } g_nitsBinds;
+struct NitsBindCounts { uint64_t hudTone = 0, tone = 0, toneNoBloom = 0, toneMap = 0, toneShop = 0, copy = 0, copyByContext = 0, copyOther = 0, copyIdentity = 0, copyByTarget = 0; uint64_t sinceMs = 0; } g_nitsBinds;
 
 // ---- macOS EDR, from DXMT's winemetal.dll ---------------------------------
 // The read costs ~0.9 ms (flight 2026-11-16: DXMT builds a ColorSync profile per call), so it runs on its own thread every 50 ms
@@ -2261,7 +2262,16 @@ void hdrOutputAttach(ID3D11Device* device) {
                                           {"HDR_TONE_KNEE", kneeMacro},
                                           {nullptr, nullptr}};
     ID3DBlob* toneMap = compileHlsl(kHdrMapToneReplacementPs, "map_tone_hdr_ps", "ps_5_0", "m", mapMacros);
-    bool ok = tone && toneNoBloom && copy && toneMap;
+    const D3D_SHADER_MACRO shopMacros[] = {{"EDVR_LIVE_NITS", "1"},
+                                           {"HDR_TONE_FIXED_EXPOSURE", "1"},
+                                           {"PEAK_WHITE_NITS", n.peak},
+                                           {"DIFFUSE_WHITE_NITS", n.scene},
+                                           {"HDR_TONE_HUE_PRESERVE", hue},
+                                           {"HDR_TONE_GRADING", grade},
+                                           {"HDR_TONE_KNEE", kneeMacro},
+                                           {nullptr, nullptr}};
+    ID3DBlob* toneShop = compileHlsl(kHdrToneReplacementPs, "tone_hdr_shop_ps", "ps_5_0", "m", shopMacros);
+    bool ok = tone && toneNoBloom && copy && toneMap && toneShop;
     if (ok) {
         ok = SUCCEEDED(device->CreatePixelShader(tone->GetBufferPointer(),
                                                  tone->GetBufferSize(), nullptr, &g.tonePs)) &&
@@ -2270,12 +2280,15 @@ void hdrOutputAttach(ID3D11Device* device) {
              SUCCEEDED(device->CreatePixelShader(copy->GetBufferPointer(),
                                                  copy->GetBufferSize(), nullptr, &g.copyPs)) &&
              SUCCEEDED(device->CreatePixelShader(toneMap->GetBufferPointer(),
-                                                 toneMap->GetBufferSize(), nullptr, &g.toneMapPs));
+                                                 toneMap->GetBufferSize(), nullptr, &g.toneMapPs)) &&
+             SUCCEEDED(device->CreatePixelShader(toneShop->GetBufferPointer(),
+                                                 toneShop->GetBufferSize(), nullptr, &g.toneShopPs));
     }
     if (tone) tone->Release();
     if (toneNoBloom) toneNoBloom->Release();
     if (copy) copy->Release();
     if (toneMap) toneMap->Release();
+    if (toneShop) toneShop->Release();
     if (ok) ok = buildTransformShaders(g.wantPq);
 
     // The fullscreen path's fixed states. No blending -- the transform
@@ -2311,7 +2324,7 @@ void hdrOutputAttach(ID3D11Device* device) {
     // waits for the first Present, where the backbuffer's size is known. Which
     // path actually ran is the "output domain" line's in_place field, and that
     // is the one to read -- this line can only promise the attempt.
-    Log::get().note("hdr: shaders ready at device attach -- tone, the maps' tone, copy scale and the "
+    Log::get().note("hdr: shaders ready at device attach -- tone, the maps' and the shop preview's tones, copy scale and the "
                     "output transform's draw path (%s). The in-place compute form is built "
                     "at the first Present, once the backbuffer's size is known, and the "
                     "\"output domain\" line's in place= says whether it took. No compile "
@@ -2339,6 +2352,10 @@ ID3D11PixelShader* hdrOutputReplacementPs(const void* bytecode, size_t length) {
     case HdrShaderKind::MapTone:
         replacement = g.toneMapPs;
         which = "map tone";
+        break;
+    case HdrShaderKind::ShopTone:
+        replacement = g.toneShopPs;
+        which = "shop preview tone";
         break;
     default: break;
     }
@@ -2515,11 +2532,11 @@ bool hdrOutputNitsBind(ID3D11DeviceContext* ctx, ID3D11Buffer** saved, bool outp
     // pixel shader (flight 2026-11-18 03:45: 0 final-copy binds with AA on, one per tone draw with it off).
     // The tone draw as well (2026-11-23): with flat AA on its draw scope runs the resolve and the HUD merge first, and the shadow did not name
     // the tone replacement on most frames, which then drew with the nits compiled at attach (28% darker with AA on at the live auto white).
-    if (outputCopy && ps != g.copyPs && ps != g.tonePs && ps != g.toneNoBloomPs && ps != g.toneMapPs) {
+    if (outputCopy && ps != g.copyPs && ps != g.tonePs && ps != g.toneNoBloomPs && ps != g.toneMapPs && ps != g.toneShopPs) {
         ID3D11PixelShader* bound = nullptr;
         ctx->PSGetShader(&bound, nullptr, nullptr);
         if (bound) bound->Release();   // identity only; the context keeps its own reference
-        if (bound == g.copyPs || bound == g.tonePs || bound == g.toneNoBloomPs || bound == g.toneMapPs) {
+        if (bound == g.copyPs || bound == g.tonePs || bound == g.toneNoBloomPs || bound == g.toneMapPs || bound == g.toneShopPs) {
             ps = bound;
             ++g_nitsBinds.copyByContext;
         } else {
@@ -2527,7 +2544,7 @@ bool hdrOutputNitsBind(ID3D11DeviceContext* ctx, ID3D11Buffer** saved, bool outp
             noteForeignOutputCopy(ctx, bound);
         }
     }
-    if (!ps || (ps != g.tonePs && ps != g.toneNoBloomPs && ps != g.toneMapPs && ps != g.copyPs)) return false;
+    if (!ps || (ps != g.tonePs && ps != g.toneNoBloomPs && ps != g.toneMapPs && ps != g.toneShopPs && ps != g.copyPs)) return false;
     if (ps == g.copyPs && !outputCopy && g.backBuffer) {
         // Not named by the flat runtime: the output copy all the same when it draws into the swapchain's backbuffer.
         ID3D11RenderTargetView* rtv = nullptr;
@@ -2549,10 +2566,10 @@ bool hdrOutputNitsBind(ID3D11DeviceContext* ctx, ID3D11Buffer** saved, bool outp
         ++g_nitsBinds.copyIdentity;   // not the output copy: left unbound, so the replacement copies as the game's shader did
         return false;
     }
-    ++(ps == g.copyPs ? g_nitsBinds.copy : ps == g.tonePs ? g_nitsBinds.tone : ps == g.toneMapPs ? g_nitsBinds.toneMap : g_nitsBinds.toneNoBloom);
+    ++(ps == g.copyPs ? g_nitsBinds.copy : ps == g.tonePs ? g_nitsBinds.tone : ps == g.toneMapPs ? g_nitsBinds.toneMap : ps == g.toneShopPs ? g_nitsBinds.toneShop : g_nitsBinds.toneNoBloom);
     ctx->PSGetConstantBuffers(kNitsSlot, 1, saved);
     // The cockpit HUD's own tone re-issue (fix.ui_quality's HUD layer) reads the HUD's buffer: the same nits and its cap.
-    const bool hudTone = ps != g.copyPs && ps != g.toneMapPs && g.nitsHudCb && g.hudPeak > 0.0f && uiLayerHudToneStep();
+    const bool hudTone = ps != g.copyPs && ps != g.toneMapPs && ps != g.toneShopPs && g.nitsHudCb && g.hudPeak > 0.0f && uiLayerHudToneStep();
     if (hudTone) ++g_nitsBinds.hudTone;
     ID3D11Buffer* nits = hudTone ? g.nitsHudCb : g.nitsCb;
     ctx->PSSetConstantBuffers(kNitsSlot, 1, &nits);
@@ -2689,7 +2706,7 @@ void hdrOutputBeforePresent(IDXGISwapChain* swapChain, ID3D11DeviceContext* cont
         const uint64_t now = GetTickCount64();
         if (!g_nitsBinds.sinceMs) g_nitsBinds.sinceMs = now;
         if (now - g_nitsBinds.sinceMs >= 30000) {
-            Log::get().note("hdr: live nits over %.0f s: bound for %llu tone, %llu tone (no bloom), %llu map tone and %llu final-copy draws (%llu of them "
+            Log::get().note("hdr: live nits over %.0f s: bound for %llu tone, %llu tone (no bloom), %llu map tone, %llu shop preview tone and %llu final-copy draws (%llu of them "
                             "found by the bound shader where the binding shadow missed; %llu output copies drew a shader that is not ED-UP's "
                             "copy; %llu other draws of the copy replacement left unscaled; %llu output copies known by their target, the "
                             "backbuffer; %llu of the tone draws were the cockpit HUD's re-issue, with its cap, advanced.hdr_hud_peak). A tone replacement drawn without them uses the "
@@ -2697,6 +2714,7 @@ void hdrOutputBeforePresent(IDXGISwapChain* swapChain, ID3D11DeviceContext* cont
                             "hdr_ui_nits) is not applied.",
                             double(now - g_nitsBinds.sinceMs) / 1000.0, (unsigned long long)g_nitsBinds.tone,
                             (unsigned long long)g_nitsBinds.toneNoBloom, (unsigned long long)g_nitsBinds.toneMap,
+                            (unsigned long long)g_nitsBinds.toneShop,
                             (unsigned long long)g_nitsBinds.copy,
                             (unsigned long long)g_nitsBinds.copyByContext, (unsigned long long)g_nitsBinds.copyOther,
                             (unsigned long long)g_nitsBinds.copyIdentity, (unsigned long long)g_nitsBinds.copyByTarget,
@@ -2728,6 +2746,7 @@ void hdrOutputShutdown() {
     if (g.tonePs) { g.tonePs->Release(); g.tonePs = nullptr; }
     if (g.toneNoBloomPs) { g.toneNoBloomPs->Release(); g.toneNoBloomPs = nullptr; }
     if (g.toneMapPs) { g.toneMapPs->Release(); g.toneMapPs = nullptr; }
+    if (g.toneShopPs) { g.toneShopPs->Release(); g.toneShopPs = nullptr; }
     if (g.copyPs) { g.copyPs->Release(); g.copyPs = nullptr; }
     if (g.nitsCb) { g.nitsCb->Release(); g.nitsCb = nullptr; }
     if (g.nitsHudCb) { g.nitsHudCb->Release(); g.nitsHudCb = nullptr; }

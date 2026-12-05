@@ -55,7 +55,12 @@ template<class Check> void mapTone(Check check, ID3D11Device* device, ID3D11Devi
               "  const float3 c = id.x < 256 ? v.xxx : v * float3(1.0, 0.5, 0.25);\n"
               "  result[id.x] = mapTone(float4(c, 0.5), c * 0.05); }\n";
     const D3D_SHADER_MACRO macros[] = {{"PEAK_WHITE_NITS", "1000.0"}, {"DIFFUSE_WHITE_NITS", "200.0"}, {nullptr, nullptr}};
-    auto code = compile(source.c_str(), "mapTest", "cs_5_0", macros);
+  for (int vivid = 0; vivid < 2; ++vivid) {
+    // Auto: the release at 60% of white; Vivid: at mid grey (the picture is the game's own below about 0.79 and 0.44 encoded).
+    const D3D_SHADER_MACRO vividMacros[] = {{"PEAK_WHITE_NITS", "1000.0"}, {"DIFFUSE_WHITE_NITS", "200.0"},
+                                            {"MAP_RELEASE_Y", "MAP_RELEASE_MIDGREY"}, {nullptr, nullptr}};
+    const float below = vivid ? 0.4f : 0.7f;
+    auto code = compile(source.c_str(), "mapTest", "cs_5_0", vivid ? vividMacros : macros);
     check(code != nullptr, "map tone function compiles for execution");
     if (!code) return;
     ComPtr<ID3D11ComputeShader> shader;
@@ -116,7 +121,7 @@ template<class Check> void mapTone(Check check, ID3D11Device* device, ID3D11Devi
                                    mapGameChannel(k, r, gg, bb, 2, &alpha, 0.5f)};
             alphaSame = alphaSame && std::abs(out[i][3] - alpha) < 1e-6f;
             // Below the release (60% of white, about 0.79 encoded; 0.82 with the contrast) the picture is the game's own.
-            if (std::fmax(game[0], std::fmax(game[1], game[2])) < 0.7f) {
+            if (std::fmax(game[0], std::fmax(game[1], game[2])) < below) {
                 for (int c = 0; c < 3; ++c) {
                     const float err = std::abs(out[i][c] - game[c]);
                     worst = std::fmax(worst, err);
@@ -134,12 +139,13 @@ template<class Check> void mapTone(Check check, ID3D11Device* device, ID3D11Devi
         }
         if (!belowSame) std::printf("  map tone: worst difference below the release %.6f\n", worst);
         check(finite, "map tone is finite from black to 64500");
-        check(compared > 150 && belowSame, "map tone below the release is the game's own picture");
+        check(compared > (vivid ? 60u : 150u) && belowSame, "map tone below the release is the game's own picture");
         check(rising, "map tone rises with the scene's light");
         check(underPeak, "map tone never passes the display's peak");
         check(top > 1.3f, "map tone carries highlights above SDR white");
         check(alphaSame, "map tone keeps the game's alpha");
     }
+  }
 }
 
 template<class Check> void run(Check check, bool hardware) {
@@ -172,6 +178,24 @@ template<class Check> void run(Check check, bool hardware) {
     }
     auto copy = compile(edvr::kHdrCopyScalePs, "m", "ps_5_0");
     check(copy != nullptr, "production copy conversion compiles");
+
+    // The shop preview's tone: the world's slots (t0 3D LUT, t1 scene, t2 bloom), live nits, fixed exposure.
+    {
+        const D3D_SHADER_MACRO shop[] = {{"EDVR_LIVE_NITS", "1"}, {"HDR_TONE_FIXED_EXPOSURE", "1"}, {nullptr, nullptr}};
+        auto code = compile(edvr::kHdrToneReplacementPs, "m", "ps_5_0", shop);
+        check(code != nullptr, "shop preview tone variant compiles");
+        ComPtr<ID3D11ShaderReflection> reflection;
+        if (code) D3DReflect(code->GetBufferPointer(), code->GetBufferSize(), IID_ID3D11ShaderReflection, &reflection);
+        D3D11_SHADER_INPUT_BIND_DESC desc{};
+        check(reflection && SUCCEEDED(reflection->GetResourceBindingDescByName("t0", &desc)) && desc.BindPoint == 0 &&
+                  desc.Dimension == D3D_SRV_DIMENSION_TEXTURE3D &&
+                  SUCCEEDED(reflection->GetResourceBindingDescByName("t1", &desc)) && desc.BindPoint == 1 &&
+                  SUCCEEDED(reflection->GetResourceBindingDescByName("t2", &desc)) && desc.BindPoint == 2,
+              "shop preview tone reads the LUT, scene and bloom where the game's does");
+        D3D11_SIGNATURE_PARAMETER_DESC in{};
+        check(reflection && SUCCEEDED(reflection->GetInputParameterDesc(0, &in)) && in.SemanticIndex == 1 && in.Mask == 0x3,
+              "shop preview tone takes TEXCOORD1.xy only, as the game's does");
+    }
 
     // The maps' tone: the game's t0 scene and t1 bloom, both 2D, and nothing else.
     {
