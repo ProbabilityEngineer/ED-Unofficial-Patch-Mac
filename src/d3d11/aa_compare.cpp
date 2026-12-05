@@ -96,7 +96,9 @@ void applied() {
 }
 
 void onPress(Config& cfg) {
-    const std::string configured = cfg.configuredTemporalMode();
+    // What the settings give where the commander is: AA on foot (fix.temporal_aa_on_foot) on foot where a tool can be drawn, AA in ship
+    // elsewhere (Config::configuredActiveTemporalMode). The override is fix.temporal_aa's either way, and activeTemporalMode answers it first.
+    const std::string configured = cfg.configuredActiveTemporalMode();
     const aacmp::Press p = g_machine.press(configured);
     switch (p) {
         case aacmp::Press::WentOff:
@@ -114,7 +116,7 @@ void onPress(Config& cfg) {
                             configured.c_str());
             break;
         case aacmp::Press::NothingToCompare:
-            Log::get().note("aa compare: %s pressed with AA off in the settings (fix.temporal_aa = %s): nothing to compare, nothing "
+            Log::get().note("aa compare: %s pressed with AA off in the settings for here (AA in ship or AA on foot = %s): nothing to compare, nothing "
                             "changed.", g_keyText.c_str(), configured.empty() ? "(unset)" : configured.c_str());
             break;
     }
@@ -136,24 +138,26 @@ void aaCompareTick() {
     rebindIfChanged(cfg);
 
     if (g_machine.off) {
-        const aacmp::Seen seen = g_machine.observe(cfg.configuredTemporalMode(), cfg.hasRuntimeOverride(kKey), nowMs());
+        // The location-aware value, as onPress saved it: walking between AA on foot and AA in ship with different modes ends the comparison,
+        // and the place's own mode comes back.
+        const aacmp::Seen seen = g_machine.observe(cfg.configuredActiveTemporalMode(), cfg.hasRuntimeOverride(kKey), nowMs());
         switch (seen) {
             case aacmp::Seen::Nothing: break;
             case aacmp::Seen::EndedByChange:
                 cfg.clearRuntimeOverride(kKey);
                 applied();
-                Log::get().note("aa compare: ended -- fix.temporal_aa changed under the comparison (now %s); your choice applies.",
-                                cfg.configuredTemporalMode().c_str());
+                Log::get().note("aa compare: ended -- the AA setting for here changed under the comparison (an F8 change, or a move between AA in ship and AA on foot; now %s); your choice applies.",
+                                cfg.configuredActiveTemporalMode().c_str());
                 break;
             case aacmp::Seen::EndedBySameValue:
                 cfg.clearRuntimeOverride(kKey);
                 applied();
                 Log::get().note("aa compare: ended -- an F8 pick left AA at %s; the comparison is over and AA is that mode.",
-                                cfg.configuredTemporalMode().c_str());
+                                cfg.configuredActiveTemporalMode().c_str());
                 break;
             case aacmp::Seen::EndedByProfile:
                 Log::get().note("aa compare: ended -- the profile switched, which drops the runtime override; AA is %s from the "
-                                "new profile's settings.", cfg.configuredTemporalMode().c_str());
+                                "new profile's settings.", cfg.configuredActiveTemporalMode().c_str());
                 break;
         }
     }

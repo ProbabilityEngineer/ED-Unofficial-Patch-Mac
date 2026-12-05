@@ -88,6 +88,8 @@ public:
     // the commander is on foot where a weapon or tool can be drawn (setOnFootWithTools; the key absent, fix.temporal_aa), else
     // fix.temporal_aa (ships, SRVs, hangars, concourses). The F8 rows show the two keys; everything that runs AA reads this.
     std::string activeTemporalMode() const;
+    // activeTemporalMode with F7's override ignored: what the settings give where the commander is now (what F7's restore brings back).
+    std::string configuredActiveTemporalMode() const;
     // Set by the flat runtime from Status.json, once a frame. A change moves generation(), so the configure sweep re-reads every module
     // with the other mode, as an F8 change of the mode would.
     void setOnFootWithTools(bool onFoot);

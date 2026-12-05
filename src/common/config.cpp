@@ -662,6 +662,17 @@ std::string Config::activeTemporalMode() const {
     return it == m_impl->values.end() ? "off" : it->second;
 }
 
+std::string Config::configuredActiveTemporalMode() const {
+    ReadGuard g(m_lock);
+    if (!m_impl) return "off";
+    if (m_onFootTools.load(std::memory_order_acquire)) {
+        const auto foot = m_impl->values.find("fix.temporal_aa_on_foot");
+        if (foot != m_impl->values.end()) return foot->second;
+    }
+    const auto it = m_impl->values.find("fix.temporal_aa");
+    return it == m_impl->values.end() ? "off" : it->second;
+}
+
 void Config::setOnFootWithTools(bool onFoot) {
     if (m_onFootTools.exchange(onFoot, std::memory_order_acq_rel) != onFoot)
         m_generation.fetch_add(1, std::memory_order_release);
