@@ -24,6 +24,7 @@
 #include "flat_mono_resolve.h"
 #include "flat_standdown.h"
 #include "hdr_backend_flags.h"
+#include <atomic>
 #include <cstdio>
 #include <cstring>
 
@@ -258,6 +259,9 @@ using FlatHdrAmbiguousSourceSink = void(*)(const FlatMonoFrameInput&, const void
 // and with the extent gate R >= D. A refusal keeps the selector's own reason; the copy route is then
 // the frame's only route, as before. `consumerSeq` is the place every H draw and every source must precede: the trigger
 // draw's, for the route; the first draw into the copy's source, for the copy structure.
+// TEMPORARY (weapon AA diagnostic round 11): the HDR route declines every frame (experiment copy, 9), so a native-size frame takes
+// the copy route and the backend gets the game's finished picture, as an upscaled frame always does.
+inline std::atomic<bool> g_flatHdrRouteForceCopy{false};
 inline FlatMonoFrame flatSelectHdrFrame(const FlatMonoFrameInput& in, const void* hdrResource, uint32_t consumerSeq,
                                         FlatHdrExtentGate gate = FlatHdrExtentGate::RenderAtLeastOutput) {
     using namespace flat_mono_detail;
@@ -307,7 +311,7 @@ inline FlatMonoFrame flatSelectHdrFrame(const FlatMonoFrameInput& in, const void
     // measured sizes (H's and the output's): the F8 warning names supersampling below 1.0 from them, not from
     // Elite's settings file.
     if (gate == FlatHdrExtentGate::RenderAtLeastOutput) {
-        if (w < in.outputWidth || h < in.outputHeight || w > in.outputWidth * 2 || h > in.outputHeight * 2 ||
+        if (g_flatHdrRouteForceCopy.load(std::memory_order_relaxed) || w < in.outputWidth || h < in.outputHeight || w > in.outputWidth * 2 || h > in.outputHeight * 2 ||
             !flatUniformScale(w, h, in.outputWidth, in.outputHeight)) {
             out.renderWidth = w; out.renderHeight = h;
             out.outputWidth = in.outputWidth; out.outputHeight = in.outputHeight;

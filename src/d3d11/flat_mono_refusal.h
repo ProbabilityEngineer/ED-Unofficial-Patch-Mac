@@ -127,7 +127,7 @@ inline const char* flatMonoMotionBucketName(uint32_t bucket) {
 // clamped to the render), 2 still (a refused first-person pixel keeps its history with no motion), 3 world (first-person pixels take the world
 // path: the engine record or the camera term). The prep reads it from debug.w bits 6-7.
 inline const char* flatMonoWeaponExperimentName(uint32_t e) {
-    return e == 1 ? "accept" : e == 2 ? "still" : e == 3 ? "world" : e == 4 ? "report" : e == 5 ? "tolerant" : e == 6 ? "zero" : e == 7 ? "exact" : e == 8 ? "exposure" : "off";
+    return e == 1 ? "accept" : e == 2 ? "still" : e == 3 ? "world" : e == 4 ? "report" : e == 5 ? "tolerant" : e == 6 ? "zero" : e == 7 ? "exact" : e == 8 ? "exposure" : e == 9 ? "copy" : "off";
 }
 
 // The steady-detail depth check's tolerance (flat_mono_shader_source.h, kStaleDepthRel and kStaleDepthFloor, which the resolver's rig
