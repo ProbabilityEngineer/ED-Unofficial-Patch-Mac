@@ -5050,6 +5050,7 @@ void flatRuntimePresent(IDXGISwapChain* swap, uint64_t frame, HRESULT hr, UINT f
         Log::get().note("flat capture general: configured=%s last=%s accepted=%llu refused=%llu tier=%s; backend/refusal and environment counters follow normal census",mode.c_str(),s.reason,(unsigned long long)s.accepted,(unsigned long long)s.refused,flatCaptureBulk(captureRequest)?"full":"general");
         reportForegroundDomain(s);
         s.refusalCensusFrames=600;   // about five seconds of resolves; one in kFlatMonoRefusalEvery is sampled
+        weapon_dump::request(Config::get().logDir());   // TEMPORARY (weapon AA diagnostic round 4): the next frame with foreground draws
     }
     if(flatCaptureBulk(captureRequest)) {
         armDrawIngress();
