@@ -503,6 +503,11 @@ int wmain(int argc, wchar_t** argv) {
         check(family >= 0 && evf::keyedPs(family, eyesFlatPs, true) && !evf::supportedPair(eyesVs, eyesFlatPs) &&
                   !evf::flatSceneSource(family) && evf::skinPair(eyesVs, eyesFlatPs),
               "flat, character motion on: the eyes' flat pixel shader is keyed for motion, exports E and is not a scene source");
+        // The rigid family (2026-12-05, the suit loadout page): keyed for motion with character motion on, never a scene source.
+        const uint64_t rigidVs = 0x8B589D25B2A0ADDCull, rigidPs = 0x7268762D11A610F2ull;
+        const int rigid = evf::familyForProfile(rigidVs, true);
+        check(rigid >= 0 && evf::keyedPs(rigid, rigidPs, true) && !evf::supportedPair(rigidVs, rigidPs) && !evf::flatSceneSource(rigid),
+              "flat, character motion on: the rigid family is keyed for motion and is not a scene source");
         evf::g_flatSkinnedFamilies.store(false);
         check(!evf::keyedPs(evf::familyOfVs(eyesVs), eyesFlatPs, true),
               "flat, character motion off: the eyes stay unkeyed");

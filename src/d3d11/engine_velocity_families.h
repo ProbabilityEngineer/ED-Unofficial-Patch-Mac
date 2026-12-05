@@ -89,7 +89,11 @@ constexpr Family kFamilies[] = {
     // 2026-11-20 concourse did not create it. 7B0D, 114A and D99A are keyed on flat too (Epic concourse edvr_gfx_20261120_082441).
     // 7B0D and 114A are also weapon vertex shaders; flat's foreground candidate ignores a draw that shares the world camera,
     // so an NPC body is not captured as the gun.
-    {0x8B589D25B2A0ADDCull, "vs_8B589D25B2A0ADDC", {0x7268762D11A610F2ull, 0, 0, 0}, false, 0, true, true},
+    // Motion-only in flat (flatSource false, 2026-12-05), as the other character families: with fix.character_motion on it was keyed and a
+    // scene source, and on the suit loadout page (about 40 draws a frame of the commander's suit, census 2026-12-05 08:48:00) it named the
+    // frame with its own constants, so every frame was declined producer-source-identity-mismatch (AA back with Character motion off).
+    // With character motion off it is unkeyed in flat, so motion-only gives the frame the naming it has there.
+    {0x8B589D25B2A0ADDCull, "vs_8B589D25B2A0ADDC", {0x7268762D11A610F2ull, 0, 0, 0}, false, 0, true, true, 0, false},
     {0x7B0DC42D383F694Cull, "vs_7B0DC42D383F694C", {0x0DF03E64DF9DBEF1ull, 0, 0, 0}, false, 0, false, true, 0, false},
     {0x114AF608F86D9ED8ull, "vs_114AF608F86D9ED8", {0xA17504A2627767F2ull, 0, 0, 0}, false, 0, false, true, 0, false},
     {0xD99AFDC250D19A3Full, "vs_D99AFDC250D19A3F", {0xE86271E464CCDC1Dull, 0, 0, 0}, false, 0, false, true, 0, false},
