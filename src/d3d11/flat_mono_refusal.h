@@ -79,8 +79,23 @@ constexpr uint32_t kFlatMonoRefusalCause = kFlatMonoRefusalSkinned + 1;
 constexpr uint32_t kFlatMonoRefusalMotionAccepted = kFlatMonoRefusalCause + kFlatMonoWeaponCauses;
 constexpr uint32_t kFlatMonoRefusalMotionRefused = kFlatMonoRefusalMotionAccepted + kFlatMonoMotionBuckets;
 constexpr uint32_t kFlatMonoRefusalExperimentKept = kFlatMonoRefusalMotionRefused + kFlatMonoMotionBuckets;
-constexpr uint32_t kFlatMonoRefusalCounters = kFlatMonoRefusalExperimentKept + 1;
-static_assert(kFlatMonoRefusalCounters == 60, "flat_mono_shader_source.h census: gRefusal[60] and the stride 60");
+// Round 2 (2026-12-05: every gun pixel was map-depth-range): those pixels by their raw depth and by their draw's near (the map's x and y).
+// The class texture is R32_UINT for bits 16-23.
+constexpr uint32_t kFlatMonoRawDepthBuckets = 11;
+constexpr uint32_t kFlatMonoDrawNearBuckets = 13;
+constexpr uint32_t kFlatMonoRefusalRawDepth = kFlatMonoRefusalExperimentKept + 1;
+constexpr uint32_t kFlatMonoRefusalDrawNear = kFlatMonoRefusalRawDepth + kFlatMonoRawDepthBuckets;
+constexpr uint32_t kFlatMonoRefusalCounters = kFlatMonoRefusalDrawNear + kFlatMonoDrawNearBuckets;
+static_assert(kFlatMonoRefusalCounters == 84, "flat_mono_shader_source.h census: gRefusal[84] and the stride 84");
+inline const char* flatMonoRawDepthBucketName(uint32_t b) {
+    static const char* const names[kFlatMonoRawDepthBuckets] = {"none", "<=0", "<0.01", "<0.05", "<0.1", "<0.2", "<0.5", "<1", "=1", ">1", "not-finite"};
+    return b < kFlatMonoRawDepthBuckets ? names[b] : "?";
+}
+inline const char* flatMonoDrawNearBucketName(uint32_t b) {
+    static const char* const names[kFlatMonoDrawNearBuckets] = {"none", "<=0", "<1e-4", "<1e-3", "<0.005", "<0.02", "0.02-0.03", "<0.06",
+                                                                "0.06-0.075", "<0.2", "<1", ">=1", "not-finite"};
+    return b < kFlatMonoDrawNearBuckets ? names[b] : "?";
+}
 inline const char* flatMonoWeaponCauseName(uint32_t cause) {
     static const char* const names[kFlatMonoWeaponCauses] = {
         "used",
@@ -110,7 +125,7 @@ inline const char* flatMonoMotionBucketName(uint32_t bucket) {
 // clamped to the render), 2 still (a refused first-person pixel keeps its history with no motion), 3 world (first-person pixels take the world
 // path: the engine record or the camera term). The prep reads it from debug.w bits 6-7.
 inline const char* flatMonoWeaponExperimentName(uint32_t e) {
-    return e == 1 ? "accept" : e == 2 ? "still" : e == 3 ? "world" : "off";
+    return e == 1 ? "accept" : e == 2 ? "still" : e == 3 ? "world" : e == 4 ? "clamp" : "off";
 }
 
 // The steady-detail depth check's tolerance (flat_mono_shader_source.h, kStaleDepthRel and kStaleDepthFloor, which the resolver's rig
@@ -175,6 +190,7 @@ struct FlatMonoRefusalCensus {
     uint64_t weaponCauses[kFlatMonoWeaponCauses] = {};
     uint64_t motionAccepted[kFlatMonoMotionBuckets] = {}, motionRefused[kFlatMonoMotionBuckets] = {};
     uint64_t experimentKept = 0;
+    uint64_t rawDepth[kFlatMonoRawDepthBuckets] = {}, drawNear[kFlatMonoDrawNearBuckets] = {};
     uint64_t skinned = 0;      // ACCEPTED skinned pixels that took their exact motion from target 7 (F2 on foot); not part of refused()
     // The steady-detail rule's own frames since the last take, whatever the census asked: resolves with the key on whose prep ran the
     // depth check (last frame's depth was there to check against) and resolves with the key on that could not (a reset frame is neither:

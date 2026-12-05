@@ -158,7 +158,13 @@ float4 main(float4 p:SV_Position,float4 old:TEXCOORD0,nointerpolation uint valid
     asuint(owner.z)!=asuint(float(primitive)) || asuint(owner.w)!=asuint(float(provenance.x)) ||
     asuint(RawDepth.Load(int3(q,0)))!=asuint(owner.y))discard;
  float canonical=p.z*previousPhaseDepth.z/actualNear;
- if(!isfinite(canonical) || canonical<0 || canonical>1)return float4(0,0,-1,0);
+ // TEMPORARY (weapon AA diagnostic, 2026-12-05): every held-gun pixel in the training mission landed here. Off, the sample says so as before
+ // (z -1, w 0) and carries the raw depth and the draw's near in x and y, which nothing reads when w is 0 but the prep's diagnostic; with the
+ // experiment's clamp (identityMode.w) the depth is clamped into [0,1] (1, the near plane, when it is not finite) and the motion is kept.
+ if(!isfinite(canonical) || canonical<0 || canonical>1){
+  if(identityMode.w==0)return float4(p.z,actualNear,-1,0);
+  canonical=isfinite(canonical)?saturate(canonical):1;
+ }
  // A rejected sample has no motion; its x says why (the table above the vertex shader's source).
  if(valid!=1)return float4(float(reason),0,canonical,2);
  // Preserve the actual homogeneous projection, including negative W and its

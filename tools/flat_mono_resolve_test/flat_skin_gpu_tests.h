@@ -220,11 +220,11 @@ inline void tests(ID3D11Device* device, ID3D11DeviceContext* context) {
         at = 0;
         while ((at = source.find("(debug.w&3)!=0", at)) != std::string::npos) { ++masked; ++at; }
         check(refusalgpu::hlslConstant(source, "kClassSkinned") == int(kFlatMonoClassSkinned) && kFlatMonoClassSkinned == 15 && kFlatMonoClassSkinned <= kFlatMonoClassMask &&
-                  kFlatMonoRefusalSkinned == kFlatMonoRefusalSlots + kFlatMonoWeaponReasons && kFlatMonoRefusalCause == kFlatMonoRefusalSkinned + 1 && kFlatMonoRefusalCounters == 60 &&
+                  kFlatMonoRefusalSkinned == kFlatMonoRefusalSlots + kFlatMonoWeaponReasons && kFlatMonoRefusalCause == kFlatMonoRefusalSkinned + 1 && kFlatMonoRefusalCounters == 84 &&
                   std::strcmp(flatMonoClassName(kFlatMonoClassSkinned), "skinned") == 0,
               "skin: the skinned class is 15 in the header and the shader, it fits the class byte, its census slot follows the reasons and the stripe is 25 counters");
         check(source.find("register(t17)") != std::string::npos && source.find("(debug.w&4)!=0 && r.data[0].x!=0u") != std::string::npos &&
-                  source.find("gRefusal[60]") != std::string::npos && source.find("*60u+gi") != std::string::npos,
+                  source.find("gRefusal[84]") != std::string::npos && source.find("*84u+gi") != std::string::npos,
               "skin: target 7 is bound at t17 behind debug.w bit 2 and a palette base, and the census kernel counts 25 slots a stripe");
         check(bare == 0 && masked == 3,
               "skin: the TAA kernel's three alternate-camera tests read debug.w bits 0 and 1 only, never bit 2 (the prep's target 7): no bare debug.w != 0 is left");
