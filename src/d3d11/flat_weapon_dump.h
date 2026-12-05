@@ -33,8 +33,9 @@ inline std::wstring& dumpRoot() { static std::wstring* d = new std::wstring; ret
 // Set by the census key's handler (flat_runtime.cpp): the logs folder and the request.
 inline void request(const std::wstring& logDir) {
     dumpRoot() = logDir;
-    g_request.store(1, std::memory_order_release);
-    g_mfxRequest.store(1, std::memory_order_release);
+    // Round 7: F6 asks for the MetalFX step alone, four frames in a row. The weapon map's dump (g_request) replaces that frame's map, so
+    // every weapon pixel was refused in the MetalFX dump of the same frame (mfx_dump_10809); it is no longer asked.
+    g_mfxRequest.store(4, std::memory_order_release);
 }
 
 inline uint32_t texelBytes(DXGI_FORMAT f) {

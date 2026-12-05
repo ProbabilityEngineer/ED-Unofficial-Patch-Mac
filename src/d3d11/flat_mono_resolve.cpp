@@ -1808,7 +1808,7 @@ bool flatMonoResolve(ID3D11Device* device,ID3D11DeviceContext* context,const Fla
     // MetalFX's own output, the finished picture, the rejection mask, the motion and the depth it was handed, full size, to
     // edup_logs\mfx_dump_<frame>, so the black pixels can be looked for in each. One stall of a synchronous readback, once.
     if(mfx && weapon_dump::g_mfxRequest.load(std::memory_order_acquire) && !weapon_dump::dumpRoot().empty()) {
-        weapon_dump::g_mfxRequest.store(0);
+        weapon_dump::g_mfxRequest.fetch_sub(1);   // round 7: four consecutive MetalFX resolves
         const std::wstring dir=weapon_dump::folderFor(static_cast<unsigned>(f.frame),L"mfx_dump");
         std::string meta;char line[512];
         std::snprintf(line,sizeof(line),"frame=%llu route=%s render=%ux%u eval=%ux%u output=%ux%u jitter=(%.6f,%.6f) reset=%u fp16=%u\n",
