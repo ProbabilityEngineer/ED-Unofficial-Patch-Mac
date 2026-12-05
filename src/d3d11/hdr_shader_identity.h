@@ -3,7 +3,7 @@
 #include <cstdint>
 
 namespace edvr {
-enum class HdrShaderKind { None, ToneBloom, ToneNoBloom, Copy };
+enum class HdrShaderKind { None, ToneBloom, ToneNoBloom, Copy, MapTone, ShopTone };
 
 struct HdrShaderIdentity {
     size_t bytes;
@@ -35,11 +35,17 @@ inline HdrShaderKind hdrShaderMatch(const HdrShaderIdentity& id) {
         return HdrShaderKind::ToneNoBloom;
     if (id.bytes == 268 && id.crc == 0xD6A846C8u && id.fnv == 0x3C4D865B7031B44Cull)
         return HdrShaderKind::Copy;
+    // The System and Galaxy maps' tone pass, ps 9270C355389DA302 (2026-12-05 capture; kHdrMapToneReplacementPs).
+    if (id.bytes == 1568 && id.crc == 0x7D1FB0C5u && id.fnv == 0x753C024E1CF240D4ull)
+        return HdrShaderKind::MapTone;
+    // The shop preview's tone, ps 2427BEBC2082175D (2026-12-05 capture; HDR_TONE_FIXED_EXPOSURE).
+    if (id.bytes == 1936 && id.crc == 0x90FF3672u && id.fnv == 0x048A3716A8162FBBull)
+        return HdrShaderKind::ShopTone;
     return HdrShaderKind::None;
 }
 
 inline HdrShaderKind hdrShaderKind(const void* data, size_t bytes) {
-    if (!data || (bytes != 3192 && bytes != 2244 && bytes != 268))
+    if (!data || (bytes != 3192 && bytes != 2244 && bytes != 268 && bytes != 1568 && bytes != 1936))
         return HdrShaderKind::None;
     return hdrShaderMatch(hdrShaderIdentity(data, bytes));
 }

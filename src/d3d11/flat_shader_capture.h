@@ -26,6 +26,19 @@ inline constexpr FlatShaderCaptureKey kFlatShaderCaptureKeys[] = {
     // pairs before considering any change to HDR camera admission.
     {'v', 0x025B4B9FF54622EDull}, {'p', 0x46F92DC71BF8DFA5ull},
     {'v', 0x9AEC596A2B036EA6ull}, {'p', 0x3789CA2062E196FBull},
+    // 2026-12-04, HDR in the maps: the System Map's own tone pass (census 2026-11-29 08:56:43, draw #164) and its copy to the
+    // output (#165), and the Galaxy Map frames' tonemap PS of the 2026-10-10 census (flat_ui_layer_math.h): an HDR replacement
+    // for each needs its bytecode. Kept local, like every dump.
+    {'v', 0xCFA91824129ECBBCull}, {'p', 0x9270C355389DA302ull},
+    {'v', 0x20F383BBAC05C031ull}, {'p', 0xDED8796049C7BB4Aull},
+    {'p', 0xC89DD4ED362D743Full},
+    // 2026-12-04, shop preview models without AA (Pioneer Supplies): the small blended draws of the 2026-11-24 census into the
+    // 1024x1024 preview target.
+    {'v', 0x78F5F08D02EE38CCull}, {'p', 0x80D2471DFF02654Full},
+    // 2026-12-05: the shop preview's tone (census 2026-12-05 07:41:00, Pioneer Supplies with the suit up, draw #127: vs CFA91824129ECBBC,
+    // the world's LUT, HDR scene and bloom at t0..t2). Neither the AA nor the HDR knows it, so the preview drew with no AA
+    // (no-known-tone-pass the whole visit) and, very likely, in SDR. Teaching either needs its bytecode.
+    {'p', 0x2427BEBC2082175Dull},
 };
 inline constexpr size_t kFlatShaderCaptureCount =
     sizeof(kFlatShaderCaptureKeys) / sizeof(kFlatShaderCaptureKeys[0]);
@@ -35,6 +48,6 @@ inline constexpr uint32_t flatShaderCaptureBit(bool flat, char stage, uint64_t h
             return uint32_t(1) << i;
     return 0;
 }
-static_assert(kFlatShaderCaptureCount == 17 && kFlatShaderCaptureCount <= 32,
+static_assert(kFlatShaderCaptureCount == 25 && kFlatShaderCaptureCount <= 32,
               "bounded capture mask must cover the exact missing shader set");
 } // namespace edvr
