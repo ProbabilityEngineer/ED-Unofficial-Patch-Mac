@@ -490,6 +490,8 @@ inline HdrNits resolveNits(float iniScene, float iniUi, float iniPeak, float dis
 // knee at the scene's or UI's white: 1500/2000/3000 -> 1356/1509/1593 on 1600).
 // Why: fitting to a 446-nit display in the tone pass put everything above 335 nits into 110 (a neutron star's jet went flat,
 // 2026-12-01), and nothing later could get it back.
+// Not used with advanced.hdr_release = auto (the default since 2026-12-02): applyAutoRelease (hdr_output.cpp) then sets the peak to the
+// display's own, 100 x potential EDR headroom, after this ceiling, so ED-UP's release curve does the fitting and DXMT's EETF passes through.
 constexpr float kContentPeakNits = 4000.0f;
 inline float displayMapPeakNits(float cfgPeak, float scene) {
     const float p = cfgPeak > 0.0f ? clampNits(cfgPeak, kMinPeakNits, kMaxPeakNits) : kContentPeakNits;
