@@ -513,6 +513,7 @@ struct State {
     // TEMPORARY (weapon AA diagnostic, 2026-12-05): advanced.flat_weapon_experiment, off | accept | still | world (flatMonoWeaponExperimentName),
     // read once a Present like the view; the census runs while it is not off, or while the view is on, as well as after F6.
     uint32_t weaponExperiment = 0; bool weaponExperimentRead = false;
+    float weaponDiagCommonNear = 0;   // the SDK map's last common near (foregroundOutput.depthNear), for the weapon diag depth line
     // advanced.flat_cpu_timing: the census's clocks. Read once a Present; cpuTimingRead makes the first read say its state in the log.
     bool cpuTimingRead = false;
     // The camera term's translation precision (design doc section 104): row 275 is the render origin the camera term subtracts
@@ -4732,12 +4733,13 @@ void flatRuntimePresent(IDXGISwapChain* swap, uint64_t frame, HRESULT hr, UINT f
     }
     {
         const std::string e = Config::get().getString("advanced.flat_weapon_experiment", "off");
-        const uint32_t wanted = e == "accept" ? 1u : e == "still" ? 2u : e == "world" ? 3u : 0u;
+        const uint32_t wanted = e == "accept" ? 1u : e == "still" ? 2u : e == "world" ? 3u : e == "clamp" ? 4u : 0u;
+        g_flatForegroundDepthClamp.store(wanted == 4u ? 1u : 0u, std::memory_order_relaxed);
         if (wanted != s.weaponExperiment || !s.weaponExperimentRead) {
             s.weaponExperiment = wanted; s.weaponExperimentRead = true;
             Log::get().note("flat runtime: weapon experiment %s (advanced.flat_weapon_experiment, TEMPORARY diagnostic): accept uses a valid "
                             "first-person map sample the prep refuses, still keeps a refused first-person pixel's history with no motion, world "
-                            "sends first-person pixels down the world path; the census runs while it is not off",
+                            "sends first-person pixels down the world path, clamp has the SDK map keep a sample whose depth is out of range (its depth clamped); the census runs while it is not off",
                             flatMonoWeaponExperimentName(wanted));
         }
     }
@@ -5376,6 +5378,18 @@ void flatRuntimePresent(IDXGISwapChain* swap, uint64_t frame, HRESULT hr, UINT f
                     if(!u)std::snprintf(motions[k],sizeof(motions[k]),"none");
                 }
                 uint64_t fpAccepted=0;for(uint32_t b=0;b<kFlatMonoMotionBuckets;++b)fpAccepted+=steady.motionAccepted[b];
+                char depths[2][320]{};
+                for(int k=0;k<2;++k) {
+                    size_t u=0;const uint32_t nb=k?kFlatMonoDrawNearBuckets:kFlatMonoRawDepthBuckets;const uint64_t* m=k?steady.drawNear:steady.rawDepth;
+                    for(uint32_t b=0;b<nb && u<sizeof(depths[k]);++b)if(m[b]) {
+                        const int n=std::snprintf(depths[k]+u,sizeof(depths[k])-u,"%s%s=%llu",u?" ":"",k?flatMonoDrawNearBucketName(b):flatMonoRawDepthBucketName(b),(unsigned long long)m[b]);
+                        if(n<0)break;u+=static_cast<size_t>(n);
+                    }
+                    if(!u)std::snprintf(depths[k],sizeof(depths[k]),"none");
+                }
+                Log::get().note("flat weapon diag depth 5s: map-depth-range pixels by raw depth: %s; by the draw's near (clip z): %s; common near=%.9g "
+                                "(the map's canonical depth is raw depth x common near / the draw's near; TEMPORARY diagnostic)",
+                    depths[0],depths[1],s.weaponDiagCommonNear);
                 Log::get().note("flat weapon diag 5s: experiment=%s accepted=%llu refused=%llu experiment-kept=%llu; refused by cause: %s; "
                                 "map motion px, accepted: %s; refused: %s (TEMPORARY diagnostic; none = no sample with motion)",
                     flatMonoWeaponExperimentName(s.weaponExperiment),(unsigned long long)fpAccepted,
@@ -6381,6 +6395,7 @@ static void foregroundContractAtH(State& s,ID3D11DeviceContext* ctx,const FlatMo
     f.foregroundMotion=foregroundOutput.motion.Get();f.foregroundQualified=foregroundOutput.qualified;
     f.foregroundResetRequired=foregroundOutput.resetRequired;f.foregroundFrame=foregroundOutput.frame;
     f.foregroundDepthNear=foregroundOutput.depthNear;
+    if(foregroundOutput.depthNear!=0)s.weaponDiagCommonNear=foregroundOutput.depthNear;   // TEMPORARY (weapon AA diagnostic)
     if(foregroundOutput.qualified) {
         ++s.foregroundCounts.hQualified;
         if(!f.hdr)++s.copyWeaponWindow.hQualified;

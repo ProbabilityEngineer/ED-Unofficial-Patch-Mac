@@ -89,7 +89,7 @@ inline void refusalGpuTests(ID3D11Device* device, ID3D11DeviceContext* context) 
         check(sameReasons, "refusal: the foreground map's kReason* numbers are flat_mono_refusal.h's, all eight");
         bool named = true;
         for (uint32_t r = 0; r < kFlatMonoWeaponReasons; ++r) named = named && std::strcmp(flatMonoWeaponReasonName(r), "?") != 0;
-        check(named && std::strcmp(flatMonoWeaponReasonName(kFlatMonoWeaponReasons), "?") == 0 && kFlatMonoRefusalCounters == 60 && kFlatMonoRefusalSlots == 16,
+        check(named && std::strcmp(flatMonoWeaponReasonName(kFlatMonoWeaponReasons), "?") == 0 && kFlatMonoRefusalCounters == 84 && kFlatMonoRefusalSlots == 16,
               "refusal: every reason has a name, the counters of a stripe are the sixteen class slots, the eight reasons and the skinned slot, and the class slots stay sixteen");
     }
 
