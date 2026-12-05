@@ -36,6 +36,9 @@ inline void request(const std::wstring& logDir) {
     // Round 7: F6 asks for the MetalFX step alone, four frames in a row. The weapon map's dump (g_request) replaces that frame's map, so
     // every weapon pixel was refused in the MetalFX dump of the same frame (mfx_dump_10809); it is no longer asked.
     g_mfxRequest.store(4, std::memory_order_release);
+    // Round 8: the weapon map's own data again, in the same frame, but with the map left in its ordinary mode (motion), so the frame stays
+    // as every other (flat_foreground_motion.h no longer sets the slot-dump mode).
+    g_request.store(1, std::memory_order_release);
 }
 
 inline uint32_t texelBytes(DXGI_FORMAT f) {

@@ -444,7 +444,7 @@ public:
         for(unsigned drawIndex=0;drawIndex<current_.size();++drawIndex) {
             const Draw& d=current_[drawIndex];
             Settings c=settingsFor(d,width,height,commonNear);
-            if(dumpNow)c.identityMode[3]=3u;
+            // Round 8: the map stays in its ordinary mode while dumped (the slot-dump mode, 3, emptied that frame's history).
             c.sibling[0]=(siblings && d.inputs.gpuIdentity)?1u:0u;c.sibling[1]=drawIndex;c.sibling[2]=d.capture.geometry.count;
             ctx->UpdateSubresource(settings_.Get(),0,nullptr,&c,0,0);
             ID3D11ShaderResourceView* vsViews[15]{};
@@ -504,7 +504,7 @@ private:
         texture(owners,L"\\owners.bin","owners");
         texture(rawDepth,L"\\rawdepth.bin","rawdepth");
         texture(view_.Get(),L"\\map.bin","map");
-        std::snprintf(line,sizeof(line),"frame=%u render=%ux%u common-near=%.9g draws=%u map-mode=dump (x slot, y primitive, z raster depth, w 5)\n",
+        std::snprintf(line,sizeof(line),"frame=%u render=%ux%u common-near=%.9g draws=%u map-mode=motion (x,y motion px, z canonical depth, w 1 valid / 2 rejected / 0 none)\n",
             frame,width,height,commonNear,unsigned(current_.size()));meta+=line;
         unsigned i=0;
         for(const Draw& d:current_) {
