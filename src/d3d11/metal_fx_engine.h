@@ -253,5 +253,19 @@ bool dxmtMapsHdrWithReferenceWhite(ID3D11DeviceContext* ctx);
 bool dxmtFixesIndexedStreamOutput(ID3D11DeviceContext* ctx);
 // {464f2dfc-e6b1-4e9d-b853-6d67d84dcef0}: the swapchain private data that DXMT reads as that reference white.
 inline constexpr GUID kDxmtHdrReferenceWhite = {0x464f2dfc, 0xe6b1, 0x4e9d, {0xb8, 0x53, 0x6d, 0x67, 0xd8, 0x4d, 0xce, 0xf0}};
+// {cc987541-97e9-49d7-8b72-a4c3c45cd882}: the swapchain private data where the elite-mac DXMT (hdr-layer-watch, 2026-12-08) publishes
+// its layer's HDR presentation as AppKit holds it, read back once a second (dxmt d3d11_interfaces.hpp DXMT_HDR_LAYER_STATE, the same
+// layout). Size is the version check. Mismatches counts readings (two in a row) that differed from what DXMT set; Reapplied the times
+// it set them again. Absent on stock DXMT and on earlier fork builds.
+inline constexpr GUID kDxmtHdrLayerState = {0xcc987541, 0x97e9, 0x49d7, {0x8b, 0x72, 0xa4, 0xc3, 0xc4, 0x5c, 0xd8, 0x82}};
+struct DxmtHdrLayerState {
+    UINT Size;
+    UINT DesiredHdr;
+    UINT64 DesiredColorSpace, Seq, Checks, Mismatches, Reapplied;
+    UINT HasView, HasWindow, HasScreen, ColorSpaceSet, ColorSpaceMatches, WantsEdr, HasEdrMetadata, PixelFormat, WindowVisible,
+        DisplayId;
+    float EdrCurrent, EdrPotential, EdrReference, ContentsScale, DrawableWidth, DrawableHeight;
+};
+static_assert(sizeof(DxmtHdrLayerState) == 112, "DxmtHdrLayerState matches DXMT's DXMT_HDR_LAYER_STATE");
 
 } // namespace edvr

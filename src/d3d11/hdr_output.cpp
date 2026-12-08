@@ -1649,6 +1649,82 @@ bool ensureEncodeDrawTargets() {
 // tone curve's ceiling, in BT.2020 primaries and D65, so DXMT's present shader maps the content to the display (dxmt_command.metal
 // fs_present_quad: BT.2408 EETF from that ceiling to the display's potential EDR x 100). Otherwise none, and DXMT passes the PQ
 // through as before. Sent when it changes; DXMT rebuilds its present pipeline then.
+// The window's HDR presentation as macOS holds it (2026-12-08): a borderless session showed the picture without HDR while ED-UP's
+// output was correct (the probe read the same before and after), until a window mode change; the owner had seen it before. The
+// elite-mac DXMT reads its layer back once a second and publishes it (kDxmtHdrLayerState); this logs the first reading, every change
+// of what decides HDR (colour space, EDR flag, pixel format, window, screen, size), every re-apply DXMT made, and a line every 5 min.
+// A reading that says the window is not presented as HDR while ED-UP encodes PQ is logged as such. Read at most once a second.
+const char* metalPixelFormatName(UINT f) {
+    switch (f) {
+        case 0: return "none";
+        case 80: return "BGRA8";
+        case 81: return "BGRA8_sRGB";
+        case 90: return "RGB10A2";
+        case 94: return "BGR10A2";
+        case 115: return "RGBA16Float";
+        default: return "other";
+    }
+}
+
+void watchDxmtLayer(IDXGISwapChain* swapChain) {
+    static uint64_t lastRead = 0, lastHeartbeat = 0, firstTry = 0;
+    static DxmtHdrLayerState last{};
+    static bool logged = false, absentNoted = false;
+    const uint64_t now = GetTickCount64();
+    if (now - lastRead < 1000) return;
+    lastRead = now;
+    if (!firstTry) firstTry = now;
+    DxmtHdrLayerState s{};
+    UINT size = sizeof(s);
+    if (FAILED(swapChain->GetPrivateData(kDxmtHdrLayerState, &size, &s)) || size != sizeof(s) || s.Size != sizeof(s)) {
+        if (!absentNoted && now - firstTry > 10000) {
+            absentNoted = true;
+            Log::get().note("hdr: window: this DXMT does not report its layer's HDR state (stock DXMT, or an elite-mac build before "
+                            "hdr-layer-watch): a window shown without HDR cannot be seen from here or put right by DXMT");
+        }
+        return;
+    }
+    const bool hdrOk = s.HasWindow && s.ColorSpaceMatches && (s.WantsEdr != 0) == (s.DesiredHdr != 0);
+    const bool expectHdr = g.effectivePq;
+    char changed[160] = "";
+    auto add = [&](const char* what) {
+        if (changed[0]) strncat_s(changed, ", ", _TRUNCATE);
+        strncat_s(changed, what, _TRUNCATE);
+    };
+    if (logged) {
+        if (s.DesiredHdr != last.DesiredHdr || s.DesiredColorSpace != last.DesiredColorSpace) add("DXMT's colour space");
+        if (s.ColorSpaceSet != last.ColorSpaceSet || s.ColorSpaceMatches != last.ColorSpaceMatches) add("the layer's colour space");
+        if (s.WantsEdr != last.WantsEdr) add("the EDR flag");
+        if (s.HasEdrMetadata != last.HasEdrMetadata) add("EDR metadata");
+        if (s.PixelFormat != last.PixelFormat) add("pixel format");
+        if (s.HasView != last.HasView || s.HasWindow != last.HasWindow || s.HasScreen != last.HasScreen) add("view/window/screen");
+        if (s.WindowVisible != last.WindowVisible) add("visibility");
+        if (s.DisplayId != last.DisplayId) add("display");
+        if (s.DrawableWidth != last.DrawableWidth || s.DrawableHeight != last.DrawableHeight || s.ContentsScale != last.ContentsScale)
+            add("size");
+    }
+    const bool reapplied = logged && s.Reapplied != last.Reapplied;
+    const bool heartbeat = now - lastHeartbeat >= 300000;
+    if (!logged || changed[0] || reapplied || heartbeat) {
+        lastHeartbeat = now;
+        Log::get().note("hdr: window (DXMT's layer, read back): %s%s%s%s. Colour space %s, EDR flag %s (DXMT wants %s, colour space %llu), "
+                        "EDR metadata %s, %s, %.0fx%.0f at scale %.1f, window %s%s, display %u, macOS EDR %.3f now / %.3f potential / %.3f "
+                        "reference; checks %llu, drifts %llu, re-applied %llu",
+                        !logged ? "first reading" : reapplied ? "DXMT RE-APPLIED the layer's HDR state" : changed[0] ? "changed: " : "5 min",
+                        changed, hdrOk ? "" : " -- NOT PRESENTED AS DXMT SET IT", (expectHdr && !(s.DesiredHdr && hdrOk)) ? " -- ED-UP ENCODES "
+                        "HDR BUT THE WINDOW IS NOT HDR" : "",
+                        s.ColorSpaceSet ? (s.ColorSpaceMatches ? "as set" : "OTHER") : "NONE", s.WantsEdr ? "on" : "off",
+                        s.DesiredHdr ? "on" : "off", static_cast<unsigned long long>(s.DesiredColorSpace), s.HasEdrMetadata ? "set" : "none",
+                        metalPixelFormatName(s.PixelFormat), s.DrawableWidth, s.DrawableHeight, s.ContentsScale,
+                        !s.HasView ? "no view" : !s.HasWindow ? "none" : s.WindowVisible ? "visible" : "occluded",
+                        s.HasWindow && !s.HasScreen ? " (no screen)" : "", s.DisplayId, s.EdrCurrent, s.EdrPotential, s.EdrReference,
+                        static_cast<unsigned long long>(s.Checks), static_cast<unsigned long long>(s.Mismatches),
+                        static_cast<unsigned long long>(s.Reapplied));
+    }
+    last = s;
+    logged = true;
+}
+
 void sendHdrMetadata(IDXGISwapChain* swapChain, ID3D11DeviceContext* context) {
     // Display maps needs our DXMT: stock DXMT drops the metadata (its SetHDRMetaData returns first), so the content would reach macOS
     // overrange and be fitted channel by channel (bright saturated colours went white, 2026-12-01). Without it the knee runs at the
@@ -2692,6 +2768,7 @@ void hdrOutputBeforePresent(IDXGISwapChain* swapChain, ID3D11DeviceContext* cont
     if (!g.on || g.encodeFailed || g.shadersFailed || !swapChain || !context) return;
     prepareDomain(swapChain);
     sendHdrMetadata(swapChain, context);
+    watchDxmtLayer(swapChain);
     if (!ensureBackBuffer(swapChain) || !g.backWidth || !g.backHeight) return;
     // Timed for the flat census (flat_cpu.h "GPU hdr output"); a no-op off the flat runtime's owner thread.
     if (runtimeFlatProfile()) flatRuntimeHdrSpanBegin();
