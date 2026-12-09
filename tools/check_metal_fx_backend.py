@@ -82,6 +82,9 @@ import re
 import sys
 import tempfile
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import edup_env  # noqa: E402
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 HEADER = "src/d3d11/metal_fx_engine.h"
@@ -277,14 +280,14 @@ def gate_modes(text, function, return_type="bool"):
 def find_dxmt(root, argv=None, environ=None):
     """The DXMT checkout to cross-check against, or None. See the module doc for the order."""
     argv = sys.argv[1:] if argv is None else argv
-    environ = os.environ if environ is None else environ
     candidates = []
     if "--dxmt" in argv:
         index = argv.index("--dxmt")
         if index + 1 < len(argv):
             candidates.append(argv[index + 1])
-    if environ.get("EDUP_DXMT_DIR"):
-        candidates.append(environ["EDUP_DXMT_DIR"])
+    env = edup_env.get("EDUP_DXMT_DIR", environ=os.environ if environ is None else environ)
+    if env:
+        candidates.append(env)
     parent = os.path.dirname(os.path.abspath(root).rstrip(os.sep))
     candidates.append(os.path.join(parent, "dxmt"))
     candidates.append(os.path.join(os.path.dirname(parent), "forks", "dxmt"))
@@ -720,7 +723,7 @@ def checks(root, dxmt=None):
 def main():
     argv = sys.argv[1:]
     asked = argv[argv.index("--dxmt") + 1] if "--dxmt" in argv and argv.index("--dxmt") + 1 < len(argv) else None
-    asked = asked or os.environ.get("EDUP_DXMT_DIR") or None
+    asked = asked or edup_env.get("EDUP_DXMT_DIR") or None
     if asked and not os.path.isfile(os.path.join(asked, DXMT_HEADER)):
         sys.stderr.write("FAIL  the DXMT checkout asked for (--dxmt or EDUP_DXMT_DIR) has no %s: %s\n" % (DXMT_HEADER, asked))
         return 1
