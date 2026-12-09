@@ -28,7 +28,7 @@ namespace srv_turret {
 
 inline constexpr uint32_t kGsSlot = 0;   // the geometry stage's constant buffer slot the shader reads (the game binds none)
 inline constexpr uint32_t kGsGameSlot = 1;   // signature H reads the draw's vertex constants here; the gunner sheet reads the draw's VS b0 (clip rows) here
-inline constexpr uint32_t kGsCamSlot = 2;    // the gunner sheet reads the draw's VS b1 here (cb1[275], the world-rebase origin)
+inline constexpr uint32_t kGsCamSlot = 2;    // the gunner sheet reads the draw's VS b1 here (cb1[274], the world-rebase origin)
 
 // A constant buffer of the draw's own: for signature H the vertex stage's slot kGameCbSlot, for the disc probe a pixel-stage register's buffer; the buffer and the range the game bound it with (first constant and count, in 16-byte constants;
 // ranged is false when the context cannot say, and the whole buffer is meant). A reference is held until drop() or the destructor.

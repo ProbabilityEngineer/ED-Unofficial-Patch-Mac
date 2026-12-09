@@ -204,7 +204,7 @@ inline FlatProjectionRecipes flatProjectionDrawRecipes(uint64_t vs, uint64_t ps)
     // Epic 85bf7652 automatic capture: the decal VS writes the same
     // CB1[270..273] column sum to SV_Position and the clip-XYW varying
     // used by its PS to sample depth. The PS reconstructs from interpolated
-    // world position and view-axis CB1[279], not an inverse projection.
+    // world position and view-axis CB1[278], not an inverse projection.
     // The skinned material VS instead writes four CB0[4..7] dot products;
     // its PS consumes only material UVs and orientation CB1[277..279].
     if (result.count == 0) switch (vs) {
@@ -298,10 +298,10 @@ inline FlatProjectionRecipes flatProjectionDrawRecipes(uint64_t vs, uint64_t ps)
     // 2026-11-03: the supercruise orbit lines (vs C7FA0C0F with ps 6EEF165A) join them for the same reason. The generic classifier
     // refused the pair (vs not-forward, ps consumer vpos-consumer div-origin), so the draw had no camera rows. Vetted from the vertex
     // bytecode (tools\orbital_width_test\fixtures\vs_922068CF3AB866A7.dxbc) and the pixel dump (ps_6EEF165A350DA30F.dxbc, both read
-    // with tools\dxbc_disasm.py): the vertex shader (vs_5_0, one cb, CB1[333]) subtracts cb1[275] from the world position and projects
+    // with tools\dxbc_disasm.py): the vertex shader (vs_5_0, one cb, CB1[332]) subtracts cb1[274] from the world position and projects
     // it by the forward columns cb1[270..273] into r2; o2.zw = r2.zw and o2.xy = r2.xy + offset * r2.w, where the offset is a
     // screen-space direction (steered by the view rotation rows cb1[277..279]) times the instance's half-width v1.w times 2 times
-    // cb1[332].zw (1/W, 1/H of the target). That offset does not read the jitter, so a jitter carried in rows 270..273 reaches o2
+    // cb1[331].zw (1/W, 1/H of the target). That offset does not read the jitter, so a jitter carried in rows 270..273 reaches o2
     // unchanged. The pixel shader reads SV_Position.w only (`div r0.x, v1.x, v2.w`, the signed edge distance's perspective divide),
     // never its x or y or the target size, plus cb1[61].z, cb1[90].y, cb2[0..1] and t0 at fixed texels: colour only, no depth
     // output, so a layer of another size takes it as VR's does.

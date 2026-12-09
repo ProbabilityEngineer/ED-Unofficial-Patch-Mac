@@ -14,7 +14,7 @@ namespace edvr {
 
 enum class FlatProjectionOwnershipLayout : uint8_t {
     Unsupported,
-    CanonicalVsB1, // candidate starts at VS b1[270], six float4 rows
+    CanonicalVsB1, // candidate starts at VS b1[269], six float4 rows
     ForwardDp4     // candidate starts at a known forward b0/b2 matrix, four rows
 };
 

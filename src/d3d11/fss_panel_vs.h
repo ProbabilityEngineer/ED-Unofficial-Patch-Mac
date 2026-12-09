@@ -11,7 +11,7 @@
 //
 // ONE thing is changed in each, and it is the feature -- in CLIP SPACE,
 // which the first field flight taught the hard way. v1 scaled the world
-// position, assuming cb1[275] was the eye; it is Elite's world-rebase
+// position, assuming cb1[274] was the eye; it is Elite's world-rebase
 // origin, near the camera but not at it, and scaling toward a point that
 // is not the projection centre translates the quad on screen (the screen
 // slid up and left, 2026-08-25). v2 scales where the geometry is exact by
@@ -173,7 +173,7 @@ float4 main(VSIn i) : SV_POSITION {
         p = float3(dot(m0, p4), dot(m1, p4), dot(m2, p4));
     }
 
-    float3 camRel = inst.pos - cb1[275].xyz;
+    float3 camRel = inst.pos - cb1[274].xyz;
     float4 q = edvrDecodeQuat(inst.quatXY, inst.quatZW);
     float3 world = edvrQuatRotate(q, p) * inst.scale + camRel;
 
@@ -273,7 +273,7 @@ VSOut main(VSIn i) {
     // one place this transcription simplifies, verified by tracing every
     // swizzle (t' lands as .zxy, n' as .yzx, and o3/o1 read them back in
     // .wxz/.zxy order, restoring both).
-    float3 camRel = inst.pos - cb1[275].xyz;
+    float3 camRel = inst.pos - cb1[274].xyz;
     float4 q = edvrDecodeQuat(inst.quatXY, inst.quatZW);
     float3 world = edvrQuatRotate(q, p) * inst.scale + camRel;
     float3 wt = edvrQuatRotate(q, t);

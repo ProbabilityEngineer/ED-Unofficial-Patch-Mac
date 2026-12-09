@@ -2,7 +2,7 @@
 // transcribed (docs/billboard-root-cause-2026-10-16.md, "E1, narrow").
 //
 // THE BUG. Billboard vertex shaders span their quads on the camera basis in the 5376-byte scene constant block
-// (VS slot 1): cb1[277] right, cb1[278] up, cb1[279] forward. The cross-product forms build right and up from
+// (VS slot 1): cb1[276] right, cb1[277] up, cb1[278] forward. The cross-product forms build right and up from
 // cross([278],[279]); the direct forms add [277]*x + [278]*y to the particle. A camera basis in a headset is a
 // HEAD basis, so every such quad rolls with the head.
 //

@@ -1495,7 +1495,7 @@ bool flatMonoResolve(ID3D11Device* device,ID3D11DeviceContext* context,const Fla
     const bool coverageTransition=g.history && untrusted!=g.untrustedCoverageLast;
     const bool invalidPreviousCamera=!cameraValid(f.previousCamera);
     const bool formatChange=g.inputFormat!=colorDesc.Format;
-    // Row 5 (cb1[275]) may move through travel or a coordinate-frame change.
+    // Row 5 (cb1[274]) may move through travel or a coordinate-frame change.
     // stepM is its step in metres; rotDelta covers rows 0-3.
     double stepM=0,rotDelta=0,nowLen=0,prevLen=0;
     if(!invalidPreviousCamera) {

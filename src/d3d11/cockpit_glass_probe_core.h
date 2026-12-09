@@ -136,7 +136,7 @@ inline uint32_t clustersHeld(uint32_t nx, uint32_t ny, uint32_t ns, size_t bytes
     return static_cast<uint32_t>(grid < have ? grid : have);
 }
 
-// The slice a view depth falls in, as the shaders work it out from cb1[227].zw. -1 for a depth with no slice (not positive, or no slices).
+// The slice a view depth falls in, as the shaders work it out from cb1[226].zw. -1 for a depth with no slice (not positive, or no slices).
 inline int sliceOfDepth(float z, float scale, float bias, uint32_t ns) {
     if (!(z > 0.0f) || ns == 0) return -1;
     const int s = static_cast<int>(std::log(z) * scale + bias);
@@ -198,7 +198,7 @@ inline ListCensus censusList(const uint8_t* t0, size_t bytes, uint32_t nx, uint3
     return out;
 }
 
-// One light's record in t2, as the shaders unpack it. `a` and `b` are the record bases: cb1[249].zw for a point, cb1[250].zw for a spot. False when the record is past the buffer.
+// One light's record in t2, as the shaders unpack it. `a` and `b` are the record bases: cb1[248].zw for a point, cb1[249].zw for a spot. False when the record is past the buffer.
 struct LightRecord {
     float x = 0, y = 0, z = 0, radius = 0, intensity = 0, r = 0, g = 0, b = 0, sourceRadius = 0, cosOuter = 0, cosInner = 0;
     int shadow = -1, cookie = -1;   // -1 is none

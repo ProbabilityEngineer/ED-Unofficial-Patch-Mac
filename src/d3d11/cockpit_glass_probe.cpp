@@ -418,7 +418,7 @@ void logLightLists(uint32_t sample, const uint8_t* t0, UINT t0Bytes, const uint8
         Log::get().note("glass probe: sample %u list %s: %u clusters hold any, %u ids, %u distinct lights, at most %u in a cluster, %u past capacity, %u ids past the table; clusters by slice:%s", sample, kLightLists[l].name,
                         c.clusters, c.ids, c.distinct, c.most, c.overCapacity, c.idsPast, n ? slices : " none");
         if (l != kListPoint && l != kListSpot) continue;
-        // The records offsets: cb1[249].zw for a point, cb1[250].zw for a spot.
+        // The records offsets: cb1[248].zw for a point, cb1[249].zw for a spot.
         const uint32_t reg = l == kListPoint ? 249u : 250u;
         const uint32_t a = u32At(cb, reg * 16 + 8), b = u32At(cb, reg * 16 + 12);
         for (uint32_t i = 0; i < idCount; ++i) {

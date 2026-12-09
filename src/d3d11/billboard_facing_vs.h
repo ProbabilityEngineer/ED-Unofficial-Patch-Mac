@@ -25,13 +25,13 @@
 // outputs, the near fade and the corner collapse in 9F4B and BBAD, BBAD's soft-depth term) is written per shader.
 //
 // WHAT CHANGES: the camera-facing mode's basis (alignment byte 0) and mode 4, which keeps that basis. The original
-// builds right = normalize(cross(cb1[278], cb1[279])) and up = normalize(cross(cb1[279], right)) once per draw. Ours aims
+// builds right = normalize(cross(cb1[277], cb1[278])) and up = normalize(cross(cb1[278], right)) once per draw. Ours aims
 // at the viewer per vertex:
 //     face  = normalize(particlePosition - viewerPosition)
 //     right = normalize(cross(worldUp, face))
 //     up    = cross(face, right)
 // and the spin axis of the camera-facing mode becomes the face axis. The aligned modes reference the particle's own
-// direction and axis and are copied untouched, as are the near fade (cb1[279] stays the DEPTH axis) and every other
+// direction and axis and are copied untouched, as are the near fade (cb1[278] stays the DEPTH axis) and every other
 // output. The viewer position and world up arrive at b3, exactly as for the plume and flare; pCam.w = 0 means the solve
 // was not available and the original camera-plane basis is used, so a missing feed degrades to the game's own look.
 #pragma once
@@ -50,7 +50,7 @@ cbuffer CBP : register(b3) {
 // up. p is the particle's position in camera-relative world space (the original's r2). v3x is the alignment byte over 255;
 // the thresholds are the original's, printed to six places in its disassembly. Outputs the rotated right and up.
 void spriteBasis(float v0w, float3 v1, float v3x, float3 v5, float3 p, out float3 rightOut, out float3 upOut) {
-    float3 fwd = cb1[279].xyz;
+    float3 fwd = cb1[278].xyz;
     float3 faceAxis = fwd;
     float3 r0, r3, r4;
     float  angle = v0w * 0.5;
@@ -77,7 +77,7 @@ void spriteBasis(float v0w, float3 v1, float v3x, float3 v5, float3 p, out float
         r3 = r3 * rsqrt(max(dot(r3, r3), 1e-12));
     } else {
         // The original, as written: right from the camera's up and forward, the (x != 0) guard after the divide.
-        r0 = cross(cb1[278].xyz, fwd);
+        r0 = cross(cb1[277].xyz, fwd);
         r0 = r0 * rsqrt(dot(r0, r0));
         [flatten] if (!(dot(r0, r0) != 0.0)) r0 = float3(fwd.y, 0.0, 0.0);
         r3 = cross(fwd, r0);
@@ -158,8 +158,8 @@ struct VSOut {
 
 VSOut main(VSIn i) {
     VSOut o = (VSOut)0;
-    float3 r0 = i.v0.xyz * cb1[222].z;
-    float2 size = i.v2.xy * cb1[222].z;
+    float3 r0 = i.v0.xyz * cb1[221].z;
+    float2 size = i.v2.xy * cb1[221].z;
     o.o2.y = max(abs(size.y), abs(size.x));
 
     uint packed = asuint(i.v10);
@@ -170,8 +170,8 @@ VSOut main(VSIn i) {
     float4 pos4 = float4(r0, 1.0);
     float3 p = float3(dot(cb0[9], pos4), dot(cb0[10], pos4), dot(cb0[11], pos4));
 
-    // The near fade, from the true camera forward (cb1[279] stays the depth axis).
-    float depth = dot(cb1[279].xyz, p);
+    // The near fade, from the true camera forward (cb1[278] stays the depth axis).
+    float depth = dot(cb1[278].xyz, p);
     float fadeSpan = cb2[1].w * cb2[2].x;
     float nearEdge = -cb2[1].w * cb2[2].x + cb2[1].w;
     float t = saturate((-depth + cb2[1].w) / fadeSpan);
@@ -185,14 +185,14 @@ VSOut main(VSIn i) {
     float keep = (fade < 0.001) ? 0.0 : 1.0;
     corner = (corner - p) * keep + p;
 
-    float4 clip = corner.y * cb1[271];
-    clip = corner.x * cb1[270] + clip;
-    clip = corner.z * cb1[272] + clip;
-    o.o5 = clip + cb1[273];
+    float4 clip = corner.y * cb1[270];
+    clip = corner.x * cb1[269] + clip;
+    clip = corner.z * cb1[271] + clip;
+    o.o5 = clip + cb1[272];
 
     o.o3.w = fade * i.v11.w;
     o.o3.xyz = i.v4.xxx * i.v11.xyz;
-    o.o2.x = dot(corner, cb1[279].xyz);
+    o.o2.x = dot(corner, cb1[278].xyz);
     o.o1.zw = i.v6.xy * i.v8.yw + i.v8.xz;
     o.o0.x = i.v5.w;
     o.o0.w = i.v9;
@@ -227,8 +227,8 @@ struct VSOut {
 
 VSOut main(VSIn i) {
     VSOut o = (VSOut)0;
-    float3 r0 = i.v0.xyz * cb1[222].z;
-    float2 size = i.v2.xy * cb1[222].z;
+    float3 r0 = i.v0.xyz * cb1[221].z;
+    float2 size = i.v2.xy * cb1[221].z;
 
     uint packed = asuint(i.v8);
     o.o0.y = (float)(packed & 0x0000ffffu);
@@ -237,7 +237,7 @@ VSOut main(VSIn i) {
     float4 pos4 = float4(r0, 1.0);
     float3 p = float3(dot(cb0[9], pos4), dot(cb0[10], pos4), dot(cb0[11], pos4));
 
-    float depth = dot(cb1[279].xyz, p);
+    float depth = dot(cb1[278].xyz, p);
     float fadeSpan = cb2[1].w * cb2[2].x;
     float nearEdge = -cb2[1].w * cb2[2].x + cb2[1].w;
     float t = saturate((-depth + cb2[1].w) / fadeSpan);
@@ -251,10 +251,10 @@ VSOut main(VSIn i) {
     float keep = (fade < 0.001) ? 0.0 : 1.0;
     corner = (corner - p) * keep + p;
 
-    float4 clip = corner.y * cb1[271];
-    clip = corner.x * cb1[270] + clip;
-    clip = corner.z * cb1[272] + clip;
-    clip = clip + cb1[273];
+    float4 clip = corner.y * cb1[270];
+    clip = corner.x * cb1[269] + clip;
+    clip = corner.z * cb1[271] + clip;
+    clip = clip + cb1[272];
 
     // The soft-depth term: with cb2[0].y zero, one over the square root of clip w; otherwise it scales with the quad's
     // own size.
@@ -302,8 +302,8 @@ struct VSOut {
 
 VSOut main(VSIn i) {
     VSOut o = (VSOut)0;
-    float3 r0 = i.v0.xyz * cb1[222].z;
-    float2 size = i.v2.xy * cb1[222].z;
+    float3 r0 = i.v0.xyz * cb1[221].z;
+    float2 size = i.v2.xy * cb1[221].z;
     o.o1.y = max(abs(size.y), abs(size.x));
 
     uint packed = asuint(i.v8);
@@ -319,13 +319,13 @@ VSOut main(VSIn i) {
     float3 corner = right * size.x + p;
     corner = up * size.y + corner;
 
-    float4 clip = corner.y * cb1[271];
-    clip = corner.x * cb1[270] + clip;
-    clip = corner.z * cb1[272] + clip;
-    o.o4 = clip + cb1[273];
+    float4 clip = corner.y * cb1[270];
+    clip = corner.x * cb1[269] + clip;
+    clip = corner.z * cb1[271] + clip;
+    o.o4 = clip + cb1[272];
 
     o.o2.xyz = i.v4.xxx * i.v9.xyz;
-    o.o1.x = dot(corner, cb1[279].xyz);
+    o.o1.x = dot(corner, cb1[278].xyz);
     o.o0.z = i.v5.w;
     o.o2.w = i.v9.w;
     o.o3.xyz = float3(1.0, 1.0, 1.0);
@@ -365,8 +365,8 @@ struct VSOut {
 
 VSOut main(VSIn i) {
     VSOut o = (VSOut)0;
-    float3 r0 = i.v0.xyz * cb1[222].z;
-    float2 size = i.v2.xy * cb1[222].z;
+    float3 r0 = i.v0.xyz * cb1[221].z;
+    float2 size = i.v2.xy * cb1[221].z;
     o.o2.y = max(abs(size.y), abs(size.x));
 
     uint packed = asuint(i.v10);
@@ -383,13 +383,13 @@ VSOut main(VSIn i) {
     float3 corner = right * size.x + p;
     corner = up * size.y + corner;
 
-    float4 clip = corner.y * cb1[271];
-    clip = corner.x * cb1[270] + clip;
-    clip = corner.z * cb1[272] + clip;
-    o.o5 = clip + cb1[273];
+    float4 clip = corner.y * cb1[270];
+    clip = corner.x * cb1[269] + clip;
+    clip = corner.z * cb1[271] + clip;
+    o.o5 = clip + cb1[272];
 
     o.o3.xyz = i.v4.xxx * i.v11.xyz;
-    o.o2.x = dot(corner, cb1[279].xyz);
+    o.o2.x = dot(corner, cb1[278].xyz);
     o.o1.zw = i.v6.xy * i.v8.yw + i.v8.xz;
     o.o0.x = i.v5.w;
     o.o0.w = i.v9;
@@ -428,8 +428,8 @@ struct VSOut {
 
 VSOut main(VSIn i) {
     VSOut o = (VSOut)0;
-    float3 r0 = i.v0.xyz * cb1[222].z;
-    float2 size = i.v2.xy * cb1[222].z;
+    float3 r0 = i.v0.xyz * cb1[221].z;
+    float2 size = i.v2.xy * cb1[221].z;
 
     uint packed = asuint(i.v8);
     float atlasLo = (float)(packed & 0x0000ffffu);
@@ -444,10 +444,10 @@ VSOut main(VSIn i) {
     float3 corner = right * size.x + p;
     corner = up * size.y + corner;
 
-    float4 clip = corner.y * cb1[271];
-    clip = corner.x * cb1[270] + clip;
-    clip = corner.z * cb1[272] + clip;
-    clip = clip + cb1[273];
+    float4 clip = corner.y * cb1[270];
+    clip = corner.x * cb1[269] + clip;
+    clip = corner.z * cb1[271] + clip;
+    clip = clip + cb1[272];
 
     float soft;
     [branch] if (cb2[0].y == 0.0) {

@@ -672,7 +672,7 @@ inline bool paramsForGroup(const EyeFrame& e, Group group, int pushCm, int gapCm
 // along the turret, the same axis as the HUD-forward key. The sheet is then unwrapped off its left-right curve onto one plane just in front of the launcher, so a
 // horizontal line on that curve stays the game's. The curved sheet is not reshaped. experimental.srv_turret_cards_up raises only the two cards.
 // With Elite's "Disable GUI effects" OFF the same 2016-index sheet is drawn by vs F8B8F9BD03EE64A5 (ps 9107E72CB016CC02), the menu panel's vertex shader (issue 179). The dumps (vs_F8B8F9BD03EE64A5.dxbc
-// and vs_5DAD41AA66757CE3.dxbc) show the same unpack of the packed vertex, the same instance record and the same clip rows (cb0[4..7] against the position minus cb1[275]), so the sheet's
+// and vs_5DAD41AA66757CE3.dxbc) show the same unpack of the packed vertex, the same instance record and the same clip rows (cb0[4..7] against the position minus cb1[274]), so the sheet's
 // geometry shader inverts them alike; the 2016-index count and the turret gates are what tell it from the menu panel's other draws (6 indices in the dump).
 inline constexpr uint64_t kGunnerSheetVs = 0x5DAD41AA66757CE3ull;
 inline constexpr uint64_t kGunnerSheetAltVs = 0xF8B8F9BD03EE64A5ull;

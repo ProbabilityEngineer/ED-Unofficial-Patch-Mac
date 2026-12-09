@@ -196,13 +196,13 @@ constexpr char kSrvTurretHudGsH[] = EDVR_SRV_TURRET_GS_HEAD
     "    float4 g[280];   // the game's vertex constants of this draw: [277] the camera's right, [278] up, [279] forward, unit vectors in world axes\n"
     "};\n"
     EDVR_SRV_TURRET_GS_TAIL_B
-    "        o.v.l += g[277].xyz * d.x + g[278].xyz * d.y + g[279].xyz * d.z;\n"
+    "        o.v.l += g[276].xyz * d.x + g[277].xyz * d.y + g[278].xyz * d.z;\n"
     EDVR_SRV_TURRET_GS_TAIL_C;
 
 // The gunner camera's curved sheet (vs 5DAD41AA66757CE3, 2016 indices). One mesh holds the faint frame and the
 // bright card brackets; nothing in the vertex marks them apart (dump 113734647001: packed colour is constant, the
 // UV follows the position). The split is the mesh's own local metres. The game's vertex shader writes
-// clip = (dot(cb0[4], w), dot(cb0[5], w), dot(cb0[6], w), dot(cb0[7], w)) with w = local - cb1[275] (identity
+// clip = (dot(cb0[4], w), dot(cb0[5], w), dot(cb0[6], w), dot(cb0[7], w)) with w = local - cb1[274] (identity
 // instance, scale 1). Those two buffers are bound here as SheetClip and SheetCam. Inverting them puts the vertex
 // back in local metres, which does not move when the headset does. The choice is those metres, never the colour, so a
 // HUD recolour keeps the same triangles. Dumps 113734647001 and 122624067001: the bright rows are y -0.478, -0.402,
@@ -238,7 +238,7 @@ constexpr char kSrvTurretHudGsH[] = EDVR_SRV_TURRET_GS_HEAD
     "static const float kTargetCardTopY = -0.3125;\n" \
     "// The systems card's fill ends its row at y -0.481. Below that, on the right, the lower row (y -0.4783 to -0.5534): the card's bottom strip, the SRV SCORPION text, the GUNNER CAMERA label and the corner brackets.\n" \
     "static const float kCardRowBottomY = -0.481;\n" \
-    "// The lower row's cuts, measured on Epic dump 125154858001 (the game's own untrimmed card, vs A888D510 draw of frame 38367, mesh projected through cb0[4..7] and cb1[275] onto FinalCrisp_LOverview.bmp: the tile corners v11, v9 and the brackets landed within 3 px).\n" \
+    "// The lower row's cuts, measured on Epic dump 125154858001 (the game's own untrimmed card, vs A888D510 draw of frame 38367, mesh projected through cb0[4..7] and cb1[274] onto FinalCrisp_LOverview.bmp: the tile corners v11, v9 and the brackets landed within 3 px).\n" \
     "// The card's two corner brackets are bright orange L's that stay put while the content moves, so they are cut. Left L: vertical bar x 0.4932..0.4966 (leaning), foot at y -0.4895..-0.4915 reaching x 0.5003. Right L: bar x 0.7416..0.7495, foot y -0.4895..-0.4915, x 0.7361..0.7418. The panel's brown ends at y -0.4865 (a tint step along x 0.62 to 0.72), the dark fill at -0.481.\n" \
     "// LEFT: the tile edge v11 (0.5067,-0.4783) to v16 (0.4905,-0.5534) leans by 0.2157 m of x a metre of y; every lower-row triangle left of it (centroid x below kLowerLeftEndX) is cut, so the L is gone with a margin of 3.8 mm at the foot and 10 mm at the seam, and the brown strip right of the edge stays. The plane sits 0.2 mm right of the edge so that triangle (11,16,17) is gone whole.\n" \
     "// RIGHT: triangle (302,10,9) (centroid x above kLowerRightStartX) holds half of the quad whose other half, (9,301,302), is dropped, so its brown above the panel edge ended on the diagonal v9 to v302 (a wedge). Its part above y -0.4925 is cut: that is 6 mm below the brown's edge and 1 mm below the foot of the right L, and the aperture icon below it starts at y -0.5014, the label text lower still.\n" \

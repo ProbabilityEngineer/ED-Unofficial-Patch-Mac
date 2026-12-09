@@ -3,11 +3,11 @@
 // Elite draws smoke, steam and similar particles as quads whose basis is
 // built from two vectors in the vertex shader's second constant buffer:
 //
-//     right = normalize(cross(cb1[278], cb1[279]))
-//     up    = normalize(cross(cb1[279], right))
+//     right = normalize(cross(cb1[277], cb1[278]))
+//     up    = normalize(cross(cb1[278], right))
 //
-// cb1[279] is the camera's view direction (the same vector feeds the
-// near-fade's depth term); cb1[278] is its up. A camera basis in a headset
+// cb1[278] is the camera's view direction (the same vector feeds the
+// near-fade's depth term); cb1[277] is its up. A camera basis in a headset
 // is a HEAD basis, so head roll rolls every particle quad -- the geyser
 // plumes rotating with the headset. Read from the game's own bytecode:
 // docs/shaders/particle-vs.asm, with the whole story in docs/particle-billboards.md.

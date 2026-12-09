@@ -58,16 +58,16 @@ float3 turn(float4 q,float3 v) {
 Out main(In i) {
     Out o; o.colour=i.colour; o.record=motionInfo.x+i.instance+1;
     precise float3 relative=turn(i.rotation,float3(i.vertex.xy,0)*i.scale)+i.translation.xyz;
-    relative=relative-scene[275].xyz;
-    precise float4 p=relative.x*scene[270]+relative.y*scene[271];
-    p=p+relative.z*scene[272];p=p+scene[273];
+    relative=relative-scene[274].xyz;
+    precise float4 p=relative.x*scene[269]+relative.y*scene[270];
+    p=p+relative.z*scene[271];p=p+scene[272];
     float sign=(i.vertexId&1)?-1:1; o.distance=p.w*sign;
     float3 tangent=turn(i.rotation,float3(i.vertex.zw,0)*i.scale);
-    float3 v=float3(dot(scene[277].xyz,tangent),dot(scene[278].xyz,tangent),dot(scene[279].xyz,tangent));
+    float3 v=float3(dot(scene[276].xyz,tangent),dot(scene[277].xyz,tangent),dot(scene[278].xyz,tangent));
     v=normalize(v);
-    float2 projected=v.xy-v.z/dot(scene[279].xyz,relative)*float2(dot(scene[277].xyz,relative),dot(scene[278].xyz,relative));
+    float2 projected=v.xy-v.z/dot(scene[278].xyz,relative)*float2(dot(scene[276].xyz,relative),dot(scene[277].xyz,relative));
     projected=normalize(projected);
-    p.xy+=float2(-projected.y,projected.x)*sign*i.translation.w*(scene[332].zw*width.x*p.w);
+    p.xy+=float2(-projected.y,projected.x)*sign*i.translation.w*(scene[331].zw*width.x*p.w);
     o.pos=p;return o;
 }
 )HLSL";

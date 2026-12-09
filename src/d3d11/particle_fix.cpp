@@ -188,7 +188,7 @@ constexpr uint32_t kRegs = 4;
 // glare: that buffer's rows were a VIEW MATRIX, and the elements' screen
 // positions flowed through them, so every rewrite displaced them per eye.
 // These are pure direction vectors used for nothing but the billboard
-// basis -- position arrives separately through cb0[9..11] -- and cb1[277]
+// basis -- position arrives separately through cb0[9..11] -- and cb1[276]
 // holds a camera right the shader never even reads. [278] is the whole of
 // the change.
 // Which billboard variant is this draw, or -1 for none? By shader hash and
@@ -213,13 +213,13 @@ uint64_t boundVsHashFast(ID3D11DeviceContext* ctx) {
 }
 
 // THE ROLL-FREE FAMILIES (docs/billboard-root-cause-2026-10-16.md). Camera-facing billboard vertex shaders that
-// have no transcription: their quads are spanned on cb1[277]/[278] (right/up) and roll with the head. They are
+// have no transcription: their quads are spanned on cb1[276]/[278] (right/up) and roll with the head. They are
 // matched by hash, like the two transcriptions, and given a copy of the scene block with those two rows
 // roll-free at VERTEX slot 1 for the draw (billboard_rollfree.h). Each hash below was disassembled and its only
-// uses of cb1[277]/[278] are the quad span: the cross(cb1[278], cb1[279]) form (right = normalize of the cross),
-// the direct form (position += cb1[277] * x + cb1[278] * y), or the fallback up of a shader that takes a supplied
-// axis when it has one (1FBA99C4911D7ACF, DB113566B6A59C5B: movc axis, cb3[1], cb1[278]). None uses either row
-// for a lighting or view-space vector. cb1[279] and everything else are left as the game wrote them.
+// uses of cb1[276]/[278] are the quad span: the cross(cb1[277], cb1[278]) form (right = normalize of the cross),
+// the direct form (position += cb1[276] * x + cb1[277] * y), or the fallback up of a shader that takes a supplied
+// axis when it has one (1FBA99C4911D7ACF, DB113566B6A59C5B: movc axis, cb3[1], cb1[277]). None uses either row
+// for a lighting or view-space vector. cb1[278] and everything else are left as the game wrote them.
 //
 // Five of the original sixteen moved to kVariants on 2026-10-16: 5FE3BC280DFEFE15, 8176C9726939E516 and 479789D0AA4876DF
 // (the explosion), then 655BAD446020636C and 801966BC89187690 (the fireball puffs, found by the eye dump): a roll-free

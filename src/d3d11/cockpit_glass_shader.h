@@ -89,8 +89,8 @@ float4 momentQuad(float2 uv, float tx, float ty) {
 }
 
 float momentShadow(float2 uv, float depth) {
-    float2 size = cb1[297].xy;
-    float2 inv = cb1[297].zw;
+    float2 size = cb1[296].xy;
+    float2 inv = cb1[296].zw;
     float2 c = floor(uv * size + 0.5);
     float2 f = uv * size - c;
     float4 wx = bsplineWeights(f.x);
@@ -110,7 +110,7 @@ float momentShadow(float2 uv, float depth) {
                       dot(m, float4(0.154968, 0.139463, 0.796342, -0.172282)),
                       dot(m, float4(0.145199, 0.212020, 0.725869, -0.275801)),
                       dot(m, float4(0.163127, 0.259143, 0.653909, -0.337613)));
-    q = q + cb1[261].y * (0.5 - q);
+    q = q + cb1[260].y * (0.5 - q);
     float zf = 1.0 - depth;
     float d2 = q.y - q.x * q.x;
     float c1 = (q.z - q.y * q.x) / d2;
@@ -133,14 +133,14 @@ float momentShadow(float2 uv, float depth) {
     float g = num / ((z3 - highZ) * (zf - z2));
     float visible = beyond ? saturate(1.0 - g) : saturate(-g);
     visible = nearer ? visible : 1.0;
-    visible = saturate((visible - cb1[261].x) / (1.0 - cb1[261].x));
+    visible = saturate((visible - cb1[260].x) / (1.0 - cb1[260].x));
     return visible * visible * (3.0 - 2.0 * visible);
 }
 
 // The cascades: the first one the point falls in, and the next one in line to blend with it across the edge (the live loop's two slots).
 float sunShadow(float3 pos) {
-    float3 sp = pos.y * cb1[299].xyz + pos.x * cb1[298].xyz + pos.z * cb1[300].xyz + cb1[301].xyz;
-    uint count = asuint(cb1[326].x);
+    float3 sp = pos.y * cb1[298].xyz + pos.x * cb1[297].xyz + pos.z * cb1[299].xyz + cb1[300].xyz;
+    uint count = asuint(cb1[325].x);
     bool have1 = false;
     bool have2 = false;
     float3 p1 = 0, p2 = 0;
@@ -149,8 +149,8 @@ float sunShadow(float3 pos) {
         float3 c = sp * cb1[302 + i].xyz + cb1[310 + i].xyz;
         bool inside = c.x >= -1.0 && c.y >= -1.0 && c.z >= 0.0 && c.x <= 1.0 && c.y <= 1.0 && c.z <= 1.0;
         float edge = min(min(1.0 - abs(c.x), 1.0 - abs(c.y)), 1.0 - abs(c.z * 2.0 - 1.0));
-        float lo = cb1[326].y;
-        float hi = (i + 1 == count) ? cb1[326].w : cb1[326].z;
+        float lo = cb1[325].y;
+        float hi = (i + 1 == count) ? cb1[325].w : cb1[325].z;
         float w;
         if (hi != lo) {
             float t = saturate((edge - lo) / (hi - lo));
@@ -215,10 +215,10 @@ static const float kMinCoverage = 1.0 / 1024.0;  // the overlays skip a pixel wh
 // weighted by their volumes, summed until the weights reach 1), but sampled once at the roughest mip along the normal, scale 1.0. The ambient is the albedo times the probe's radiance; the legacy client's own ambient (its vertex shader's cube) was zero in space, so there is nothing measured to match. That is the stand-in for the
 // legacy vertex shader's cube ambient, and the canopy stays lit in a hangar, where the sun is off and the frame's ambient colour is 0.
 uint clusterBase(float3 viewPos, float2 pixel) {
-    uint tile = max(asuint(cb1[228].w), 1u);
+    uint tile = max(asuint(cb1[227].w), 1u);
     uint2 tc = (uint2)floor(pixel / (float)tile);
-    uint nx = asuint(cb1[228].x), ny = asuint(cb1[228].y), ns = asuint(cb1[228].z);
-    int slice = clamp((int)(log(viewPos.z) * cb1[227].z + cb1[227].w), 0, (int)ns - 1);
+    uint nx = asuint(cb1[227].x), ny = asuint(cb1[227].y), ns = asuint(cb1[227].z);
+    int slice = clamp((int)(log(viewPos.z) * cb1[226].z + cb1[226].w), 0, (int)ns - 1);
     uint cluster = nx * tc.y + tc.x + (ny * nx) * (uint)slice;
     return cluster * 2372u;
 }
@@ -231,8 +231,8 @@ float3 probeAmbient(float3 viewPos, float3 nView, float2 pixel) {
     float accW = 0;
     [loop] for (uint i = first; i < count && i < first + kMaxProbes; ++i) {
         uint id = ClusterLists.Load(listBase + 2212u + i * 4u);
-        uint volume = id * 160u + asuint(cb1[253].y);
-        uint header = id * 48u + asuint(cb1[253].z);
+        uint volume = id * 160u + asuint(cb1[252].y);
+        uint header = id * 48u + asuint(cb1[252].z);
         float4 centre = asfloat(ProbeRecords.Load4(volume + 80u));
         float4 axisX = asfloat(ProbeRecords.Load4(volume + 112u));
         float3 axisY = asfloat(ProbeRecords.Load3(volume + 128u));
@@ -309,7 +309,7 @@ void localLights(float3 viewPos, float2 pixel, float3 nIn, float gloss, inout fl
     uint spots = min(ClusterLists.Load(base + 4u), kMaxLocalLights);
     [loop] for (uint i = 0; i < spots; ++i) {
         uint id = ClusterLists.Load(base + 548u + i * 4u) << 5;
-        uint a = id + asuint(cb1[250].z), b = id + asuint(cb1[250].w);
+        uint a = id + asuint(cb1[249].z), b = id + asuint(cb1[249].w);
         uint4 ra = ProbeRecords.Load4(a);
         float radius = asfloat(ProbeRecords.Load(a + 24u));
         float3 toLight = asfloat(ra.xyz) - viewPos;
@@ -380,13 +380,13 @@ float4 main(PsIn i) : SV_Target {
     float nz = sqrt(max(1.0 - dot(nxy, nxy), 0.0));
     float3 w = lerp(float3(0.0, 1.0, 0.0), float3(nxy.x, nz, nxy.y), crackMix);
     float3 nIn = w.x * T - w.y * N + w.z * B;
-    nIn = normalize(float3(dot(nIn, cb1[277].xyz), dot(nIn, cb1[278].xyz), dot(nIn, cb1[279].xyz)));
-    float3 pv = float3(dot(cb1[277].xyz, i.lightingPosition), dot(cb1[278].xyz, i.lightingPosition), dot(cb1[279].xyz, i.lightingPosition));
+    nIn = normalize(float3(dot(nIn, cb1[276].xyz), dot(nIn, cb1[277].xyz), dot(nIn, cb1[278].xyz)));
+    float3 pv = float3(dot(cb1[276].xyz, i.lightingPosition), dot(cb1[277].xyz, i.lightingPosition), dot(cb1[278].xyz, i.lightingPosition));
 
     // The legacy model: one directional light, Lambert times shadow, a normal-independent glare lobe toward the light, and the ambient.
     float3 lightColour = 0;
     float3 lightDir = float3(0, 0, -1);
-    if (asuint(cb1[245].y) > 0u) {
+    if (asuint(cb1[244].y) > 0u) {
         lightColour = asfloat(SunLight.Load3(0));
         lightDir = asfloat(SunLight.Load3(16));
     }

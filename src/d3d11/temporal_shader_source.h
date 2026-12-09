@@ -276,13 +276,13 @@ cbuffer EngineNow : register(b1) { float4 EN[277]; };
 cbuffer EngineBefore : register(b2) { float4 EB[276]; };
 // The eye path: this eye's own scene constants, this frame's and last.
 bool engineReproject(EnginePoolRecord r, float2 ndc, float zr, out float4 before) {
-    return engineReprojectRows(r, ndc, zr, EN[270], EN[271], EN[272], EN[273], EN[275].xyz,
-                               EB[270], EB[271], EB[272], EB[273], EB[275].xyz, before);
+    return engineReprojectRows(r, ndc, zr, EN[269], EN[270], EN[271], EN[272], EN[274].xyz,
+                               EB[269], EB[270], EB[271], EB[272], EB[274].xyz, before);
 }
 // F2: a skinned record's own motion, centimetres in, from the pixel's target-7 texel (see engineReprojectRowsE).
 bool engineReprojectSkinned(EnginePoolRecord r, float3 skinCm, float2 ndc, float zr, out float4 before) {
-    return engineReprojectRowsE(r, true, skinCm * 0.01, ndc, zr, EN[270], EN[271], EN[272], EN[273], EN[275].xyz,
-                                EB[270], EB[271], EB[272], EB[273], EB[275].xyz, before);
+    return engineReprojectRowsE(r, true, skinCm * 0.01, ndc, zr, EN[269], EN[270], EN[271], EN[272], EN[274].xyz,
+                                EB[269], EB[270], EB[271], EB[272], EB[274].xyz, before);
 }
 // ENGINE_MOTION_HLSL_END
 )HLSL"

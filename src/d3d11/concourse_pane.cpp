@@ -195,7 +195,7 @@ constexpr UINT kBdUavCount = 2;
 constexpr UINT kBdSceneSlot = 8;     // t8 t9 t10: the capture shader's scene colour, scene depth and origin; the display shader's colour cube, distance cube and origin
 constexpr UINT kBdSrvCount = 3;
 constexpr UINT kBdSamplerSlot = 7;   // s7 of the display shader
-constexpr UINT kBdCb1Row = 275;      // the camera's row of the glass shaders' constant buffer 1 (INFERRED: the vertex shader subtracts cb1[275], the pixel shader rotates v2 without it)
+constexpr UINT kBdCb1Row = 275;      // the camera's row of the glass shaders' constant buffer 1 (INFERRED: the vertex shader subtracts cb1[274], the pixel shader rotates v2 without it)
 std::atomic<bool> g_bdArmed{false};                 // a capture frame is open: pane draws copy the scene and issue capture passes
 std::atomic<uint32_t> g_bdSceneFrame{0xFFFFFFFFu};  // the frame whose first pane draw tried the scene copy
 std::atomic<uint32_t> g_bdSceneOkFrame{0xFFFFFFFFu};   // the frame whose scene, depth and origin copies were all taken
@@ -1571,9 +1571,9 @@ void backdropReset(ID3D11Device* device) noexcept {
 
 // The capture shader (an exterior pane's pixel) and the display shader. Both declare the glass vertex shader's outputs in order (v0 face, v1 lighting normal, v2 lighting
 // position = the world position relative to the camera, INFERRED); the capture shader also declares what lies before SV_POSITION in the game's own pixel shader (v3 tangent,
-// v4 texcoord). Both read cb1[275].xyz as the camera in the game's world frame (the glass constant buffer, bound at b1 by the game and left alone) and an origin O from a
+// v4 texcoord). Both read cb1[274].xyz as the camera in the game's world frame (the glass constant buffer, bound at b1 by the game and left alone) and an origin O from a
 // 16-byte buffer (t10).
-//   Capture: dir = normalize(v2); the scene's depth z gives the view depth 0.025 / z (reversed infinite Z), along the ray t = depth / |dot(cb1[279].xyz, dir)| (cb1[279] is the
+//   Capture: dir = normalize(v2); the scene's depth z gives the view depth 0.025 / z (reversed infinite Z), along the ray t = depth / |dot(cb1[278].xyz, dir)| (cb1[278] is the
 //   view Z axis, INFERRED); the hit H = C + dir * t; rel = H - O. The colour goes to the colour cube's texel of rel (alpha 1) and |rel| to the distance cube's. A hit nearer than
 //   5 m is not backdrop and is not written.
 //   Display, per pixel: the constant-buffer rows and 1 buffer load; None: 6 cube samples (lods 0 1 2 3 5 7). Sphere: the same, with the direction moved. Depth: a march of the distance

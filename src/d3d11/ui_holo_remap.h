@@ -20,11 +20,11 @@
 //    addressed sampler folding the blurred scene back on itself; no census line records the mode, so the first
 //    take logs it;
 //  - the cockpit comms panel's glass (2026-11-21, flat): finds its place on the panel's own masks (t1, t2) from
-//    SV_Position * cb1[332].zw mapped into the panel's screen rectangle. flat_ui_layer_math.h takes it into the
+//    SV_Position * cb1[331].zw mapped into the panel's screen rectangle. flat_ui_layer_math.h takes it into the
 //    layer with the panels so it dims what the layer already holds; unremapped, its mask lookups ran a third past
 //    the panel on a 3024-wide layer over the game's 2268 and most of it was discarded (the 07:42 flight);
 //  - the cockpit panels' frosted backing (2026-11-21, flat; vs 0465548F9DE478A3): the dark plate behind the comms panel and
-//    the other cockpit panels' labels, which samples a 1/8-size blurred copy of the scene at SV_Position * cb1[332].zw. The
+//    the other cockpit panels' labels, which samples a 1/8-size blurred copy of the scene at SV_Position * cb1[331].zw. The
 //    same instruction and the same lookup after it as the frosted base, so the frosted base's recipe, under a kind of its
 //    own so its admission and its count are told apart in the log.
 namespace edvr::ui_holo_remap {
@@ -89,11 +89,11 @@ inline constexpr Recipe kRecipes[]={
      {0x08000036,0x001000c2,1,0x00004002,0,0,0,0,
       0x8900002d,0x800000c2,0x00155543,0x00100012,1,0x00100e46,1,0x00107e46,1},17,
      0x00100046,2,"one SV_Position ftoi","exact t1 load"},
-    // mul r0.zw, v2.xxxy, cb1[332].zzzw  then  sample_indexable r1.xyz, r0.zwzz, t0.xyzw, s1
+    // mul r0.zw, v2.xxxy, cb1[331].zzzw  then  sample_indexable r1.xyz, r0.zwzz, t0.xyzw, s1
     {{0x08000038,0x001000c2,0,0x00101406,2,0x00208ea6,1,332},8,
      {0x8b000045,0x800000c2,0x00155543,0x00100072,1,0x00100ae6,0,0x00107e46,0,0x00106000,1},11,
      0x00100406,2,"one SV_Position mul","exact t0 lookup"},
-    // mul r0.xy, v1.xyxx, cb1[332].zwzz  then  mad r0.xy, r0.xyxx, l(2,2,0,0), l(-1,-1,0,0)  (to NDC, then the panel's rectangle)
+    // mul r0.xy, v1.xyxx, cb1[331].zwzz  then  mad r0.xy, r0.xyxx, l(2,2,0,0), l(-1,-1,0,0)  (to NDC, then the panel's rectangle)
     {{0x08000038,0x00100032,0,0x00101046,1,0x00208ae6,1,332},8,
      {0x0f000032,0x00100032,0,0x00100046,0,0x00004002,0x40000000,0x40000000,0,0,
       0x00004002,0xbf800000,0xbf800000,0,0},15,
