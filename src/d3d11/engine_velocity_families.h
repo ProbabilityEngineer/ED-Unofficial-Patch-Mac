@@ -29,9 +29,9 @@ constexpr Family kFamilies[] = {
     // the real corpus preserves their G-buffer/depth and exports exact MRT6.
     // Not E06E61AE, DCCCEDD6 or AD6196D0 (keyed and removed 2026-11-20): the census showed them on this vertex shader, but
     // each writes EDVR's o6 marker, so they are this family's generated substitutes (kSelfMarking's note), not game materials.
-    {0xEB5234DB6ADB491Dull, "vs_EB5234DB6ADB491D", {0xCB9F297EFF264251ull, 0x9ABF60B4B51F2C1Full, 0x3434972DB5336AA4ull, 0xDC603C35BBE74B31ull, 0x63B1524A9F805A4Cull}},
-    {0x5B4D8E894EEDA8B4ull, "vs_5B4D8E894EEDA8B4", {0x4375B72964F386CDull, 0, 0, 0}},
-    {0xBBE58E40FE88EC80ull, "vs_BBE58E40FE88EC80", {0xDB3E8D20CF53FBC0ull, 0, 0, 0}},
+    {0x2778CA603B194DB9ull, "vs_2778CA603B194DB9", {0xBDF925F20369FAA1ull, 0x43A738A9467F9CB6ull, 0x4237767EC21C819Full, 0x03D864AE0E759465ull, 0xAC7319C2ADC03F66ull}},
+    {0x28D1B2FD91879AA8ull, "vs_28D1B2FD91879AA8", {0x4375B72964F386CDull, 0, 0, 0}},
+    {0x4B621C3D293A069Cull, "vs_4B621C3D293A069C", {0x2CB80C50F6800E89ull, 0, 0, 0}},
     // PS91 needs a separate rasterizer-position input beside SV_IsFrontFace.
     // The captured pair is draw-qualified on WARP; VR remains unqualified.
     // 054658: 03B17 draws the station's moving rig; its survivors and discard
@@ -46,18 +46,18 @@ constexpr Family kFamilies[] = {
     // pixels were stale slots the depth check refused on alternate jitter phases and the raw frame showed: the plants shimmered.
     // Passes the corpus harness whole on WARP (survivors and discard). Both profiles. 430AF34F and 3AF0C44D, seen beside it in
     // the census, write EDVR's own o6 marker: they are this family's generated substitutes (kSelfMarking's note), not game variants.
-    {0xDE545DC8EE4FBB87ull, "vs_DE545DC8EE4FBB87", {0xE46E3E4832B2FDB0ull, 0xCB429E043DBB2506ull, 0x03B17F89B31C4788ull, 0x60D69AB6C65C549Aull,
-        0xA6070F9DD1CFB601ull, 0}, false, 0x91F8937EDA723663ull},
+    {0x01BC4D64051EFDEFull, "vs_01BC4D64051EFDEF", {0x3505920C4AF897A7ull, 0x8777A914179151A3ull, 0x4C0B48DA485FD229ull, 0x416EFA7992C6D7CAull,
+        0x57FE400BE913432Bull, 0}, false, 0x5DB94CE9F5F9596Full},
     // 2026-11-20 (Epic bar, docs/fsr-upscaler-design-2026-09-16.md journal): the light strips under the bar, 6-index quads into the
     // G-buffer with depth write on. The same instance-record inputs as DE54 (INSTANCEANDMODELDATAINDEX at v0) and a pixel shader
     // with the record id at v0, four targets and no discard. Unkeyed, the strips overdrew keyed surfaces with no slot of their own and
     // shimmered as the plants did. Both profiles.
-    {0x2684F02B9B0BB0DEull, "vs_2684F02B9B0BB0DE", {0x2376A8D9AA874372ull, 0}},
+    {0xA0857BBD1D4191AAull, "vs_A0857BBD1D4191AA", {0xB96F0248A2C17B85ull, 0}},
     // 2026-11-16 (issue #230, a flat report with EDHM): CAD1F585 is EDHM's build of CF534B32 (it adds a t120 parameter strip). With EDHM
     // every draw of this vertex shader uses it, world objects and the held tool alike, so unkeyed it left an on-foot view with no ship in
     // sight without a supported draw, and the tool's glow pass was refused hdr-camera-changed on the copy route. Patched, reflected,
     // created and identical in o0..o3 and depth on WARP with a 1D dummy at t120. Both profiles.
-    {0xAACFDCF2FB9AD809ull, "vs_AACFDCF2FB9AD809", {0xCF534B32F491561Aull, 0xCAD1F585EDDC5641ull, 0, 0}},
+    {0xB2652AC486875E77ull, "vs_B2652AC486875E77", {0xBE4D858CA791CEC9ull, 0xCAD1F585EDDC5641ull, 0, 0}},
     // 2026-09-29, the Krait's main-menu F10 capture: 235567BE is the stock pixel
     // shader of the hull PLATING (5 draws, ~70k vertices). Unkeyed, its draws wrote
     // depth over pool records without writing a slot, so 22.5% of the frame had a
@@ -69,13 +69,13 @@ constexpr Family kFamilies[] = {
     // (flatPs): VR never keyed it and stays as it was. Left for later, not keyed:
     // BBE58E40/7311054A (an SV_Position input); the flat census names it when it
     // draws. (AACFDCF2/CAD1F585, EDHM's build, was keyed 2026-11-16, above.)
-    {0x66DE2CADB1F4AE6Bull, "vs_66DE2CADB1F4AE6B", {0x864F1F949851B8DEull, 0xBBDE4E71FB78528Aull, 0, 0}, false, 0x235567BE2840B3EDull},
-    {0x61AE8EB05FDC18DDull, "vs_61AE8EB05FDC18DD", {0xFC43E42710010343ull, 0x451A82D4DD1BA254ull, 0x4504BC268E109C31ull, 0}, false, 0, false, true},
-    {0x436193B352A2897Eull, "vs_436193B352A2897E", {0x16940F576006BE65ull, 0x51EE1F922FD220B0ull, 0, 0}},
-    {0x889A5279E68F0672ull, "vs_889A5279E68F0672", {0xB46E52A1E0B2F39Cull, 0xEBA95E15B0A66102ull, 0xD31DCAFA7C05CB47ull, 0}},
+    {0xA89938EF767C26BEull, "vs_A89938EF767C26BE", {0x4C6ECE5D2FCDA820ull, 0xA67821C901672FE2ull, 0, 0}, false, 0x235567BE2840B3EDull},
+    {0xFABC4C3582ECC7D8ull, "vs_FABC4C3582ECC7D8", {0x4351BB298DD54DB0ull, 0x46B412B3CF0A542Bull, 0x3EC912B4E2509CC2ull, 0}, false, 0, false, true},
+    {0x6879A569958A0AB7ull, "vs_6879A569958A0AB7", {0xCE275087FB9FAA53ull, 0x598174B6C0A54038ull, 0, 0}},
+    {0xE2DA11C67C3A1DE1ull, "vs_E2DA11C67C3A1DE1", {0x867C016BF07CFF5Full, 0x47AB9706D0F817FAull, 0xD058BF44A4CAFD22ull, 0}},
     // Epic flat cockpit shell: the real shader corpus proves the exported
     // t33 slot and byte-identical G-buffer/depth after the MRT6 patch.
-    {0xBFE51414CC3024B4ull, "vs_BFE51414CC3024B4", {0xDB79AE788E049DFDull, 0, 0, 0}, true},
+    {0x1393C4A69E90B3F7ull, "vs_1393C4A69E90B3F7", {0x0082491602416C98ull, 0, 0, 0}, true},
     // 2026-10-08, F10 (6f47ea53, Explorer Cam, a walking settlement NPC; the F10 entries of
     // docs/kinematic-motion-injection-2026-09-19.md). The NPC is a rigid body (17 base-0 records, read by 15 draws of
     // 8B58 and 2 of 7B0D, certified joined, one rigid body to 0.2-0.8 mm) plus a skinned body (20 base != 0 records
@@ -93,10 +93,10 @@ constexpr Family kFamilies[] = {
     // scene source, and on the suit loadout page (about 40 draws a frame of the commander's suit, census 2026-12-05 08:48:00) it named the
     // frame with its own constants, so every frame was declined producer-source-identity-mismatch (AA back with Character motion off).
     // With character motion off it is unkeyed in flat, so motion-only gives the frame the naming it has there.
-    {0x8B589D25B2A0ADDCull, "vs_8B589D25B2A0ADDC", {0x7268762D11A610F2ull, 0, 0, 0}, false, 0, true, true, 0, false},
-    {0x7B0DC42D383F694Cull, "vs_7B0DC42D383F694C", {0x0DF03E64DF9DBEF1ull, 0, 0, 0}, false, 0, false, true, 0, false},
-    {0x114AF608F86D9ED8ull, "vs_114AF608F86D9ED8", {0xA17504A2627767F2ull, 0, 0, 0}, false, 0, false, true, 0, false},
-    {0xD99AFDC250D19A3Full, "vs_D99AFDC250D19A3F", {0xE86271E464CCDC1Dull, 0, 0, 0}, false, 0, false, true, 0, false},
+    {0x67AE6A496923EFE7ull, "vs_67AE6A496923EFE7", {0xA63F538442BEB4F0ull, 0, 0, 0}, false, 0, true, true, 0, false},
+    {0xB959D660CFF69FDFull, "vs_B959D660CFF69FDF", {0x634A942BBE49F2BDull, 0, 0, 0}, false, 0, false, true, 0, false},
+    {0x9431170286419DBAull, "vs_9431170286419DBA", {0x249A9F129BD0A4E9ull, 0, 0, 0}, false, 0, false, true, 0, false},
+    {0x3A1F9455F5460BC6ull, "vs_3A1F9455F5460BC6", {0xBDEC75BB5FD84820ull, 0, 0, 0}, false, 0, false, true, 0, false},
     // 2026-11-01, an NPC's hair (Frontier 15:43 flight, eye runs 154737-154858; docs/kinematic-motion-injection-2026-09-19.md, "NPC hair"). Its
     // pixels carried no slot and no E while the face beside them did, so a turning head moved the face and left the hair at the camera term
     // (about 5 px a frame of error). The hair is drawn by an alpha-tested depth prepass (vs 3186/ps 4EBA, depth only) and then this forward
@@ -104,12 +104,12 @@ constexpr Family kFamilies[] = {
     // reads SV_IsFrontFace at v7, the register the vertex shader's E would take, so E travels in v8 for this family (skinRegister).
     // Flat draws a different pixel shader (ED91F94E, Epic concourse 2026-11-20); that companion is flatPs. The VR shader stays 1AE6.
     // ED91 has 1AE6's inputs (SV_IsFrontFace at v7) and the same two discards, and exports E in v8 too: it is on kSkinPairs (2026-11-29).
-    {0xA6A39338C06E03A1ull, "vs_A6A39338C06E03A1", {0x1AE6AB9A94C0456Eull, 0, 0, 0}, false, 0xED91F94EC94FA5C2ull, false, true, 8, false},
+    {0x2046C2F60892FFB1ull, "vs_2046C2F60892FFB1", {0x1AE6AB9A94C0456Eull, 0, 0, 0}, false, 0x159BB11A8C0FBC9Bull, false, true, 8, false},
     // 2026-11-05, the commander's suit, helmet, headset and collar on the Holo-Me screen (Frontier 12:48, eye run 125144765001, the ship stopped;
     // docs/vr-holo-me-head-flick-2026-11-05.md). No slot and no E, so these pixels took the head path while the face beside them had E: their motion
     // error follows the head's own motion (r 0.985), up to 1.75 input px a frame, and the helmet's thin lines shimmer. The same class as the hair above.
     // Keyed on flat as well (the same pixel shader, Epic concourse 2026-11-20).
-    {0x01DA82F8D0EA0C99ull, "vs_01DA82F8D0EA0C99", {0x2C3ADCD2FCD47298ull, 0, 0, 0}, false, 0, false, true, 0, false},
+    {0xBE0937494FCBFB31ull, "vs_BE0937494FCBFB31", {0x6F6C07795D7C8ACCull, 0, 0, 0}, false, 0, false, true, 0, false},
     // 2026-11-05, an NPC's eyes (Frontier 14:37, eye run 143722980001, a bartender; docs/vr-npc-eye-motion-2026-11-05.md). No slot and no E, so these
     // pixels took the world path while the face round them had E: 2.8 to 7.7 native px a frame apart while the head moved. Drawn by a depth prepass
     // (vs F516/ps B40B, depth only) and then this forward pass, the shape of the hair above. Its 432- and 168-index meshes are not identified.
@@ -118,7 +118,7 @@ constexpr Family kFamilies[] = {
     // near-empty preview room (no-supported-motion-source-pair; AA came back with Character motion off). 6B8C has 7AA0's inputs (v0..v5,
     // SV_Position last, nothing after it) and the same discard (t11's alpha against max(v2.w, cb2[4].x)), read from its dump: its flatPs,
     // a skin pair, as the hair's ED91. Motion-only (flatSource false), as the hair and the suit: never a scene source.
-    {0x33A5025C48FC8259ull, "vs_33A5025C48FC8259", {0x7AA0441EE0E88667ull, 0, 0, 0}, false, 0x6B8C26FAC5558C6Cull, true, true, 0, false},
+    {0xDB14AF2F2F33D220ull, "vs_DB14AF2F2F33D220", {0x7AA0441EE0E88667ull, 0, 0, 0}, false, 0x04E1EB5F97868490ull, true, true, 0, false},
 };
 constexpr int kFamilyCount = static_cast<int>(sizeof(kFamilies) / sizeof(kFamilies[0]));
 // F2: the measured skinned pairs (the NPC's shading pairs, 2026-10-08 F10/F11, and the ones below): the pixel shader exports the vertex shader's E to
@@ -128,21 +128,21 @@ constexpr int kFamilyCount = static_cast<int>(sizeof(kFamilies) / sizeof(kFamili
 // checked on the game's own bytecode by skin_clone_test --corpus (K9).
 struct SkinPair { uint64_t vs, ps; };
 constexpr SkinPair kSkinPairs[] = {
-    {0xD99AFDC250D19A3Full, 0xE86271E464CCDC1Dull},
-    {0x61AE8EB05FDC18DDull, 0x451A82D4DD1BA254ull},
-    {0x61AE8EB05FDC18DDull, 0xFC43E42710010343ull},
-    {0x61AE8EB05FDC18DDull, 0x4504BC268E109C31ull},
-    {0x114AF608F86D9ED8ull, 0xA17504A2627767F2ull},
-    {0x7B0DC42D383F694Cull, 0x0DF03E64DF9DBEF1ull},
-    {0x8B589D25B2A0ADDCull, 0x7268762D11A610F2ull},
-    {0xA6A39338C06E03A1ull, 0x1AE6AB9A94C0456Eull},
+    {0x3A1F9455F5460BC6ull, 0xBDEC75BB5FD84820ull},
+    {0xFABC4C3582ECC7D8ull, 0x46B412B3CF0A542Bull},
+    {0xFABC4C3582ECC7D8ull, 0x4351BB298DD54DB0ull},
+    {0xFABC4C3582ECC7D8ull, 0x3EC912B4E2509CC2ull},
+    {0x9431170286419DBAull, 0x249A9F129BD0A4E9ull},
+    {0xB959D660CFF69FDFull, 0x634A942BBE49F2BDull},
+    {0x67AE6A496923EFE7ull, 0xA63F538442BEB4F0ull},
+    {0x2046C2F60892FFB1ull, 0x1AE6AB9A94C0456Eull},
     // 2026-11-29: the hair's flat pixel shader. Off the list, it was every flat flight's one "no-history pair" (6-11k binds per 30 s on foot):
     // hair had no previous pose, the upscaler had no motion for it, and its edges flickered. Checked by skin_clone_test --corpus (K9).
-    {0xA6A39338C06E03A1ull, 0xED91F94EC94FA5C2ull},
-    {0x01DA82F8D0EA0C99ull, 0x2C3ADCD2FCD47298ull},
-    {0x33A5025C48FC8259ull, 0x7AA0441EE0E88667ull},
+    {0x2046C2F60892FFB1ull, 0x159BB11A8C0FBC9Bull},
+    {0xBE0937494FCBFB31ull, 0x6F6C07795D7C8ACCull},
+    {0xDB14AF2F2F33D220ull, 0x7AA0441EE0E88667ull},
     // 2026-12-05: the eyes' flat pixel shader (the family's flatPs). Checked by skin_clone_test --corpus (K9).
-    {0x33A5025C48FC8259ull, 0x6B8C26FAC5558C6Cull},
+    {0xDB14AF2F2F33D220ull, 0x04E1EB5F97868490ull},
 };
 constexpr bool skinPair(uint64_t vs, uint64_t ps) noexcept {
     for (const SkinPair& p : kSkinPairs)
@@ -153,11 +153,11 @@ constexpr bool skinPair(uint64_t vs, uint64_t ps) noexcept {
 // CORRECTION, 2026-09-28: every PS below is EDVR's generated substitution,
 // not a native game shader. Re-running engineVelocityPatchPs on the captured
 // originals reproduces these exact creation-byte hashes:
-//   51EE1F922FD220B0 -> BCF75CEA37060EAE
-//   D31DCAFA7C05CB47 -> 2F924695596C8195
-//   DB3E8D20CF53FBC0 -> 25CC28229319DFA8
-//   CF534B32F491561A -> C4835018A5128866
-//   FC43E42710010343 -> C21E17F391CC04AF
+//   598174B6C0A54038 -> BCF75CEA37060EAE
+//   D058BF44A4CAFD22 -> 2F924695596C8195
+//   2CB80C50F6800E89 -> 25CC28229319DFA8
+//   BE4D858CA791CEC9 -> C4835018A5128866
+//   4351BB298DD54DB0 -> C21E17F391CC04AF
 // The device's creation hook dumps/registers EDVR shaders too. A census
 // reading these hashes live while the PS hook sees zero binds is expected
 // substitution, not evidence of a bypass. Do not key them as game variants.
@@ -166,13 +166,13 @@ struct SelfMarking {
     uint64_t vs, ps;
 };
 constexpr SelfMarking kSelfMarking[] = {
-    {0x436193B352A2897Eull, 0xBCF75CEA37060EAEull},
-    {0x889A5279E68F0672ull, 0x2F924695596C8195ull},
+    {0x6879A569958A0AB7ull, 0xBCF75CEA37060EAEull},
+    {0xE2DA11C67C3A1DE1ull, 0x2F924695596C8195ull},
     // The 15:46 session's marker-bearing draws: these are also EDVR's
     // generated shaders, as the exact lineage above proves.
-    {0xBBE58E40FE88EC80ull, 0x25CC28229319DFA8ull},
-    {0xAACFDCF2FB9AD809ull, 0xC4835018A5128866ull},
-    {0x61AE8EB05FDC18DDull, 0xC21E17F391CC04AFull},
+    {0x4B621C3D293A069Cull, 0x25CC28229319DFA8ull},
+    {0xB2652AC486875E77ull, 0xC4835018A5128866ull},
+    {0xFABC4C3582ECC7D8ull, 0xC21E17F391CC04AFull},
 };
 constexpr bool selfMarkingPair(uint64_t vs, uint64_t ps) noexcept {
     for (const SelfMarking& p : kSelfMarking)

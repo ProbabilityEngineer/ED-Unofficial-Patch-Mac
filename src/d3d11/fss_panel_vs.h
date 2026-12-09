@@ -1,8 +1,8 @@
 // The replacement vertex shaders for the FSS panel composite pair.
 //
 // Written against the disassemblies of the game's own vs
-// B018D143700AB803 (the position-only depth prepass) and vs
-// A888D51024D9798E (the textured pass) -- dumped 2026-08-25, kept at
+// 96E5335E27592314 (the position-only depth prepass) and vs
+// F8B8F9BD03EE64A5 (the textured pass) -- dumped 2026-08-25, kept at
 // docs/shaders/fss-panel-vs.asm -- and written as MECHANICAL TRANSCRIPTIONS of
 // them, the particle billboard's discipline (particle_vs.h): register for
 // register, swizzle for swizzle, feeding a pixel shader we do not
@@ -154,7 +154,7 @@ void edvrBlendBones(uint boneBase, uint idxPacked, uint wtPacked,
 }
 )HLSL";
 
-// --- B018D143700AB803: the depth prepass, position only ---------------------
+// --- 96E5335E27592314: the depth prepass, position only ---------------------
 constexpr const char kFssPanelPrepassVS[] = R"HLSL(
 struct VSIn {
     uint2 inst : INSTANCEANDMODELDATAINDEX0;
@@ -189,7 +189,7 @@ float4 main(VSIn i) : SV_POSITION {
 }
 )HLSL";
 
-// --- A888D51024D9798E: the textured pass ------------------------------------
+// --- F8B8F9BD03EE64A5: the textured pass ------------------------------------
 //
 // Outputs, in the game's own signature order. o1 is the lighting normal
 // with a per-vertex flip riding bit 31 of pva.z; o2/o3 are position and

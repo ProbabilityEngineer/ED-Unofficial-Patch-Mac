@@ -49,16 +49,16 @@
 //
 // THE SHADERS, by signature (the first family's vertex shader names it):
 //   A  vs 1989E6D3B405FDE0 + ps EAB8A1C95A13FFBE    hologram panels        TEXCOORD0 xyzw, TEXCOORD6 xyz, SV_POSITION
-//   B  vs 2CECEC3065EF0D4A + ps A4D03619D631B186    hologram panels        TEXCOORD0 xyzw, TEXCOORD7 xy, SV_POSITION
+//   B  vs 0465548F9DE478A3 + ps 59A23EE4E4F29063    hologram panels        TEXCOORD0 xyzw, TEXCOORD7 xy, SV_POSITION
 //   C  vs DF3503CD07F9B10C + ps 8C08EB252B0F6095                           M_TEXCOORD xy, SV_POSITION
 //   D  vs 44DDCDEBAEA137D8 + ps CB53257EFE8B1696                           RADAR_LOCALKEY_COLOUR xyzw, RADAR_LOCALKEY_POSITIONOFFSET xyzw, M_TEXCOORD x, SV_POSITION
 //   E  vs 9B34C331902DC1ED + ps 3B3433E4FEBBC37B                           RADAR_LOCALKEY_COLOUR xyzw, RADAR_LOCALKEY_POSITIONOFFSET xyz, SV_POSITION
 //   F  vs 9611A454527F7FEB + ps 1E1C49DC51C0E509                           RADAR_LOCALKEY_COLOUR xyz, RADAR_LOCALKEY_POSITIONOFFSET xy, SV_POSITION
 //   G  vs B932058F26B76691 + ps 65861AC394D51526                           RADAR_LOCALKEY_COLOUR xyz, SV_POSITION
-//   H  vs 5559BD94B6852E83 + ps EA02FAC2BD6C643C or E95634B0F61D218F        M_LIGHTINGPOSITION xyz, M_TEXCOORD xy, SV_POSITION (the Scorpion's hologram: the near quad of ps EA02FAC2, and the target hologram sphere)
+//   H  vs 8F0406C30FE7F2DC + ps F98A4172A82672DD or E6E29EE4A860F7BE        M_LIGHTINGPOSITION xyz, M_TEXCOORD xy, SV_POSITION (the Scorpion's hologram: the near quad of ps EA02FAC2, and the target hologram sphere)
 //   I  vs 5DAD41AA66757CE3                                      the gunner camera's curved sheet, 2016 indices only   TEXCOORD0 xyzw, SV_POSITION
-//   K  vs A888D51024D9798E + ps 9107E72CB016CC02               the gunner sheet with Disable GUI effects off, 2016 indices only   TEXCOORD0 xyzw, TEXCOORD2 xyz, TEXCOORD4 xyz, TEXCOORD5 xyz, TEXCOORD6 xy, SV_POSITION
-//   J  vs 81216C77F90DEDD6 + ps A2965EC2931A39C8 or B4786E0A0B199285    hologram panels, Disable GUI effects off   TEXCOORD0 xyzw, TEXCOORD4 xyz, TEXCOORD6 xyz, TEXCOORD7 xyz, TEXCOORD8 xy, SV_POSITION
+//   K  vs F8B8F9BD03EE64A5 + ps 9107E72CB016CC02               the gunner sheet with Disable GUI effects off, 2016 indices only   TEXCOORD0 xyzw, TEXCOORD2 xyz, TEXCOORD4 xyz, TEXCOORD5 xyz, TEXCOORD6 xy, SV_POSITION
+//   J  vs 9A80F437CC6C9D3C + ps 2A24AB58F7A95816 or B4786E0A0B199285    hologram panels, Disable GUI effects off   TEXCOORD0 xyzw, TEXCOORD4 xyz, TEXCOORD6 xyz, TEXCOORD7 xyz, TEXCOORD8 xy, SV_POSITION
 namespace edvr {
 
 // The shader text: EDVR_SRV_TURRET_GS_HEAD (the constant buffer and the opening of the `Vertex` struct), the members, EDVR_SRV_TURRET_GS_TAIL (the struct's end and the pass-through).
@@ -216,7 +216,7 @@ constexpr char kSrvTurretHudGsH[] = EDVR_SRV_TURRET_GS_HEAD
 // vertical bar and top hook left of the target card, and the dash under the systems card's lower-left corner. A
 // clip plane cuts them, not a cell. The vertices carry SV_ClipDistance0, (x, y) distances to two planes in mesh
 // metres, chosen by the triangle's centroid; the pixel shader does not declare it. Dump 131322664001: the dark
-// fills (vs C4B4B334B26E81A9) span x -0.7708..-0.4867 on the target card and from 0.4934 on the systems card, y
+// fills (vs B232077D472397FD) span x -0.7708..-0.4867 on the target card and from 0.4934 on the systems card, y
 // -0.481..-0.311 on both; the bar sits just left of the target card's edge and the hook above -0.311; the dash sits
 // in the row y -0.553..-0.478 left of x 0.51, and the GUNNER CAMERA label in that row starts near 0.6. A view that
 // could not be read leaves both distances at 1, so nothing is clipped. The target card's left edge is not a line of
@@ -228,7 +228,7 @@ constexpr char kSrvTurretHudGsH[] = EDVR_SRV_TURRET_GS_HEAD
     "cbuffer SheetClip : register(b1) { float4 clipRows[8]; };\n" \
     "cbuffer SheetCam : register(b2) { float4 camBlock[276]; };\n" \
     "struct Moved { Vertex v; float4 pre : TURRETPRE; float2 clip : SV_ClipDistance0; };\n" \
-    "// Dump 163557956001, mesh metres. The target card's fill (vs C4B4B334B26E81A9) has its left-edge vertices exactly coplanar (residuals under 0.01 mm), from (-0.7272, -0.4806, 0.5783) at the bottom to (-0.7708, -0.3115, 0.6125) at the top.\n" \
+    "// Dump 163557956001, mesh metres. The target card's fill (vs B232077D472397FD) has its left-edge vertices exactly coplanar (residuals under 0.01 mm), from (-0.7272, -0.4806, 0.5783) at the bottom to (-0.7708, -0.3115, 0.6125) at the top.\n" \
     "// The unit normal into the card is kTargetCardNormal and the edge plane is dot(n, p) = -kTargetCardEdgeOffset, so dot(n, p) + kTargetCardEdgeOffset is the signed distance, metres, right of the fill's left edge.\n" \
     "static const float3 kTargetCardNormal = float3(0.63015, 0.00544, 0.77645);\n" \
     "static const float kTargetCardEdgeOffset = 0.01184;\n" \
@@ -357,7 +357,7 @@ constexpr char kSrvTurretHudGsI[] = EDVR_SRV_TURRET_GS_HEAD
     "    float4 pos : SV_Position;\n"
     EDVR_SRV_TURRET_GS_SHEET_BODY;
 
-// The gunner sheet with Elite's Disable GUI effects off (vs A888D51024D9798E with ps 9107E72CB016CC02, issue 179): the same mesh and the same clip rows as the sheet above, in the output signature of the dump vs_A888D51024D9798E.dxbc.
+// The gunner sheet with Elite's Disable GUI effects off (vs F8B8F9BD03EE64A5 with ps 9107E72CB016CC02, issue 179): the same mesh and the same clip rows as the sheet above, in the output signature of the dump vs_F8B8F9BD03EE64A5.dxbc.
 constexpr char kSrvTurretHudGsK[] = EDVR_SRV_TURRET_GS_HEAD
     "    float4 t0 : TEXCOORD0;\n"
     "    float3 t2 : TEXCOORD2;\n"
@@ -367,7 +367,7 @@ constexpr char kSrvTurretHudGsK[] = EDVR_SRV_TURRET_GS_HEAD
     "    float4 pos : SV_Position;\n"
     EDVR_SRV_TURRET_GS_SHEET_BODY;
 
-// The hologram panels with Elite's Disable GUI effects off (vs 81216C77F90DEDD6, issue 179): the signature of the dump vs_81216C77F90DEDD6.dxbc, moved as A is.
+// The hologram panels with Elite's Disable GUI effects off (vs 9A80F437CC6C9D3C, issue 179): the signature of the dump vs_9A80F437CC6C9D3C.dxbc, moved as A is.
 constexpr char kSrvTurretHudGsJ[] = EDVR_SRV_TURRET_GS_HEAD
     "    float4 t0 : TEXCOORD0;\n"
     "    float3 t4 : TEXCOORD4;\n"

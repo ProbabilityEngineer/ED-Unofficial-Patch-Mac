@@ -1,6 +1,6 @@
 // The replacement vertex shader for the sun-glare element train -- the
 // shader-swap arc's payload. Written against the disassembly of the
-// game's vs 94D5C556DFD6D705 (dumped 2026-08-22, game build 330683):
+// game's vs 65A104DD004F56B8 (dumped 2026-08-22, game build 330683):
 // same nine-register input layout, same four-register output signature,
 // same constant buffers, same atlas math, same 25-tap depth visibility
 // test -- and a different POSITION path. The original emits the quad

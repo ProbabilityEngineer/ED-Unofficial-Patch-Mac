@@ -626,7 +626,7 @@ struct State : DrawHot {
         SrvFilter srv[4];
         // The VERTEX SHADER's content hash, as the census logs it in vh=.
         // 0 = any shader; otherwise only draws running exactly that code
-        // are skipped. Written "vs:4435F2E50020E7F3", alone or after a
+        // are skipped. Written "vs:07A6C49334B64D81", alone or after a
         // kind:count ("X:1-99999 vs:..." is not needed -- the hash alone
         // is the strongest term there is).
         //
@@ -2027,7 +2027,7 @@ DrawVerdict beginPanelOverride(ID3D11DeviceContext* self, char kind, UINT count,
         // The hash test is a pure shadow read, so it goes before the guard: a draw that is not one of the two pipelines never sets it up
         // (a spent budget skips the lambda either way).
         const uint64_t fssVs = bindingShaderHash(BindSlot::Vs);   // the shadow's, set with the shader
-        if (fssVs == 0xA888D51024D9798Eull || fssVs == 0xB018D143700AB803ull) guardedBudget(g_panelCbBudget, [&] {
+        if (fssVs == 0xF8B8F9BD03EE64A5ull || fssVs == 0x96E5335E27592314ull) guardedBudget(g_panelCbBudget, [&] {
             const uint64_t h = fssVs;
             // The hash names the engine's GENERAL world-quad pipeline --
             // the round-9 lesson, relearned in the field when the first
@@ -4356,7 +4356,7 @@ __declspec(noinline) UiLayerFamily uiLayerFamilyOf(State* s, char kind, UINT cou
         if (uiVsIsMapOverlay(f.vs) || (f.mapSystem && uiVsIsSystemMapOnly(f.vs))) f.ps = bindingShaderHash(BindSlot::Ps);
     }
     if (f.targetKind == 2) {
-        // ui_depth's exclude list (the null-output mesh B018D143700AB803,
+        // ui_depth's exclude list (the null-output mesh 96E5335E27592314,
         // which samples a stale surface and draws nothing, and the ini's
         // additions): not UI to the layer either. The 2026-09-23 flight took
         // the mesh as an interface composite.
@@ -4495,12 +4495,12 @@ void uiLayerSecondIssues(ID3D11DeviceContext* self, char kind, UINT count, UINT 
 }
 
 // Issue 140 (experimental.srv_turret_hud_forward, experimental.srv_turret_radar_forward, experimental.srv_turret_panels_back, experimental.srv_turret_radar_back and experimental.srv_turret_hud_gap; srv_turret.h): in the Scorpion's turret view the HUD is drawn by eleven shader
-// pairs (srv_turret_math.h kFamilies): the four hologram families (vs 1989E6D3B405FDE0 with ps EAB8A1C95A13FFBE, vs 2CECEC3065EF0D4A with ps A4D03619D631B186, and vs 81216C77F90DEDD6 with ps A2965EC2931A39C8 or B4786E0A0B199285) that draw the weapon
+// pairs (srv_turret_math.h kFamilies): the four hologram families (vs 1989E6D3B405FDE0 with ps EAB8A1C95A13FFBE, vs 0465548F9DE478A3 with ps 59A23EE4E4F29063, and vs 9A80F437CC6C9D3C with ps 2A24AB58F7A95816 or B4786E0A0B199285) that draw the weapon
 // panels, from records 0.27 to 0.70 m out, and the larger panels from records 1.3 m and deeper, and the radar-named billboard families and the target hologram sphere, which draw the
 // radar from 0.11 to 0.44 m. Their draws are issued through the signature's private geometry shader, which moves every vertex forward by its group's forward key (HUD forward for the panels, radar forward for the radar) and then, in 3D about a fixed
-// anchor, pushes a vertex within 1 m of it deeper by its group's key (or, with no push, brings a vertex in the deep band forward by the gap). (The targeting sprite, vs E508648660A352B2 with ps 63ABD86359B57D01, is the reticle's three layers at about 500 m, not the
-// panels: an earlier build targeted it and moved nothing. With "Disable GUI effects" OFF the holo panels are vs 81216C77F90DEDD6, whose output has SV_Position at o5; the dump
-// vs_81216C77F90DEDD6.dxbc gave its signature, and its two pixel-shader pairs are families like the others, issue 179.) Asked per draw while the pass is wanted (the gate's term, srvTurretHudWantsDraws): a
+// anchor, pushes a vertex within 1 m of it deeper by its group's key (or, with no push, brings a vertex in the deep band forward by the gap). (The targeting sprite, vs 1A6EE8FA9FE4F7B6 with ps 63ABD86359B57D01, is the reticle's three layers at about 500 m, not the
+// panels: an earlier build targeted it and moved nothing. With "Disable GUI effects" OFF the holo panels are vs 9A80F437CC6C9D3C, whose output has SV_Position at o5; the dump
+// vs_9A80F437CC6C9D3C.dxbc gave its signature, and its two pixel-shader pairs are families like the others, issue 179.) Asked per draw while the pass is wanted (the gate's term, srvTurretHudWantsDraws): a
 // compare of the vertex shader's hash with the families' rejects every other draw, the pixel shader's is read only on a vertex shader of a family. The draw's eye is the UI layer's
 // own mapping of the bound target, else ui depth's frame table, read only, and last the table's registering form (what the layer's decision and the pixel probe make at the same
 // draw; the first interface draw of a frame registers its target, the left eye's first). Refused when the eye is unknown. NOINLINE: the draw path pays this call only while the

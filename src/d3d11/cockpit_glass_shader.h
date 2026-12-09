@@ -2,14 +2,14 @@
 // (tools/temporal_shader_build/fixed_cockpit_glass_variants.h) and cockpit_glass.cpp binds in place of the game's canopy pixel shader.
 // Header-only text, no device.
 //
-// WHAT IT IS. The live canopy (CockpitGlass_Forward, intact, quality 3; the game's PS 4E4FF61E8A08FC7E) lights the glass with GGX, Fresnel and
+// WHAT IT IS. The live canopy (CockpitGlass_Forward, intact, quality 3; the game's PS 17D38FAC3280DC85) lights the glass with GGX, Fresnel and
 // reflection probes. The Horizons 3.8 client lit the same glass far more simply: one directional light as Lambert times shadow, plus a
 // normal-independent glare lobe toward the light, over an ambient the vertex shader took from a cube map. This shader gives the live glass
 // that legacy model, with the legacy client's measured values (docs\cockpit-glass-legacy-port.md section 10). One text, three compiles (the macros in
 // tools/temporal_shader_build/fixed_cockpit_glass_variants.h):
 //   intact        replaces the game's intact PS. Premultiplied legacy blend: alpha a constant base, colour = radiance / alpha under live's straight blend.
 //   ice           overlay for the game's ice PS (7F770D61DEA7CD30): the legacy dirt and glare light alone, added over the game's own ice draw.
-//   condensation  overlay for the condensation PS (42747CC92CF844C4), the same.
+//   condensation  overlay for the condensation PS (8BF3105E514BC612), the same.
 // Each has its game vertex shader's output signature (the ice and condensation vertex shaders pass a fourth mask component, in different orders), so it
 // links with it, and reads only what the game has already bound for that draw:
 //   b1  the frame block (333 registers; this reads 56, 90, 227-228, 245, 253, 261, 277-279, 291-326)

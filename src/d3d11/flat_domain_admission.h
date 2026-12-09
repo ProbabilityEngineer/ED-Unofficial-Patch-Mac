@@ -70,8 +70,8 @@ inline FlatDomainShaderProof flatDomainShaderProof(uint64_t vsHash,uint64_t psHa
     // The audited 72BDD vertex suffix is an unconditional B1[270..273]
     // forward-column clip calculation, independent of its consumer PS. Reuse
     // that existing exact-bytecode recipe; PS ownership proof remains below.
-    if(!recipes.count && vsHash==0x72BDD292154158ADull)
-        recipes=flatProjectionDrawRecipes(vsHash,0x76849D64AC657DB9ull);
+    if(!recipes.count && vsHash==0xE409CC47AB266661ull)
+        recipes=flatProjectionDrawRecipes(vsHash,0x88D0953403630544ull);
     for(unsigned i=0;i<recipes.count;++i) {
         const auto& r=recipes.requests[i];
         if(r.stage!=FlatProjectionStage::Vertex || r.patchCount!=1)continue;

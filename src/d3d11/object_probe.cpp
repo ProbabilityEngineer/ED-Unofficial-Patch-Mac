@@ -161,7 +161,7 @@ uint32_t g_ledgerSkipped = 0;
 constexpr int      kLedgerAux = 8;            // shaders watched, in order of first appearance
 constexpr uint32_t kLedgerAuxMin = 50;        // instances a draw needs to be watched
 constexpr uint32_t kLedgerAuxBytes = 65536;   // of each buffer
-constexpr uint64_t kOrbitalLineVs = 0xC7FA0C0F5DD49180ull;
+constexpr uint64_t kOrbitalLineVs = 0x922068CF3AB866A7ull;
 constexpr int      kAuxWhat = 4;              // cb2, t0, vb0, vb1
 struct AuxSlot {
     uint64_t vs = 0;
@@ -1364,7 +1364,7 @@ void writeLedger(ID3D11DeviceContext* ctx) {
         candidateIssued+=c.issued==1;candidateNotIssued+=c.issued==0;candidateIssueUnknown+=c.issued==2;
         candidateRoiPairs+=c.roiCaptured!=0;
     }
-    Log::get().note("F77 targeted candidate snapshots %ls: %u matching draws (%u capped), %u missing render-frame mappings, %u outside first-three-frame window; %u total optic-pair matches (%u evidence attempts), %u issued/%u not issued/%u issue unknown; %u pool buffers/%u bytes (%u declines), %u stream bytes (%u declines), %u PS inputs/%u bytes (%u declines, %u refused descriptors, %u mip levels omitted); %u reserved ROI pairs (%u complete, %u incomplete, %u ROI declines, %u bytes), %u copy failures, %u missing shader files; %s. VS 154FB5A453F3D2E9 is an unproven candidate family. Bounds: 192 draws, 64 MiB pool, 32 MiB streams, 24 MiB PS inputs split into equal 12 MiB per-optic-attempt budgets plus 8 MiB centered ROI; full array slices are retained from the highest-resolution mip chain that fits, with source/requested mip metadata and refusal reasons in the snapshot. At most two optic draws receive inputs/ROI. Ledger and native render frames are separate fields.",
+    Log::get().note("F77 targeted candidate snapshots %ls: %u matching draws (%u capped), %u missing render-frame mappings, %u outside first-three-frame window; %u total optic-pair matches (%u evidence attempts), %u issued/%u not issued/%u issue unknown; %u pool buffers/%u bytes (%u declines), %u stream bytes (%u declines), %u PS inputs/%u bytes (%u declines, %u refused descriptors, %u mip levels omitted); %u reserved ROI pairs (%u complete, %u incomplete, %u ROI declines, %u bytes), %u copy failures, %u missing shader files; %s. VS 069ABE1B01341B75 is an unproven candidate family. Bounds: 192 draws, 64 MiB pool, 32 MiB streams, 24 MiB PS inputs split into equal 12 MiB per-optic-attempt budgets plus 8 MiB centered ROI; full array slices are retained from the highest-resolution mip chain that fits, with source/requested mip metadata and refusal reasons in the snapshot. At most two optic draws receive inputs/ROI. Ledger and native render frames are separate fields.",
                     dump_file::onDisk(path).c_str(),unsigned(g_f77CandidateSnapshot.candidateFrames.size()),g_f77CandidateSnapshot.candidateDropped,
                     g_f77CandidateSnapshot.candidateMissingRenderFrame,g_f77CandidateSnapshot.candidateOutsideFrameWindow,
                     g_f77CandidateSnapshot.candidateOpticDraws,(std::min)(g_f77CandidateSnapshot.candidateOpticDraws,EyeDrawSnapshot::kCandidateMaxOpticDraws),
@@ -1407,7 +1407,7 @@ void writeLedger(ID3D11DeviceContext* ctx) {
         if(e.after<=1)++nightImages;else ++nightInputs;
     }
     for(const auto& n:g_drawSnapshot.nightSampling)nightSamplers+=n.mask==3 && n.viewportCount==1;
-    Log::get().note("object probe: night-vision snapshots: %u draws, %u with PS camera/settings, %u before/after images; drawstate slot 1 is PS b1 for FCF7BD2896751D96/F786D34B5E118D5E, slot 3 is PS b2. First-frame native terrain crops retain HDR and origin; effect image declines %u. No night-vision rendering changes.",nightDraws,nightConstants,nightImages,g_drawSnapshot.effectImageDeclined);
+    Log::get().note("object probe: night-vision snapshots: %u draws, %u with PS camera/settings, %u before/after images; drawstate slot 1 is PS b1 for FCF7BD2896751D96/74FE3DE912E6354D, slot 3 is PS b2. First-frame native terrain crops retain HDR and origin; effect image declines %u. No night-vision rendering changes.",nightDraws,nightConstants,nightImages,g_drawSnapshot.effectImageDeclined);
     Log::get().note("object probe: night-vision sampling: %u input images (PS t0..t4), %u draws with both samplers and one viewport, %u with geometry/layout. Drawstate v7 phases 2..6 retain typed native crops, BC4 blocks and draw-time contents for each eye; sampler masks expose absent states. Shared 64 MiB image and 32 MiB vertex caps; only while a dump is armed.",nightInputs,nightSamplers,nightGeometry);
     uint32_t spritePairs=0,spriteConstants=0,spriteLayouts=0,spriteDepth=0,spriteMeshes=0;
     for(const auto& d:g_drawSnapshot.spriteDiagnostics) {

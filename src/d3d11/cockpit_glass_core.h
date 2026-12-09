@@ -13,15 +13,15 @@ namespace cockpit_glass {
 // The live canopy pixel shader the replacement stands in for, by EDVR shader hash (log.cpp's basis): CockpitGlass_Forward, gCockpitGlassState 0
 // (intact), gMaterialQualityLevel 3. The only canopy pixel shader the probe flight saw draw. Ice, condensation and quality 0 to 2 are other
 // hashes and stay stock (doc section 6, decision 3).
-constexpr uint64_t kReplacedPsHash = 0x4E4FF61E8A08FC7Eull;
+constexpr uint64_t kReplacedPsHash = 0x17D38FAC3280DC85ull;
 // Its vertex shader, which the replacement is linked with.
-constexpr uint64_t kCanopyVsHash = 0x8C091FFD08644E02ull;
+constexpr uint64_t kCanopyVsHash = 0x9B5E70DC18A70C28ull;
 
 // The ice and condensation pixel shaders at quality 3, over which the legacy dirt is drawn as an overlay (their bindings were checked against the intact shader's:
 // docs\cockpit-glass-legacy-port.md section 11). The quality 0-2 variants (F90EA0D834A8B44E, 4BF640EED290C885, 3B4EDBBAF1BA87BF, 2A4B54153FBF97EE) bind other slot layouts
-// and stay as the game draws them. The vertex shaders are the ice one 63C6E375A08C78AA and the condensation one 3245BAA85513D01B.
+// and stay as the game draws them. The vertex shaders are the ice one 63C6E375A08C78AA and the condensation one 471CBAD0CA230874.
 constexpr uint64_t kIcePsQ3Hash = 0x7F770D61DEA7CD30ull;
-constexpr uint64_t kCondensationPsQ3Hash = 0x42747CC92CF844C4ull;
+constexpr uint64_t kCondensationPsQ3Hash = 0x8BF3105E514BC612ull;
 enum class Overlay : int8_t { None = -1, Ice = 0, Condensation = 1 };
 inline Overlay overlayFor(uint64_t psHash) {
     if (psHash == kIcePsQ3Hash) return Overlay::Ice;

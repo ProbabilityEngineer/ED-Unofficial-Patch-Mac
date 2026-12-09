@@ -82,9 +82,9 @@ bool glitchFrameWindowOpen();
 // draw (the temporal pass's rigid-draw provenance wants it), and as a cross-TU
 // call (/O2, no /GL) that was a call per draw for five compares.
 inline bool glitchFrameIsSceneDraw(uint64_t vertexShaderHash) {
-    return vertexShaderHash==0xEB5234DB6ADB491Dull || vertexShaderHash==0xDE545DC8EE4FBB87ull ||
-        vertexShaderHash==0x61AE8EB05FDC18DDull || vertexShaderHash==0x66DE2CADB1F4AE6Bull ||
-        vertexShaderHash==0xAACFDCF2FB9AD809ull;
+    return vertexShaderHash==0x2778CA603B194DB9ull || vertexShaderHash==0x01BC4D64051EFDEFull ||
+        vertexShaderHash==0xFABC4C3582ECC7D8ull || vertexShaderHash==0xA89938EF767C26BEull ||
+        vertexShaderHash==0xB2652AC486875E77ull;
 }
 
 // Called once per frame, after Present: the frame counter the engine fix's

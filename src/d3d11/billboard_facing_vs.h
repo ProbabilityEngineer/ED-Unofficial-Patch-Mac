@@ -1,13 +1,13 @@
 // The replacement vertex shaders for the EXPLOSION billboards (docs/particle-billboards.md, 2026-10-16: "facing").
 //
-// Three shaders draw the explosion: 9F4BBCFCD3B68BC9, BBAD1CA808E1E292 and 9AEC596A2B036EA6 (it also draws the
+// Three shaders draw the explosion: 5FE3BC280DFEFE15, 8176C9726939E516 and 479789D0AA4876DF (it also draws the
 // witchspace starfield). They rose and decayed together in the 2026-10-16 flight and later drew identical counts per
 // window. The roll-free basis (billboard_rollfree.h) already stops them rolling, but it keeps the camera's FORWARD, so
 // the quad plane follows head PITCH and the explosion flexes. Facing is per particle, so only a vertex shader can do it:
 // the same fix the plume (particle_vs.h) and the flare (flare_vs.h) have.
 //
 // The eye dump of the next flight (2026-10-16, edvr_gfx_20261016_063230.log) then showed the FIREBALL PUFFS are drawn by
-// AFBCD3ADB9092F78 (PS 2BAE3742FEB916D9), 9F4B's no-near-fade twin, and 4BDE4DBF88C2BA27 (PS E54F2A902E5631F6) is BBAD's
+// 655BAD446020636C (PS 785E3419173BCDBD), 9F4B's no-near-fade twin, and 801966BC89187690 (PS 40E82D7E4A32D1FF) is BBAD's
 // no-fade twin; both had only the roll-free rebind and still flexed. They are transcribed below as well, five in all.
 //
 // THESE ARE TRANSCRIPTIONS, NOT REWRITES, AND EACH IS GRANTED TO ONE EXACT HASH. The 0.12.3 regression (memory note
@@ -128,7 +128,7 @@ void spriteBasis(float v0w, float3 v1, float v3x, float3 v5, float3 p, out float
 }
 )HLSL"
 
-// ---- 9F4BBCFCD3B68BC9: 12 in, 6 out; b0[12], b1[280], b2[3] ----
+// ---- 5FE3BC280DFEFE15: 12 in, 6 out; b0[12], b1[280], b2[3] ----
 constexpr const char kFacing9F4BWorldVS[] = EDVR_FACING_COMMON_HLSL R"HLSL(
 cbuffer CB2 : register(b2) { float4 cb2[3]; };
 
@@ -202,7 +202,7 @@ VSOut main(VSIn i) {
 }
 )HLSL";
 
-// ---- BBAD1CA808E1E292: 10 in, 3 out; b0[12], b1[280], b2[3] ----
+// ---- 8176C9726939E516: 10 in, 3 out; b0[12], b1[280], b2[3] ----
 constexpr const char kFacingBBADWorldVS[] = EDVR_FACING_COMMON_HLSL R"HLSL(
 cbuffer CB2 : register(b2) { float4 cb2[3]; };
 
@@ -277,7 +277,7 @@ VSOut main(VSIn i) {
 }
 )HLSL";
 
-// ---- 9AEC596A2B036EA6: 10 in, 5 out; b0[12], b1[280], NO b2 ----
+// ---- 479789D0AA4876DF: 10 in, 5 out; b0[12], b1[280], NO b2 ----
 constexpr const char kFacing9AECWorldVS[] = EDVR_FACING_COMMON_HLSL R"HLSL(
 struct VSIn {
     float4 v0 : POSITION0;
@@ -334,8 +334,8 @@ VSOut main(VSIn i) {
 }
 )HLSL";
 
-// ---- AFBCD3ADB9092F78: 12 in, 5+position out (9F4B's signature); b0[12], b1[280], NO b2 ----
-// The fireball puffs (eye dump 2026-10-16: AFBC + PS 2BAE3742FEB916D9). 9F4B's twin without the near fade: no cb2, no
+// ---- 655BAD446020636C: 12 in, 5+position out (9F4B's signature); b0[12], b1[280], NO b2 ----
+// The fireball puffs (eye dump 2026-10-16: AFBC + PS 785E3419173BCDBD). 9F4B's twin without the near fade: no cb2, no
 // fade ramp, no corner collapse, and o3.w = v11.w. Written from AFBC's own bytecode; it resembles 9AEC (body similarity
 // 0.864) more than its true twin 9F4B (0.727), which is exactly why nothing here is granted on a likeness.
 constexpr const char kFacingAFBCWorldVS[] = EDVR_FACING_COMMON_HLSL R"HLSL(
@@ -400,8 +400,8 @@ VSOut main(VSIn i) {
 }
 )HLSL";
 
-// ---- 4BDE4DBF88C2BA27: 10 in, 3 out (BBAD's interface); b0[12], b1[280], b2[1] ----
-// BBAD's no-fade twin (PS E54F2A902E5631F6): the same soft-depth term on cb2[0].y, but no near fade, no collapse and no
+// ---- 801966BC89187690: 10 in, 3 out (BBAD's interface); b0[12], b1[280], b2[1] ----
+// BBAD's no-fade twin (PS 40E82D7E4A32D1FF): the same soft-depth term on cb2[0].y, but no near fade, no collapse and no
 // fade multiplied into the outputs. Its own bytecode reshuffles the registers and the mode branches; the maths is the
 // sprite family's, which the rig checks output by output.
 constexpr const char kFacing4BDEWorldVS[] = EDVR_FACING_COMMON_HLSL R"HLSL(

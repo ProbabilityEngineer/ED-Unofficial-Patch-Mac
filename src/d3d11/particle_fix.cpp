@@ -58,7 +58,7 @@ using Mode = detail::ParticleMode;
 // vs:HASH term) after both offline methods failed: the differential census
 // had nothing to subtract, because a geyser field is never quiet in every
 // frame, and every size-level signature collided with terrain and props.
-constexpr uint64_t kPlumeVs = 0xEB787F983BC1F5A3ull;
+constexpr uint64_t kPlumeVs = 0x4F5EDD992B016C8Dull;
 
 // The SOLAR FLARE billboard, found the same way 2026-08-29: prominences
 // erupting off star surfaces, riding the head. Same construction, same
@@ -70,11 +70,11 @@ constexpr uint64_t kPlumeVs = 0xEB787F983BC1F5A3ull;
 // whose signature does not match the input layout and the pixel shader
 // behind it cannot be substituted at all, so each signature group needs
 // its own transcription and its own entry here.
-constexpr uint64_t kFlareVs = 0x6041FD2D3D0164E1ull;
+constexpr uint64_t kFlareVs = 0x06DFDD62A0DF8791ull;
 
 // ONE HASH PER TRANSCRIPTION. NEVER A SECOND ONE ON A LIKENESS.
 //
-// 0.12.3 shipped 9AEC596A2B036EA6 alongside kFlareVs as a "twin", on the
+// 0.12.3 shipped 479789D0AA4876DF alongside kFlareVs as a "twin", on the
 // claim that its instruction body was byte-identical and it would get the
 // flare's replacement free. It is not a twin, and the claim came from a
 // comparison that could not have detected the difference: it read only
@@ -85,7 +85,7 @@ constexpr uint64_t kFlareVs = 0x6041FD2D3D0164E1ull;
 // The two shaders write the same values to DIFFERENT output registers
 // (max o2.y against max o1.y, utof o1.w against utof o0.w), declare
 // different masks, and carry different TEXCOORD indices: the flare emits
-// TEXCOORD 2/4/7/9 and 9AEC596A2B036EA6 emits 3/6/8/9. Substituting the
+// TEXCOORD 2/4/7/9 and 479789D0AA4876DF emits 3/6/8/9. Substituting the
 // flare's replacement handed its pixel shader the wrong registers.
 //
 // What it draws is the WITCHSPACE STARFIELD, and in 0.12.3 that starfield
@@ -110,7 +110,7 @@ constexpr uint64_t kFlareVs = 0x6041FD2D3D0164E1ull;
 // star where the flare's own hash appears 24 times, so it is not the
 // general background starfield. That is evidence it is specific to the
 // jump tunnel, not proof it draws nowhere else.
-constexpr uint64_t kWitchspaceStarsVs = 0x9AEC596A2B036EA6ull;
+constexpr uint64_t kWitchspaceStarsVs = 0x479789D0AA4876DFull;
 // Bound to the published flag witchspaceStarsHidden() reads (particle_fix.h).
 bool& g_hideWitchspaceStars = detail::g_particleHideStars;
 struct BillboardVariant {
@@ -123,16 +123,16 @@ struct BillboardVariant {
 // The three explosion shaders (docs/particle-billboards.md, 2026-10-16 "facing"), each granted ITS OWN transcription by its
 // exact 64-bit content hash and by nothing else; billboard_facing_vs.h says why that is the rule and what holds it
 // (tools/billboard_facing_test runs the original bytes against each). They rose and decayed together in the 2026-10-16
-// flight: one effect. 9AEC596A2B036EA6 also draws the witchspace starfield and stays gated by fix.witchspace_stars.
-constexpr uint64_t kExplosionAVs = 0x9F4BBCFCD3B68BC9ull;
-constexpr uint64_t kExplosionBVs = 0xBBAD1CA808E1E292ull;
+// flight: one effect. 479789D0AA4876DF also draws the witchspace starfield and stays gated by fix.witchspace_stars.
+constexpr uint64_t kExplosionAVs = 0x5FE3BC280DFEFE15ull;
+constexpr uint64_t kExplosionBVs = 0x8176C9726939E516ull;
 
-// The fireball puffs (eye dump 2026-10-16): AFBCD3ADB9092F78 is 9F4B's no-near-fade twin (PS 2BAE3742FEB916D9) and
-// 4BDE4DBF88C2BA27 is BBAD's no-fade twin (PS E54F2A902E5631F6). Each has its OWN transcription, written from its own
+// The fireball puffs (eye dump 2026-10-16): 655BAD446020636C is 9F4B's no-near-fade twin (PS 785E3419173BCDBD) and
+// 801966BC89187690 is BBAD's no-fade twin (PS 40E82D7E4A32D1FF). Each has its OWN transcription, written from its own
 // bytecode; AFBC resembles 9AEC more (0.864) than its true twin 9F4B (0.727), so hashes are matched exactly and nothing
 // else.
-constexpr uint64_t kFireballAVs = 0xAFBCD3ADB9092F78ull;
-constexpr uint64_t kFireballBVs = 0x4BDE4DBF88C2BA27ull;
+constexpr uint64_t kFireballAVs = 0x655BAD446020636Cull;
+constexpr uint64_t kFireballBVs = 0x801966BC89187690ull;
 
 constexpr int kVariantCount = 7;
 constexpr int kFirstFacingVariant = 2;   // 0 plume and 1 flare claim the draw (kParticle); 2.. stay in the ladder
@@ -221,23 +221,23 @@ uint64_t boundVsHashFast(ID3D11DeviceContext* ctx) {
 // axis when it has one (1FBA99C4911D7ACF, DB113566B6A59C5B: movc axis, cb3[1], cb1[278]). None uses either row
 // for a lighting or view-space vector. cb1[279] and everything else are left as the game wrote them.
 //
-// Five of the original sixteen moved to kVariants on 2026-10-16: 9F4BBCFCD3B68BC9, BBAD1CA808E1E292 and 9AEC596A2B036EA6
-// (the explosion), then AFBCD3ADB9092F78 and 4BDE4DBF88C2BA27 (the fireball puffs, found by the eye dump): a roll-free
+// Five of the original sixteen moved to kVariants on 2026-10-16: 5FE3BC280DFEFE15, 8176C9726939E516 and 479789D0AA4876DF
+// (the explosion), then 655BAD446020636C and 801966BC89187690 (the fireball puffs, found by the eye dump): a roll-free
 // basis kept the camera's forward, so the explosion flexed with head pitch.
 //
-// 2026-11-04: 12382D2EA45E9632, 94EA991C3A03DBD9 and C31238331D8AC3D4 left the table. They are the Galaxy Map's
+// 2026-11-04: F576B509683F05FC, 1C3DBDA36EC6E5C0 and 9B1195D037242B7A left the table. They are the Galaxy Map's
 // sprites (labels and grid, rings, icons). On the map world up (0,1,0) is galactic up and the camera is pitched 45
 // degrees down onto the plane, so billboard_rollfree.h's basis (right = cross((0,1,0), row 279)) rolled them against
 // the eye with every head yaw: measured within 0.4 degrees in three dumps (docs/galaxy-map-vr-2026-11-03.md, Fix 1).
 // The game's own rows 277/278 are the eye's axes there and stock quads stay upright.
 constexpr int kRollFreeCount = 8;
 constexpr uint64_t kRollFreeVs[kRollFreeCount] = {
-    0x1B285CBC9F185D4Dull,
-    0x78F5F08D02EE38CCull,   // drew around the explosion
-    0x1FBA99C4911D7ACFull, 0x2BF557356A28AA0Dull, 0xDB113566B6A59C5Bull,
-    0x68DDDEF04D9894AFull,   // the stretched sky billboard (direct span)
-    0xF7A6E916F14A3B1Aull,   // direct span
-    0xF1502353BE051A2Dull};  // pool-record sprite (direct span)
+    0x156D7F419561D79Cull,
+    0xAD5A48A68F9E6C6Eull,   // drew around the explosion
+    0x1FBA99C4911D7ACFull, 0x443BD941BA403D81ull, 0xDB113566B6A59C5Bull,
+    0x31CB1843F539317Aull,   // the stretched sky billboard (direct span)
+    0xA939F527831BDC9Bull,   // direct span
+    0x3166A05E0D13698Cull};  // pool-record sprite (direct span)
 constexpr bool rollFreeTableAgrees() {
     for (int i = 0; i < kRollFreeCount; ++i)
         if (kRollFreeVs[i] != detail::kBillboardVs[kVariantCount + i]) return false;

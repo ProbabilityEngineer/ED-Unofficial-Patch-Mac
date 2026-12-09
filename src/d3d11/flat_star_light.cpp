@@ -101,8 +101,8 @@ uint64_t g_writes = 0, g_tinted = 0;
 // (the ring at Taygeta, an atmospheric planet at 4000 Ls); a write is re-tinted only where a light's colour (byte 0 of each 48 bytes) has
 // the colour of the game's light at the last sun write.
 constexpr uint64_t kLightReaderPs[] = {
-    0x15D1067AC3DBE44Cull, 0x4E4FF61E8A08FC7Eull, 0x6B8C26FAC5558C6Cull, 0x702C3974A260DE14ull, 0x80D2471DFF02654Full,
-    0x8717694A527EC745ull, 0x9343961582C81D86ull, 0xD0B9213C1F248335ull, 0xED91F94EC94FA5C2ull,
+    0xA91C324D5784AC30ull, 0x17D38FAC3280DC85ull, 0x04E1EB5F97868490ull, 0x1B17001A2C27BEBFull, 0xEFFF5BBE7F472CECull,
+    0x4E79695C65405FF5ull, 0x24D928ED0EFD8B1Aull, 0x5DFD210DE37D3310ull, 0x159BB11A8C0FBC9Bull,
 };
 constexpr unsigned kLightStride = 48, kLightMaxBytes = 1024, kLightLookupsPerFrame = 8;
 struct LightBuffer { ComPtr<ID3D11Buffer> buffer; uint32_t bytes = 0; void* mapped = nullptr; uint64_t lastUse = 0; uint64_t ps = 0; };

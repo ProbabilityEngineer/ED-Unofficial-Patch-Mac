@@ -441,7 +441,7 @@ void flatComputeFinish(uint64_t present,const FlatMonoFrame& mono) {
         Log::get().note("flat compute graphics sample=%u frame=%llu record=%u VS=%016llX PS=%016llX q=%u color=%p depth=%p stage=%s b1=%p width=%u valid-row-mask=%u",s->id,static_cast<unsigned long long>(present),i,static_cast<unsigned long long>(d.vs),static_cast<unsigned long long>(d.ps),d.sequence,d.color,d.depth,d.pixel?"PS":"VS",d.constants,d.width,d.valid);
         for(uint32_t j=0;j<(d.pixel?3u:2u);++j){Log::get().note("flat compute graphics-row sample=%u record=%u row=%u status=%s write-epoch=%llu write-q=%u draw-q=%u",s->id,i,d.rowIndex[j],(d.valid&(1u<<j))?"same-frame-CPU-write":"CPU-write-unavailable",static_cast<unsigned long long>(d.writeEpoch[j]),d.writeSequence[j],d.sequence);if(d.valid&(1u<<j))printRows(*s,i,d.pixel?"PSb1":"VSb1",d.rowIndex[j],d.rows[j],1);}
         printView(*s,i,d.pixel?"PS-SRV":"VS-SRV",0,d.views[0]);if(d.pixel)printView(*s,i,"PS-SRV",2,d.views[1]);
-        if(d.vs==0x94D5C556DFD6D705ull){captureFlatProbeShader('v',d.vs);if(d.ps)captureFlatProbeShader('p',d.ps);}
+        if(d.vs==0x65A104DD004F56B8ull){captureFlatProbeShader('v',d.vs);if(d.ps)captureFlatProbeShader('p',d.ps);}
     }
     uint32_t matchedConsumers=0, matchedWriters=0;bool printed[kProbeWrites]{};
     for(uint32_t i=0;i<s->used;++i){const auto& consumer=s->records[i];
@@ -605,12 +605,12 @@ void flatComputeDispatch(ID3D11DeviceContext* ctx,uint64_t epoch,uint32_t sequen
     for(auto* v:srv)if(v)v->Release();for(auto* v:uav)if(v)v->Release();
 }
 void flatComputeDraw(ID3D11DeviceContext* ctx,uint64_t epoch,uint32_t sequence,uint64_t vs,uint64_t ps,const void* depth,const void* color) {
-    if(!flatComputeCandidate()||(ps!=0x4E4FF61E8A08FC7Eull&&vs!=0x94D5C556DFD6D705ull))return;
+    if(!flatComputeCandidate()||(ps!=0x17D38FAC3280DC85ull&&vs!=0x65A104DD004F56B8ull))return;
     Sample* s=current();if(!s||s->epoch!=epoch)return;
     // Confirm actual stage identities for the two specific graph consumers.
     ComPtr<ID3D11VertexShader> actualVs;ComPtr<ID3D11PixelShader> actualPs;ctx->VSGetShader(&actualVs,nullptr,nullptr);ctx->PSGetShader(&actualPs,nullptr,nullptr);
-    vs=lookupShaderHash(actualVs.Get());ps=lookupShaderHash(actualPs.Get());if(ps!=0x4E4FF61E8A08FC7Eull&&vs!=0x94D5C556DFD6D705ull)return;
-    const uint32_t role=ps==0x4E4FF61E8A08FC7Eull?0u:1u;
+    vs=lookupShaderHash(actualVs.Get());ps=lookupShaderHash(actualPs.Get());if(ps!=0x17D38FAC3280DC85ull&&vs!=0x65A104DD004F56B8ull)return;
+    const uint32_t role=ps==0x17D38FAC3280DC85ull?0u:1u;
     if(s->drawsByRole[role]==4){++s->drawDrops;++s->drawDropsByRole[role];return;}
     const uint32_t drawIndex=role*4+s->drawsByRole[role]++;++s->draws;
     auto& d=s->graphics[drawIndex];d.vs=vs;d.ps=ps;d.sequence=sequence;d.depth=depth;d.color=color;d.pixel=role==0;

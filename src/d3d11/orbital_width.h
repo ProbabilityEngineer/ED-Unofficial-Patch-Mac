@@ -1,6 +1,6 @@
 // fix.ui_quality -- the orbit lines' width (docs/ui-layer-2026-09-23.md, "2026-10-06: the orbit lines").
 //
-// The orange orbits and cyan rings Elite draws in supercruise are scene geometry (vs C7FA0C0F5DD49180, a strip of
+// The orange orbits and cyan rings Elite draws in supercruise are scene geometry (vs 922068CF3AB866A7, a strip of
 // 8194 vertices, a handful of instances), made in the scene's render target and upscaled with the world. The vertex
 // shader takes each instance's half-width in PIXELS of the target it thinks it fills (2.0 for an orbit, 1.5 for a
 // ring: vertex buffer 1, the fourth float) and turns it into clip space with cb1[332].zw = 1/W, 1/H, so the strip is
@@ -49,7 +49,7 @@
 namespace edvr {
 namespace orbital_width {
 
-inline constexpr uint64_t kVs = 0xC7FA0C0F5DD49180ull;  // the game's orbit-line vertex shader (2412 bytes)
+inline constexpr uint64_t kVs = 0x922068CF3AB866A7ull;  // the game's orbit-line vertex shader (2412 bytes)
 inline constexpr uint64_t kPs = 0x6EEF165A350DA30Full;  // and its pixel shader: shapes the alpha, unchanged here
 inline constexpr uint32_t kInstanceStride = 60;         // vertex buffer 1: 15 floats an instance, the half-width the fourth
 inline constexpr uint32_t kSlot = 13;                    // the private vertex-shader constant buffer: the game's shader declares none above CB1
