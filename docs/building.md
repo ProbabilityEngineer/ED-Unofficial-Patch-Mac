@@ -102,7 +102,17 @@ python3 tools/linux_toolchain.py build-graphics
 `build-graphics` runs `build.bat --compile-only --graphics-only`, the build CI's
 `graphics_only` job makes, into `build/graphics-compile/d3d11.dll`, and prints its
 SHA-256. Like that job it writes no receipt and runs no rig: an unvalidated test
-DLL. Each good build is also kept in
+DLL.
+
+Before compiling, `build-graphics` checks ED-UP's copy of the private DXMT
+contract against the DXMT checkout (`tools/check_metal_fx_backend.py`: feature
+numbers, private-data GUIDs and structs, interface IDs), and a mismatch stops
+the build. The checkout is `EDUP_DXMT_DIR` when set, else the path recorded in
+`.toolchains/dxmt-checkout`, else the first of `../dxmt` and
+`../../forks/dxmt` (then recorded). `--dxmt DIR` records another, and
+`doctor` shows which is in use. The tool sets `EDUP_DXMT_DIR` for the build.
+With no checkout the check is skipped with a warning. Check against the DXMT
+branch ED-UP is built for (`elite-mac`). Each good build is also kept in
 `build/graphics-builds/<time>-<branch>-<describe>/` (the DLL and a `build.json`
 with its describe, branch and SHA-256), so an earlier one can be flown again;
 the newest 30 stay (`--keep N`, 0 keeps all), and `list-graphics` lists them. The tool holds the tree's lock on the host, so `build.bat` is told it is

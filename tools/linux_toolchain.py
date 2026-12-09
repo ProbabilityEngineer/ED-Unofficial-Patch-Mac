@@ -17,6 +17,7 @@ full Windows build stays the validation for a merge or a release (AGENTS.md,
     python3 tools/linux_toolchain.py build-dlls [--root DIR] [--clean]
     python3 tools/linux_toolchain.py build-graphics [--root DIR] [--clean] [--keep N]
     python3 tools/linux_toolchain.py list-graphics [--root DIR]
+    python3 tools/linux_toolchain.py build-graphics --dxmt DIR   (record the DXMT checkout, then build)
     python3 tools/linux_toolchain.py --self-test
 
 build-graphics runs `build.bat --compile-only --graphics-only`: the graphics DLL
@@ -25,6 +26,14 @@ Like that job it writes no receipt: an unvalidated test DLL.  Each good build is
 also kept in <root>/build/graphics-builds/<time>-<branch>-<describe>/ (the DLL
 and build.json: describe, branch, SHA-256), so an earlier one can be flown
 again; the newest --keep (default 30) stay.  list-graphics lists them.
+
+Before it compiles, build-graphics checks ED-UP's copy of the private DXMT
+contract (tools/check_metal_fx_backend.py) against the DXMT checkout, and a
+mismatch stops the build. The checkout is EDUP_DXMT_DIR when that is set,
+else the one recorded in .toolchains/dxmt-checkout (beside .toolchains/windows;
+--dxmt DIR records it), else the first found at ../dxmt or ../../forks/dxmt,
+which is then recorded. build-graphics puts it in EDUP_DXMT_DIR for the check
+and the build. With no checkout the check is skipped, with a warning.
 
 macOS: CrossOver stands in for Wine.  tools/macos_wine/ holds `wine` and
 `wineboot` scripts that run CrossOver with the prefix as a private bottle, and
@@ -264,6 +273,8 @@ def checks(layout, root=REPO):
     for name, tool, _flag, _var, probe in deps_for(root):
         path = layout.deps / name
         rows.append(("SDK " + name, (path / probe).is_file(), False, str(path)))
+    found, where = dxmt_checkout(layout, root, record_found=False)
+    rows.append(("DXMT checkout (the contract check)", bool(found), False, "%s (%s)" % (found, where) if found else where))
     return rows
 
 
@@ -491,7 +502,65 @@ def list_graphics(root):
     return 0
 
 
-def build_graphics(layout, root, clean=False, keep=GRAPHICS_KEEP):
+def dxmt_record(layout):
+    """The file holding the DXMT checkout's path: .toolchains/dxmt-checkout, beside the Windows toolchain."""
+    return layout.home.parent / "dxmt-checkout"
+
+
+def _is_dxmt(path):
+    return bool(path) and (Path(path) / "src" / "d3d11" / "d3d11_interfaces.hpp").is_file()
+
+
+def dxmt_checkout(layout, root, asked=None, environ=None, record_found=True):
+    """(path or None, where it came from). An asked-for path (--dxmt) is recorded; so is one found by looking, unless
+    record_found is False (doctor writes nothing)."""
+    record = dxmt_record(layout)
+    if asked:
+        if not _is_dxmt(asked):
+            return None, "--dxmt %s is not a DXMT checkout (no src/d3d11/d3d11_interfaces.hpp)" % asked
+        path = str(Path(asked).resolve())
+        record.parent.mkdir(parents=True, exist_ok=True)
+        record.write_text(path + "\n", encoding="utf-8")
+        return path, "--dxmt, recorded in %s" % record
+    env = edup_env.get("EDUP_DXMT_DIR", environ=environ)
+    if env:
+        return (env, "EDUP_DXMT_DIR") if _is_dxmt(env) else (None, "EDUP_DXMT_DIR=%s is not a DXMT checkout" % env)
+    if record.is_file():
+        path = record.read_text(encoding="utf-8").strip()
+        if _is_dxmt(path):
+            return path, "recorded in %s" % record
+    root = Path(root).resolve()
+    for candidate in (root.parent / "dxmt", root.parent.parent / "forks" / "dxmt"):
+        if _is_dxmt(candidate):
+            if not record_found:
+                return str(candidate), "found; build-graphics records it in %s" % record
+            record.parent.mkdir(parents=True, exist_ok=True)
+            record.write_text(str(candidate) + "\n", encoding="utf-8")
+            return str(candidate), "found, recorded in %s" % record
+    return None, "none found (EDUP_DXMT_DIR, %s, ../dxmt, ../../forks/dxmt); --dxmt DIR records one" % record
+
+
+def dxmt_contract_check(root, dxmt, env):
+    """Runs the tree's own check_metal_fx_backend.py against dxmt. 0 passes, else its exit code."""
+    tool = Path(root) / "tools" / "check_metal_fx_backend.py"
+    if not tool.is_file():
+        print("linux_toolchain: this tree has no tools/check_metal_fx_backend.py; the DXMT contract was not checked")
+        return 0
+    result = subprocess.run([sys.executable, str(tool), "--dxmt", dxmt], cwd=str(root), env=env,
+                            capture_output=True, text=True)
+    if result.returncode:
+        failures = [line for line in (result.stdout + result.stderr).splitlines() if line.startswith("FAIL")]
+        print("linux_toolchain: the DXMT contract check failed against %s:\n    %s\n"
+              "linux_toolchain: ED-UP and that DXMT disagree; check out the DXMT branch this tree is built for "
+              "(elite-mac), or fix the contract (tools/check_metal_fx_backend.py names each check)"
+              % (dxmt, "\n    ".join(failures) or result.stdout[-2000:]))
+        return result.returncode
+    summary = [line for line in result.stdout.splitlines() if line.startswith("PASS  DXMT checkout:")]
+    print("linux_toolchain: DXMT contract checked: %s" % (summary[0][len("PASS  DXMT checkout: "):] if summary else dxmt))
+    return 0
+
+
+def build_graphics(layout, root, clean=False, keep=GRAPHICS_KEEP, dxmt=None):
     """build.bat --compile-only --graphics-only: the graphics DLL alone, as CI's graphics_only job builds it. No receipt (that
     job writes none either): an unvalidated test DLL."""
     root = Path(root).resolve()
@@ -506,9 +575,21 @@ def build_graphics(layout, root, clean=False, keep=GRAPHICS_KEEP):
     for name, tool, *_rest in deps_for(root):
         if name not in deps:
             print("linux_toolchain: WARNING: no %s SDK in %s; this build goes without it" % (name, layout.deps))
+    found, where = dxmt_checkout(layout, root, asked=dxmt)
+    if dxmt and not found:
+        print("linux_toolchain: %s" % where)
+        return 1
     with _tree_lock(root):
         describe = compile_only.describe(root)
         env = wine_env(layout, describe, deps)
+        if found:
+            env["EDUP_DXMT_DIR"] = found
+            print("linux_toolchain: DXMT checkout %s (%s)" % (found, where))
+            rc = dxmt_contract_check(root, found, env)
+            if rc:
+                return rc
+        else:
+            print("linux_toolchain: WARNING: no DXMT checkout: %s. The DXMT contract was not checked" % where)
         # build.bat takes build_lock.py for a graphics-only build (its Windows route), which cannot name its owner under
         # Wine (os.getppid fails). This host lock (_tree_lock) holds the tree for the whole compile instead, as for
         # --compile-only (build.bat, "tools\\linux_toolchain.py holds its own lock"): build.bat is told it is guarded.
@@ -706,6 +787,43 @@ def self_test():
         again = archive_graphics(arch, fake, "v1-2", keep=0, stamp="20260101-000002")
         expect(again.name.endswith("-2") and len(graphics_builds(arch)) == 3, "a same-second build overwrote the one before")
 
+        # The DXMT checkout: EDUP_DXMT_DIR, then the record, then ../dxmt or ../../forks/dxmt (recorded when found);
+        # --dxmt records; doctor's lookup writes nothing; a bad --dxmt or EDUP_DXMT_DIR is refused, not passed over.
+        def make_dxmt(path):
+            header = Path(path) / "src" / "d3d11" / "d3d11_interfaces.hpp"
+            header.parent.mkdir(parents=True, exist_ok=True)
+            header.write_text("// DXMT\n", encoding="utf-8")
+            return str(Path(path).resolve())
+        dlay = Layout(temporary / "dx" / ".toolchains" / "windows")
+        tree = temporary / "dx" / "ports" / "tree"
+        tree.mkdir(parents=True)
+        forks = make_dxmt(temporary / "dx" / "forks" / "dxmt")
+        other = make_dxmt(temporary / "dx" / "other-dxmt")
+        record = dxmt_record(dlay)
+        expect(dxmt_checkout(dlay, tree, environ={}, record_found=False)[0] == forks and not record.exists(),
+               "doctor's lookup did not find ../../forks/dxmt, or wrote the record")
+        expect(dxmt_checkout(dlay, tree, environ={})[0] == forks and record.read_text().strip() == forks,
+               "a found DXMT checkout was not recorded")
+        expect(dxmt_checkout(dlay, tree, asked=other, environ={})[0] == other and record.read_text().strip() == other,
+               "--dxmt was not recorded")
+        expect(dxmt_checkout(dlay, tree, environ={})[0] == other, "the record did not win over looking")
+        expect(dxmt_checkout(dlay, tree, environ={"EDUP_DXMT_DIR": forks})[0] == forks, "EDUP_DXMT_DIR did not win")
+        expect(dxmt_checkout(dlay, tree, environ={"EDUP_DXMT_DIR": str(temporary)})[0] is None,
+               "a bad EDUP_DXMT_DIR was passed over")
+        expect(dxmt_checkout(dlay, tree, asked=str(temporary), environ={})[0] is None and
+               record.read_text().strip() == other, "a bad --dxmt was accepted or recorded")
+
+        # The contract check runs the tree's own tool with the DXMT path, and its failure is the build's.
+        checker = tree / "tools" / "check_metal_fx_backend.py"
+        checker.parent.mkdir(parents=True)
+        checker.write_text("import sys\nprint('PASS  DXMT checkout: ' + sys.argv[2])\n"
+                           "sys.exit(3 if sys.argv[2].endswith('other-dxmt') else 0)\n", encoding="utf-8")
+        with contextlib.redirect_stdout(io.StringIO()):
+            expect(dxmt_contract_check(tree, forks, dict(os.environ)) == 0, "a passing contract check failed the build")
+            expect(dxmt_contract_check(tree, other, dict(os.environ)) == 3, "a failing contract check did not stop the build")
+            checker.unlink()
+            expect(dxmt_contract_check(tree, forks, dict(os.environ)) == 0, "a tree without the checker was refused")
+
         # setup is done only when the compiler and the SDK it came with are both there.
         part = Layout(temporary / "partial")
         part.cl.parent.mkdir(parents=True)
@@ -735,6 +853,8 @@ def main(argv=None):
                         help="setup: you have read and accept VS 2022's Build Tools licence (see the module docstring)")
     parser.add_argument("--dry-run", action="store_true",
                         help="setup: say what would be done, write nothing (refused for the other commands)")
+    parser.add_argument("--dxmt", type=Path, default=None,
+                        help="build-graphics: the DXMT checkout to check the contract against; recorded for later builds")
     parser.add_argument("--self-test", action="store_true")
     args = parser.parse_args(argv)
     if args.self_test:
@@ -754,7 +874,8 @@ def main(argv=None):
     if args.command == "setup":
         return setup(layout, args.root, accept_license=args.accept_license, dry_run=args.dry_run)
     if args.command == "build-graphics":
-        return build_graphics(layout, args.root, clean=args.clean, keep=args.keep)
+        return build_graphics(layout, args.root, clean=args.clean, keep=args.keep,
+                              dxmt=str(args.dxmt) if args.dxmt else None)
     if args.command == "list-graphics":
         return list_graphics(args.root)
     return build_dlls(layout, args.root, clean=args.clean)
