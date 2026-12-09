@@ -196,7 +196,10 @@ cbuffer edvrHdrNits : register(b13) { float4 edvrNits; float4 edvrRelease; };
 // The scene-light measurement (advanced.hdr_scene_log, 2026-12-02): bound beside the tone target only while it is on (live flag 64).
 // [0] the brightest channel seen, x mid grey, as float bits (positive floats order as uints); [1..6] pixels above 10, 30, 100,
 // 300, 1000 and 3000 x mid grey. Only pixels above 10 x mid grey touch it.
-RWByteAddressBuffer edvrSceneMax : register(u1);   // raw: a plain Metal buffer under DXMT, null-safe when unbound
+RWStructuredBuffer<uint> edvrSceneMax : register(u1);   // a plain Metal buffer under DXMT, null-safe when unbound. Not
+// RWByteAddressBuffer: Wine's HLSL compiler (vkd3d-shader) has no Interlocked* methods on it (E5005), and since Elite build 337337
+// took its own d3dcompiler_47.dll out of the game folder, Wine's is the compiler these shaders meet. The intrinsics on an element
+// compile on both.
 #endif
 
 // --- Working-oracle values from ED_RENO's installed ReShade preset ---
@@ -305,11 +308,32 @@ float3 vanillaPlus(float3 x) { return vanillaPlusAt(x, INFLECTION_X, INFLECTION_
 float3 vanillaPlusLate(float3 x) { return vanillaPlusAt(x, 0.450302, 0.6, 0.734137); }
 #ifdef EDVR_LIVE_NITS
 // advanced.hdr_release = auto: Elite's curve up to the release, then yr (x / xr)^k, which meets it with the same slope and reaches the
-// display's peak at 100 x mid grey. Per channel, as the curve is.
-float3 autoReleaseCurve(float3 x) {
+// display's peak at 100 x mid grey.
+// hue (advanced.hdr_highlights, the default, since 2026-12-09): Vivid's curve -- Elite's to mid grey, then its tangent, per channel --
+// so colours are Vivid's; the fit to the display is the brightest channel's roll-off after the grading (autoHueRolloff). Elite's own
+// curve, per channel, desaturates everything from mid grey to its shoulder (a red lamp drifts to pink and white), which is the SDR
+// look and where most lights sit; the earlier hue form kept that range and only changed what lay above the release.
+// channel: per channel, Elite's curve to the release, then the power (as before 2026-12-09, whatever the setting).
+float3 autoReleaseCurve(float3 x, bool hue) {
+    const float xr = max(edvrRelease.x, 1e-6);
     const float3 vanilla = pow(max(eliteCurveNoClip(x), 0.0), 2.2);
-    const float3 power = edvrRelease.y * pow(max(x / max(edvrRelease.x, 1e-6), 1e-6), edvrRelease.z);
+    if (hue) return vanillaPlus(x);
+    const float3 power = edvrRelease.y * pow(max(x / xr, 1e-6), edvrRelease.z);
     return x > edvrRelease.x ? power : vanilla;
+}
+// Auto, hue: the brightest channel's roll-off. The identity up to K (SDR white, or 80% of the room on a display with less than 1.25
+// whites above it), then rising with slope 1 at K, monotonically, to the peak P exactly where Vivid's curve puts 100 x mid grey (M);
+// above that the clip to the peak follows. The rational form DXMT's EETF uses above a raised knee. Channel ratios are kept: the
+// caller scales all three by roll-off / m.
+#define AUTO_HUE_LEVEL (INFLECTION_SLOPE * 99.0 * INFLECTION_X + INFLECTION_Y)
+float autoHueRolloff(float m, float P) {
+    const float K = min(1.0, 0.8 * P);
+    if (!(m > K)) return m;
+    const float s = (AUTO_HUE_LEVEL - K) / max(P - K, 1e-6);
+    if (s <= 1.0) return m;
+    const float a = 1.0 / (s - 1.0);
+    const float T = (m - K) / (AUTO_HUE_LEVEL - K);
+    return K + (P - K) * T * (1.0 + a) / (T + a);
 }
 #endif
 
@@ -406,18 +430,18 @@ float4 m(float3 v0 : TEXCOORD1) : SV_Target {
         const float hot = max(max(sceneLin.r, sceneLin.g), sceneLin.b) / INFLECTION_X;   // x mid grey
         if (hot > 10.0) {
             uint prev;
-            edvrSceneMax.InterlockedMax(0, asuint(hot), prev);
-            edvrSceneMax.InterlockedAdd(4, 1u, prev);
-            if (hot > 30.0) edvrSceneMax.InterlockedAdd(8, 1u, prev);
-            if (hot > 100.0) edvrSceneMax.InterlockedAdd(12, 1u, prev);
-            if (hot > 300.0) edvrSceneMax.InterlockedAdd(16, 1u, prev);
-            if (hot > 1000.0) edvrSceneMax.InterlockedAdd(20, 1u, prev);
-            if (hot > 3000.0) edvrSceneMax.InterlockedAdd(24, 1u, prev);
+            InterlockedMax(edvrSceneMax[0], asuint(hot), prev);
+            InterlockedAdd(edvrSceneMax[1], 1u, prev);
+            if (hot > 30.0) InterlockedAdd(edvrSceneMax[2], 1u, prev);
+            if (hot > 100.0) InterlockedAdd(edvrSceneMax[3], 1u, prev);
+            if (hot > 300.0) InterlockedAdd(edvrSceneMax[4], 1u, prev);
+            if (hot > 1000.0) InterlockedAdd(edvrSceneMax[5], 1u, prev);
+            if (hot > 3000.0) InterlockedAdd(edvrSceneMax[6], 1u, prev);
         }
     }
     const bool sceneLight = (liveFlags & 32) != 0;
     const bool autoRel = (liveFlags & 128) != 0;
-    float3 y = autoRel ? autoReleaseCurve(sceneLin)
+    float3 y = autoRel ? autoReleaseCurve(sceneLin, (liveFlags & 2) != 0)   // the hue setting, as doHue below reads it
              : sceneLight ? sceneLin * SCENE_GAIN : (liveFlags & 16) != 0 ? vanillaPlusLate(sceneLin) : vanillaPlus(sceneLin);
 #else
     float3 y = vanillaPlus(sceneLin);
@@ -438,12 +462,13 @@ float4 m(float3 v0 : TEXCOORD1) : SV_Target {
 #endif
 #ifdef EDVR_LIVE_NITS
     if (autoRel) {
-        // Auto already fits the display: its curve reaches the peak at the level it keeps. Above that only clipping is left, by the
-        // brightest channel (the hue kept) or per channel, as the highlights setting says. DXMT is told the display's own peak, so
-        // its mapping passes the picture through.
+        // Auto fits the display itself. channel: its curve reaches the peak at the level it keeps, so only the clip is left, per
+        // channel. hue: Vivid's curve came through, and its brightest channel is rolled off here to reach the peak at 100 x mid grey,
+        // all three scaled alike. DXMT is told the display's own peak, so its mapping passes the picture through.
         if (doHue) {
             const float peakChannel = max(max(y.r, y.g), y.b);
-            y *= peakChannel > PEAK_RATIO ? PEAK_RATIO / peakChannel : 1.0;
+            const float rolled = min(autoHueRolloff(peakChannel, PEAK_RATIO), PEAK_RATIO);
+            y *= peakChannel > 0.0 ? rolled / peakChannel : 1.0;
         } else {
             y = min(y, PEAK_RATIO);
         }
@@ -543,11 +568,14 @@ cbuffer edvrHdrNits : register(b13) { float4 edvrNits; float4 edvrRelease; };
 #define SHOULDER_COMPRESSION 1.5
 #define DISPLAY_GAMMA 2.2
 #define FP16_HEADROOM 64500.0
-// Where the straight line takes over, following F8 HDR highlights (advanced.hdr_release): Auto (and late) at the curve's output at
-// 60% of white, so everything the map shows below that is SDR's own and only what the curve squeezes towards its ceiling extends;
+// Where the straight line takes over, following F8 HDR highlights (advanced.hdr_release): Auto at 30% of white (below); late at
+// the curve's output at 60% of white, so everything the map shows below that is SDR's own and only what the curve squeezes towards its ceiling extends;
 // Vivid (midgrey) at mid grey, as the world's tone releases there, so more of the map rises above SDR.
 #define MAP_RELEASE_LATE 0.6
 #define MAP_RELEASE_MIDGREY 0.163979921774
+// Auto (2026-12-09): 30% of white, chosen on the System Map by eye (a live test key, 0.164 to 0.6): at 60% the curve's shoulder
+// had already faded the map's colours (washed out), at mid grey they were oversaturated. Flight's Auto releases at mid grey.
+#define MAP_RELEASE_AUTO 0.3
 #ifndef MAP_RELEASE_Y
 #define MAP_RELEASE_Y MAP_RELEASE_LATE
 #endif
@@ -601,7 +629,8 @@ float4 mapTone(float4 scene, float3 bloom) {
     // the world's tone reads them): 16 late, 128 auto fitted; neither (and not unbound) is midgrey or scene light, Vivid.
 #ifdef EDVR_LIVE_NITS
     const uint releaseFlags = (uint)(edvrNits.w + 0.5);
-    const float releaseY = releaseFlags == 0 || (releaseFlags & (16 | 128)) != 0 ? MAP_RELEASE_Y : MAP_RELEASE_MIDGREY;
+    const float releaseY = releaseFlags == 0 ? MAP_RELEASE_Y : (releaseFlags & 128) != 0 ? MAP_RELEASE_AUTO
+                         : (releaseFlags & 16) != 0 ? MAP_RELEASE_LATE : MAP_RELEASE_MIDGREY;
 #else
     const float releaseY = MAP_RELEASE_Y;
 #endif

@@ -615,16 +615,17 @@ bool ensureSceneLight() {
     d.ByteWidth = 8 * sizeof(uint32_t);
     d.Usage = D3D11_USAGE_DEFAULT;
     d.BindFlags = D3D11_BIND_UNORDERED_ACCESS;
-    d.MiscFlags = D3D11_RESOURCE_MISC_BUFFER_ALLOW_RAW_VIEWS;
+    // Structured, of uint: the shader's RWStructuredBuffer<uint> (hdr_output_shaders.h edvrSceneMax says why it is not raw).
+    d.MiscFlags = D3D11_RESOURCE_MISC_BUFFER_STRUCTURED;
+    d.StructureByteStride = sizeof(uint32_t);
     D3D11_UNORDERED_ACCESS_VIEW_DESC u = {};
-    u.Format = DXGI_FORMAT_R32_TYPELESS;
+    u.Format = DXGI_FORMAT_UNKNOWN;
     u.ViewDimension = D3D11_UAV_DIMENSION_BUFFER;
     u.Buffer.NumElements = 8;
-    u.Buffer.Flags = D3D11_BUFFER_UAV_FLAG_RAW;
+    // The staging copy keeps the structure (CopyResource between buffers of the same size and stride).
     D3D11_BUFFER_DESC st = d;
     st.Usage = D3D11_USAGE_STAGING;
     st.BindFlags = 0;
-    st.MiscFlags = 0;
     st.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
     if (FAILED(g.device->CreateBuffer(&d, nullptr, &g.scene.buf)) || FAILED(g.device->CreateUnorderedAccessView(g.scene.buf, &u, &g.scene.uav)) ||
         FAILED(g.device->CreateBuffer(&st, nullptr, &g.scene.stage))) {
