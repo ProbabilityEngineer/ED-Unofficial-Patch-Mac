@@ -501,6 +501,18 @@ float4 m(float3 v0 : TEXCOORD1) : SV_Target {
 #endif
 
     y *= cb2[10].x;                                      // token 712, output scale
+#ifdef EDVR_LIVE_NITS
+    // The cockpit HUD's re-issue (edvrRelease.w > 0) tonemaps the HUD layer: premultiplied light, transmittance in alpha, cleared to
+    // (0, 0, 0, 1). The game's grading lifts black (cb2[9].y, and its colour table), so an empty pixel came out as that lift, and the
+    // door composite (colour + picture x transmittance) added it to the whole picture: UI quality on measured +0.002..0.003 of SDR
+    // white everywhere, 2026-12-09 (hdr probe, concourse wall, AA on). The tone of black, weighted by how much of the picture shows
+    // through, is taken back out: an empty pixel gives 0, an opaque HUD pixel keeps the lift the game's own draw would give it.
+    if (edvrRelease.w > 0.0) {
+        const float3 black = doGrading ? max(signPow(gameGrading(float3(0.0, 0.0, 0.0)), DISPLAY_GAMMA), 0.0) * cb2[10].x : float3(0.0, 0.0, 0.0);
+        const float transmit = saturate(t1.Sample(s1, v0.xy).a);
+        y = max(y - black * transmit, 0.0);
+    }
+#endif
 
 #if !HDR_TONE_FIXED_EXPOSURE
     if (cb2[15].y != 0.0) y = 0.0;                       // token 740, fade out (the shop's has none; its buffer ends at cb2[11])
