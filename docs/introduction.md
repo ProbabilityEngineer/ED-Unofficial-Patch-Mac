@@ -130,9 +130,11 @@ Change both together. The private numbers sit in `0x4544xxxx` ("ED").
 | VRR (display sync follows the game's VSync), present timing log | nothing to ask; `dxmt.conf`, `DXMT_PRESENT_LOG` | `dd882139`, `5bf32e9b` | none needed |
 
 The log records each answer. For example, `engine motion: discard workaround
-off` means DXMT reported the write-mask fix. `tools/check_metal_fx_backend.py`
-checks ED-UP's copy of the MetalFX interface against a DXMT checkout, but only
-if one sits at `../dxmt`.
+off` means DXMT reported the write-mask fix. `tools/check_metal_fx_backend.py` checks ED-UP's copy of the contract
+against a DXMT checkout: every feature number, private-data GUID and struct,
+and the interface IDs. It finds the checkout through `--dxmt DIR`,
+`EDUP_DXMT_DIR`, `../dxmt` or `../../forks/dxmt`, and needs the checkout to be
+on `elite-mac` or a branch from it.
 
 **The HDR path.**
 
