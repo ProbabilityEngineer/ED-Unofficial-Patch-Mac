@@ -483,7 +483,8 @@ BOOL CALLBACK initOnceCallback(PINIT_ONCE, PVOID, PVOID*) {
     // thread and logs whether it finds every address where the hooks' constants put it.
     edvr::gameBuildStartup(&edvr::uiPanelScaleInstallAfterResolve);
     // Before the menu's Continue: the HTTP pumps pay a TLS handshake per file unless each one keeps its
-    // first libcurl multi handle. Build 334925 only; any other bytes and it leaves the game's calls alone.
+    // first libcurl multi handle. Build 334925 by its constants; another build by the calls' own bytes, found on a thread of its own;
+    // anything not found exactly once and it leaves the game's calls alone.
     edvr::netKeepaliveInstall();
 
     if (g_missingExports) {

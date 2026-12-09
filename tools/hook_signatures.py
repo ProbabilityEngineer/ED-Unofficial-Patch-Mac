@@ -1994,7 +1994,7 @@ AUDIT_EXACT_ONLY = (
      "native on foot's PE identity check stands it down on any other build"),
     ("d3d11/mem_tick.cpp", "a diagnostic whose addresses are not in the table"),
     ("d3d11/concourse_camera_test.cpp", "the TEMPORARY concourse camera test (docs/concourse-cull-2026-11-05.md): installs only when gameBuildKnown(), so its RVAs are the known build's and need no resolver"),
-    ("d3d11/net_keepalive.cpp", "loading connection reuse: curl_multi_init, curl_multi_cleanup and the HTTP pump's two calls, pinned to build 334925's bytes and installed only when gameBuildKnown(); an unknown build stands down. Making them self-locating needs the signature table regenerated"),
+    ("d3d11/net_keepalive.cpp", "loading connection reuse: curl_multi_init, curl_multi_cleanup and the HTTP pump's two calls, pinned to build 334925's bytes when gameBuildKnown(); any other build finds the four sites by their bytes (keepLocate in net_keepalive_core.h), each exactly once, or stands down"),
     ("d3d11/srv_radar_anchor.cpp", "the SRV radar anchor's exact-build hooks: the placement setter, the slot camera"),
     ("d3d11/terrain_cull_cover*", "terrain cull cover, which finds its site by its own scan on an unknown build"),
     ("d3d11/carrier_door_occlusion*", "Fleet Carrier bulkhead doorway occlusion exemption (build 337337, issue #343): TestBox and TestSphere prologues and all 3 call sites verified against PE timestamp and image size; unknown builds stand down"),

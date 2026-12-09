@@ -380,6 +380,85 @@ void relayReach() {
     check(!keepRelayIsTailJump(stub, wrap), "a call is not the relay: it would hide the pump's return address");
 }
 
+// A synthetic code section laid out like build 334925's: the pump's init call,
+// its cleanup call 0x313 later, and the two curl functions. The locator must
+// find all four exactly, and refuse a second match, a wrong prologue, a call
+// whose target lies outside the section, and a cleanup outside the window.
+struct FakeCode {
+    std::vector<std::uint8_t> bytes = std::vector<std::uint8_t>(0x8000, 0xCC);
+    void put(std::size_t at, const std::uint8_t* b, std::size_t n) { std::memcpy(bytes.data() + at, b, n); }
+    void call(std::size_t at, std::size_t to) {
+        bytes[at] = 0xE8;
+        const std::int32_t rel = static_cast<std::int32_t>(static_cast<std::int64_t>(to) - static_cast<std::int64_t>(at + 5));
+        std::memcpy(bytes.data() + at + 1, &rel, sizeof(rel));
+    }
+    void initCall(std::size_t at, std::size_t fn) { call(at, fn); put(at + 5, kKeepInitCallTail, sizeof(kKeepInitCallTail)); }
+    void cleanupCall(std::size_t at, std::size_t fn) { put(at, kKeepCleanupCallHead, 3); call(at + 3, fn); }
+};
+
+constexpr std::uint32_t kFakeRva = 0x1000;
+
+FakeCode buildLike() {
+    FakeCode c;
+    c.put(0x6000, kKeepInitPrologue, sizeof(kKeepInitPrologue));
+    c.put(0x5D10, kKeepCleanupPrologue, sizeof(kKeepCleanupPrologue));
+    c.initCall(0x200, 0x6000);
+    c.cleanupCall(0x200 + 0x310, 0x5D10);
+    return c;
+}
+
+void locate() {
+    {
+        FakeCode c = buildLike();
+        KeepSites k;
+        const char* why = keepLocate(c.bytes.data(), c.bytes.size(), kFakeRva, &k);
+        check(why == nullptr && k.initFn == kFakeRva + 0x6000 && k.cleanupFn == kFakeRva + 0x5D10 && k.initCall == kFakeRva + 0x200 &&
+                  k.cleanupCall == kFakeRva + 0x510,
+              "the locator finds all four sites in a build-like layout");
+        check(k.initReturn() == kFakeRva + 0x205 && k.cleanupReturn() == kFakeRva + 0x518,
+              "the return addresses are the instructions after the two calls (334925: 0x5C41A9, 0x5C44BC)");
+    }
+    {
+        FakeCode c = buildLike();
+        c.initCall(0x3000, 0x6000);
+        KeepSites k;
+        check(keepLocate(c.bytes.data(), c.bytes.size(), kFakeRva, &k) != nullptr, "a second pump-like init call is a refusal, not a guess");
+    }
+    {
+        FakeCode c = buildLike();
+        c.bytes[0x6000] = 0x90;
+        KeepSites k;
+        check(keepLocate(c.bytes.data(), c.bytes.size(), kFakeRva, &k) != nullptr, "an init call that lands on another prologue is not the pump's");
+    }
+    {
+        FakeCode c = buildLike();
+        c.initCall(0x3000, 0x7FF0);  // lands on the last bytes: the prologue would run past the section
+        c.call(0x3800, 0x7FFFFFF);   // lands far outside the section
+        c.put(0x3805, kKeepInitCallTail, sizeof(kKeepInitCallTail));
+        KeepSites k;
+        check(keepLocate(c.bytes.data(), c.bytes.size(), kFakeRva, &k) == nullptr && k.initCall == kFakeRva + 0x200,
+              "calls whose target lies outside the section are skipped, and do not count as a second match");
+    }
+    {
+        FakeCode c = buildLike();
+        c.cleanupCall(0x200 + 0x600, 0x5D10);
+        KeepSites k;
+        check(keepLocate(c.bytes.data(), c.bytes.size(), kFakeRva, &k) != nullptr, "two cleanup calls after the pump's init are a refusal");
+    }
+    {
+        FakeCode c = buildLike();
+        c.bytes[0x510] = 0xCC;  // the pump's own cleanup call is gone
+        c.cleanupCall(0x200 + kKeepCleanupWindow + 0x10, 0x5D10);
+        KeepSites k;
+        check(keepLocate(c.bytes.data(), c.bytes.size(), kFakeRva, &k) != nullptr, "a cleanup call past the window is not the pump's");
+    }
+    {
+        FakeCode c;
+        KeepSites k;
+        check(keepLocate(c.bytes.data(), c.bytes.size(), kFakeRva, &k) != nullptr, "no pump call at all is a refusal");
+    }
+}
+
 }  // namespace
 
 int main() {
@@ -395,6 +474,7 @@ int main() {
     gateAndWrappers();
     reportLines();
     relayReach();
+    locate();
     std::printf("net_keepalive_test: %d checks, %d failed\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }
