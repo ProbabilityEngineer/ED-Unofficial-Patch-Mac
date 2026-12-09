@@ -360,11 +360,11 @@ static std::vector<LegacyContract> initialLegacyContracts() {
     return {
         {"UI resolve","main","cs_5_0",nullptr,0x49E58C9F931CD699ull},   // re-pinned 2026-10-14: the corona hold's centre-texel early-out (docs\edvr-gpu-trims-2026-10-14.md)
         {"UI source edits","main","cs_5_0",nullptr,0xF9D4871EB8DD272Cull},
-        {"holo motion","main","cs_5_0",nullptr,0x4304863E8780F02Eull},
-        {"night_vision","main","ps_5_0",night00,0xA810FC6C0DE1C1B7ull},
-        {"night_vision","main","ps_5_0",night10,0xA810FC6C0DE1C1B7ull},
-        {"night_vision","main","ps_5_0",night01,0xA810FC6C0DE1C1B7ull},
-        {"night_vision","main","ps_5_0",night11,0xA810FC6C0DE1C1B7ull},
+        {"holo motion","main","cs_5_0",nullptr,0xEAA10D60D05BC86Bull},   // re-pinned 2026-12-09: game build 337337 removed a b1 row; its camera rows moved down one
+        {"night_vision","main","ps_5_0",night00,0x05D92B1568E99488ull},   // re-pinned 2026-12-09: game build 337337 removed a b1 row; the rows it reads moved down one
+        {"night_vision","main","ps_5_0",night10,0x05D92B1568E99488ull},   // re-pinned 2026-12-09: game build 337337 removed a b1 row; the rows it reads moved down one
+        {"night_vision","main","ps_5_0",night01,0x05D92B1568E99488ull},   // re-pinned 2026-12-09: game build 337337 removed a b1 row; the rows it reads moved down one
+        {"night_vision","main","ps_5_0",night11,0x05D92B1568E99488ull},   // re-pinned 2026-12-09: game build 337337 removed a b1 row; the rows it reads moved down one
     };
 }
 
@@ -1188,7 +1188,7 @@ static void selfTest() {
                 D3D11_SHADER_INPUT_BIND_DESC bind{};
                 ID3D11ShaderReflectionConstantBuffer* cbuffer = reflection ? reflection->GetConstantBufferByName("Turret") : nullptr;
                 D3D11_SHADER_BUFFER_DESC bufferDesc{};
-                // Signature H (the Scorpion's hologram) also reads the draw's own vertex constants at b1, GameVS: 280 registers, of which rows 277 to 279 are the camera's right, up and forward.
+                // Signature H (the Scorpion's hologram) also reads the draw's own vertex constants at b1, GameVS: 279 registers (337337), of which rows 276 to 278 are the camera's right, up and forward.
                 // Signature I reads the draw's VS b0 at GS b1 (SheetClip) and VS b1 at GS b2 (SheetCam) and keeps only the card interior.
                 const bool scene = i == stm::kSceneSignature;
                 const bool turret = SUCCEEDED(reflection ? reflection->GetResourceBindingDescByName("Turret", &bind) : E_FAIL) && bind.Type == D3D_SIT_CBUFFER &&
@@ -1213,7 +1213,7 @@ static void selfTest() {
                     ID3D11ShaderReflectionConstantBuffer* sceneBuffer = reflection ? reflection->GetConstantBufferByName("GameVS") : nullptr;
                     check(reflection && SUCCEEDED(reflection->GetResourceBindingDescByName("GameVS", &sceneBind)) && sceneBind.Type == D3D_SIT_CBUFFER && sceneBind.BindPoint == stm::kGameCbSlot &&
                           sceneBind.BindCount == 1 && sceneBuffer && SUCCEEDED(sceneBuffer->GetDesc(&sceneDesc)) && sceneDesc.Size == 16u * stm::kSceneRows,
-                          "...signature H's GameVS is the draw's vertex constants at b1, 280 registers, so rows 277 to 279 are in range");
+                          "...signature H's GameVS is the draw's vertex constants at b1, 279 registers, so rows 276 to 278 are in range");
                 }
             }
         }
@@ -1443,9 +1443,9 @@ static void selfTest() {
         static const Former former[] = {
             {"kConcourseBakeBytecode", "concourse_bake", "cs_5_0", 0xD963EA1C4994EA80ull},
             {"kConcourseVrBakeBytecode", "concourse_bake_vr", "cs_5_0", 0x6F4E122A7B402059ull},
-            {"kConcourseBackdropShowBytecode", "concourse_backdrop_show", "ps_5_0", 0x7E95E3663022402Dull},
-            {"kConcourseBackdropCaptureBytecode", "concourse_backdrop_capture", "ps_5_0", 0xED04F1FC6A66AC67ull},
-            {"kConcourseBackdropProbeBytecode", "concourse_backdrop_probe", "ps_5_0", 0x1A1F3D87F5EB8498ull},
+            {"kConcourseBackdropShowBytecode", "concourse_backdrop_show", "ps_5_0", 0x23BD57D5492C5D5Dull},
+            {"kConcourseBackdropCaptureBytecode", "concourse_backdrop_capture", "ps_5_0", 0xBAE86643B65A3A8Full},
+            {"kConcourseBackdropProbeBytecode", "concourse_backdrop_probe", "ps_5_0", 0xF3B21F7C6884ACF9ull},
             {"kConcourseWhiteBytecode", "concourse_pane_white", "ps_5_0", 0x5E83FE5AC04828D4ull},
             {"kConcourseSkyBytecode", "concourse_pane_sky", "ps_5_0", 0x0F4CC77820CE73D7ull}};
         check(table.size() == sizeof(former) / sizeof(former[0]), "the concourse shader table holds exactly the seven former compiles");

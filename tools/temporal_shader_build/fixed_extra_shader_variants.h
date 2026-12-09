@@ -31,7 +31,7 @@ static std::vector<LegacyContract> extraLegacyContracts() { return {
     {"intro rcas","main","cs_5_0",nullptr,0xCB221BA6DFFEE904ull},
     {"intro cubic","main","cs_5_0",nullptr,0x996C28B7D66A5782ull},
     {"intro deband","main","cs_5_0",nullptr,0x0517424C1670B7D5ull},
-    {"particle_vs","main","vs_5_0",nullptr,0x52A02AF08112E67Aull},
-    {"flare_vs","main","vs_5_0",nullptr,0x02E844F657945524ull},
-    {"sunglare_world_vs","main","vs_5_0",nullptr,0xB712C5CC1C17F08Eull},
+    {"particle_vs","main","vs_5_0",nullptr,0x0B2ADE16AC2E43CEull},   // re-pinned 2026-12-09: game build 337337 removed a b1 row; the rows it reads moved down one
+    {"flare_vs","main","vs_5_0",nullptr,0x3CBEA02F34F1665Dull},   // re-pinned 2026-12-09: game build 337337 removed a b1 row; the rows it reads moved down one
+    {"sunglare_world_vs","main","vs_5_0",nullptr,0xDD8DCD667E088372ull},   // re-pinned 2026-12-09: game build 337337 removed a b1 row; the rows it reads moved down one
 }; }

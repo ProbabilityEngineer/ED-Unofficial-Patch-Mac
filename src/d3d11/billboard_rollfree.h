@@ -2,7 +2,7 @@
 // transcribed (docs/billboard-root-cause-2026-10-16.md, "E1, narrow").
 //
 // THE BUG. Billboard vertex shaders span their quads on the camera basis in the 5376-byte scene constant block
-// (VS slot 1): cb1[277] right, cb1[278] up, cb1[279] forward. The cross-product forms build right and up from
+// (VS slot 1): cb1[276] right, cb1[277] up, cb1[278] forward. The cross-product forms build right and up from
 // cross([278],[279]); the direct forms add [277]*x + [278]*y to the particle. A camera basis in a headset is a
 // HEAD basis, so every such quad rolls with the head.
 //
@@ -35,7 +35,7 @@ namespace edvr {
 namespace rollfree {
 
 constexpr uint32_t kBlockBytes = 5376;
-constexpr uint32_t kPatchRow = 277;
+constexpr uint32_t kPatchRow = 276;
 constexpr uint32_t kPatchOffset = kPatchRow * 16;   // rows 277 and 278
 constexpr uint32_t kPatchBytes = 32;
 constexpr uint32_t kMaxBlocks = 4;
@@ -240,7 +240,7 @@ private:
         }
         const float* rows = reinterpret_cast<const float*>(b.shadow.bytes);
         float out[8];
-        b.basisOk = basis(rows + 277 * 4, rows + 278 * 4, rows + 279 * 4, out);
+        b.basisOk = basis(rows + 276 * 4, rows + 277 * 4, rows + 278 * 4, out);
         b.copiedSeq = b.writeSeq;
         if (!b.basisOk) return true;   // nothing to rebind; the copy is not needed this write
         ++counters.copies;

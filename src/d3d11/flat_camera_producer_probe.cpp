@@ -51,7 +51,7 @@ constexpr uintptr_t kUploadRva = 0x51B740;
 constexpr uint8_t kUploadPrologue[16] = {0x48, 0x89, 0x5C, 0x24, 0x08, 0x48, 0x89, 0x74,
                                          0x24, 0x10, 0x57, 0x48, 0x83, 0xEC, 0x50, 0x41};
 constexpr uint32_t kSceneBytes = 5376;
-constexpr uint32_t kCameraRowOffset = 270u * 16u; // 0x10E0
+constexpr uint32_t kCameraRowOffset = 269u * 16u; // 0x10D0
 constexpr size_t kRelayBytes = 44;
 constexpr uint32_t kOriginalLiteral = 36;
 constexpr uint32_t kMaxBlocks = 8, kMaxWatches = 8, kMaxHits = 8, kArmMs = 30000;

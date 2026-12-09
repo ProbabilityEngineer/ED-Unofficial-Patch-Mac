@@ -11,7 +11,7 @@
 // screen covers more than kHideOver of an eye's render pixels (the larger of the two eyes) for kHideFrames frames in a row, the HRC submit hook (+0x1A16F10,
 // the function that submits the on-foot HUD's meshes) returns 0 without calling the game's function, which is what the game's own gate does when it answers no
 // (nothing before that gate has a side effect). The HUD comes back after kShowFrames frames in a row under kShowUnder. Only the HUD meshes: the panel cursor
-// (its own quad, VS 4EF6DDB075A927FA), the screen and its prompts are other draws. Limits: terminals drawn by the F105 pair only, and only while an external
+// (its own quad, VS E262B84818F23EF6), the screen and its prompts are other draws. Limits: terminals drawn by the F105 pair only, and only while an external
 // upscaler runs (F105 marks the screen only then); with neither, the footprint is 0 and the HUD is never hidden.
 //
 // THE GAME'S HIDE COUNTERS (read and logged only). The game decides whether to submit the HUD's meshes by one virtual call on the HUD controller at

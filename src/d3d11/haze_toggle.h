@@ -8,8 +8,8 @@
 
 namespace edvr::haze {
 
-constexpr uint64_t kScatterPs = 0x41152F82C6E8BE1Full;      // fullscreen, additive, no depth test, reads only the depth (VS AFFEF018)
-constexpr uint64_t kLightConesPs = 0x2519C9050946D545ull;   // additive, depth-tested volumes around lamps, n=384 (VS 1C506222)
+constexpr uint64_t kScatterPs = 0xA06033D8A3015744ull;      // fullscreen, additive, no depth test, reads only the depth (VS AFFEF018)
+constexpr uint64_t kLightConesPs = 0xAB7D6E15743E6F8Cull;   // additive, depth-tested volumes around lamps, n=384 (VS 1C506222)
 
 // The bits the draw check reads. 0: nothing to do, and the draw pays for one load.
 constexpr uint32_t kHazeOff = 1u << 0;

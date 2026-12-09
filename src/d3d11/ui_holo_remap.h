@@ -20,30 +20,30 @@
 //    addressed sampler folding the blurred scene back on itself; no census line records the mode, so the first
 //    take logs it;
 //  - the cockpit comms panel's glass (2026-11-21, flat): finds its place on the panel's own masks (t1, t2) from
-//    SV_Position * cb1[332].zw mapped into the panel's screen rectangle. flat_ui_layer_math.h takes it into the
+//    SV_Position * cb1[331].zw mapped into the panel's screen rectangle. flat_ui_layer_math.h takes it into the
 //    layer with the panels so it dims what the layer already holds; unremapped, its mask lookups ran a third past
 //    the panel on a 3024-wide layer over the game's 2268 and most of it was discarded (the 07:42 flight);
-//  - the cockpit panels' frosted backing (2026-11-21, flat; vs 2CECEC3065EF0D4A): the dark plate behind the comms panel and
-//    the other cockpit panels' labels, which samples a 1/8-size blurred copy of the scene at SV_Position * cb1[332].zw. The
+//  - the cockpit panels' frosted backing (2026-11-21, flat; vs 0465548F9DE478A3): the dark plate behind the comms panel and
+//    the other cockpit panels' labels, which samples a 1/8-size blurred copy of the scene at SV_Position * cb1[331].zw. The
 //    same instruction and the same lookup after it as the frosted base, so the frosted base's recipe, under a kind of its
 //    own so its admission and its count are told apart in the log.
 namespace edvr::ui_holo_remap {
-inline constexpr uint64_t kVs=0x5559BD94B6852E83ull;
+inline constexpr uint64_t kVs=0x8F0406C30FE7F2DCull;
 enum class Kind : uint8_t {kHologramDepth,kFrostedBase,kPanelGlass,kPanelBacking};
 struct Program {uint64_t ps;uint32_t bytes;Kind kind;};
 inline constexpr Program kPrograms[]={
-    {0xEA02FAC2BD6C643Cull,7092,Kind::kHologramDepth},
-    {0xE95634B0F61D218Full,11428,Kind::kHologramDepth},
-    {0x0146ABCC53240479ull,2292,Kind::kFrostedBase},
-    {0x4981B99A0B30E9E2ull,2604,Kind::kPanelGlass},
-    {0xA4D03619D631B186ull,1428,Kind::kPanelBacking},
+    {0xF98A4172A82672DDull,7092,Kind::kHologramDepth},
+    {0xE6E29EE4A860F7BEull,11428,Kind::kHologramDepth},
+    {0x72B92CF7CB0182D0ull,2292,Kind::kFrostedBase},
+    {0x0DF415FBB70AF12Full,2604,Kind::kPanelGlass},
+    {0x59A23EE4E4F29063ull,1428,Kind::kPanelBacking},
 };
 inline constexpr size_t kProgramCount=sizeof(kPrograms)/sizeof(kPrograms[0]);
-inline constexpr uint64_t kFrostedPs=0x0146ABCC53240479ull;
+inline constexpr uint64_t kFrostedPs=0x72B92CF7CB0182D0ull;
 static_assert(kPrograms[2].ps==kFrostedPs,"frosted base slot");
-inline constexpr uint64_t kPanelGlassPs=0x4981B99A0B30E9E2ull;
+inline constexpr uint64_t kPanelGlassPs=0x0DF415FBB70AF12Full;
 static_assert(kPrograms[3].ps==kPanelGlassPs,"panel glass slot");
-inline constexpr uint64_t kPanelBackingPs=0xA4D03619D631B186ull;
+inline constexpr uint64_t kPanelBackingPs=0x59A23EE4E4F29063ull;
 static_assert(kPrograms[4].ps==kPanelBackingPs,"panel backing slot");
 inline int index(uint64_t ps) {
     for(size_t i=0;i<kProgramCount;++i)if(kPrograms[i].ps==ps)return static_cast<int>(i);
@@ -89,12 +89,12 @@ inline constexpr Recipe kRecipes[]={
      {0x08000036,0x001000c2,1,0x00004002,0,0,0,0,
       0x8900002d,0x800000c2,0x00155543,0x00100012,1,0x00100e46,1,0x00107e46,1},17,
      0x00100046,2,"one SV_Position ftoi","exact t1 load"},
-    // mul r0.zw, v2.xxxy, cb1[332].zzzw  then  sample_indexable r1.xyz, r0.zwzz, t0.xyzw, s1
-    {{0x08000038,0x001000c2,0,0x00101406,2,0x00208ea6,1,332},8,
+    // mul r0.zw, v2.xxxy, cb1[331].zzzw  then  sample_indexable r1.xyz, r0.zwzz, t0.xyzw, s1
+    {{0x08000038,0x001000c2,0,0x00101406,2,0x00208ea6,1,331},8,
      {0x8b000045,0x800000c2,0x00155543,0x00100072,1,0x00100ae6,0,0x00107e46,0,0x00106000,1},11,
      0x00100406,2,"one SV_Position mul","exact t0 lookup"},
-    // mul r0.xy, v1.xyxx, cb1[332].zwzz  then  mad r0.xy, r0.xyxx, l(2,2,0,0), l(-1,-1,0,0)  (to NDC, then the panel's rectangle)
-    {{0x08000038,0x00100032,0,0x00101046,1,0x00208ae6,1,332},8,
+    // mul r0.xy, v1.xyxx, cb1[331].zwzz  then  mad r0.xy, r0.xyxx, l(2,2,0,0), l(-1,-1,0,0)  (to NDC, then the panel's rectangle)
+    {{0x08000038,0x00100032,0,0x00101046,1,0x00208ae6,1,331},8,
      {0x0f000032,0x00100032,0,0x00100046,0,0x00004002,0x40000000,0x40000000,0,0,
       0x00004002,0xbf800000,0xbf800000,0,0},15,
      0x00100046,1,"one SV_Position mul","exact NDC mad"},

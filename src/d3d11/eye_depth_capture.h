@@ -25,7 +25,7 @@
 // VS reads the view-projection from registers cb1[270..273] (the clip
 // matrix's columns: clip = x*c270 + y*c271 + z*c272 + c273 for the record
 // position minus register 275, the eye origin in the record frame;
-// vs_EB5234DB6ADB491D); the 80-register window keeps them with room for a
+// vs_2778CA603B194DB9); the 80-register window keeps them with room for a
 // small layout shift. A buffer that stops short of register 275, or a pass
 // with no pool draw, keeps an explicit zero-float constants block.
 //
@@ -203,7 +203,7 @@ public:
     static constexpr uint32_t kFileVersion = 2;        // 2: register window + const_first_float
     static constexpr uint32_t kConstFirstRegister = 256;   // VS b1 float4 registers from here...
     static constexpr uint32_t kConstEndRegister = 336;     // ...to here, clamped to the buffer...
-    static constexpr uint32_t kConstNeedRegister = 276;    // ...which must reach register 275
+    static constexpr uint32_t kConstNeedRegister = 275;    // ...which must reach register 275
     static constexpr uint32_t kConstFirstByte = kConstFirstRegister * 16;
     static constexpr uint32_t kConstFirstFloat = kConstFirstByte / 4;   // the header's const_first_float
     static constexpr uint32_t kConstMaxBytes = (kConstEndRegister - kConstFirstRegister) * 16;

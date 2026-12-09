@@ -70,8 +70,8 @@ inline FlatDomainShaderProof flatDomainShaderProof(uint64_t vsHash,uint64_t psHa
     // The audited 72BDD vertex suffix is an unconditional B1[270..273]
     // forward-column clip calculation, independent of its consumer PS. Reuse
     // that existing exact-bytecode recipe; PS ownership proof remains below.
-    if(!recipes.count && vsHash==0x72BDD292154158ADull)
-        recipes=flatProjectionDrawRecipes(vsHash,0x76849D64AC657DB9ull);
+    if(!recipes.count && vsHash==0xE409CC47AB266661ull)
+        recipes=flatProjectionDrawRecipes(vsHash,0x88D0953403630544ull);
     for(unsigned i=0;i<recipes.count;++i) {
         const auto& r=recipes.requests[i];
         if(r.stage!=FlatProjectionStage::Vertex || r.patchCount!=1)continue;
@@ -155,7 +155,7 @@ inline bool flatDomainInertNoWrite(const FlatDomainShaderProof& proof,const Flat
 struct FlatDomainPhasePublication {
     uint64_t epoch=0;uint32_t generation=0;bool valid=false;
     static bool canonical(const FlatDomainShaderProof& p) {
-        return p.projection && p.projectionSlot==1 && p.projectionRow==270 &&
+        return p.projection && p.projectionSlot==1 && p.projectionRow==269 &&
             p.projectionLayout==FlatProjectionPatchLayout::ForwardColumns;
     }
     void checked(const FlatDomainShaderProof& p,uint32_t binding,uint64_t publication) {
@@ -363,7 +363,7 @@ public:
             if(found) {
                 const size_t used=std::strlen(out);
                 if(used<size)std::snprintf(out+used,size-used,"; first differing float row=%u col=%u witness=%.9g selected=%.9g",
-                    270+row,col,w.camera[row][col],camera[row][col]);
+                    269+row,col,w.camera[row][col],camera[row][col]);
             }
             return true;
         }

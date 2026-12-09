@@ -82,7 +82,7 @@ inline ModeSwitchEdge classifyModeSwitchEdge(int32_t gameMode, bool unrefilled,
 }
 
 // ---------------------------------------------------------------------------
-// The scene constant buffer the render tap reads: 5376 bytes, cb1[275] (floats
+// The scene constant buffer the render tap reads: 5376 bytes, cb1[274] (floats
 // [1100..1102]) the eye origin. On the bad frame it lands on the head pose
 // alone -- within a metre of the frame origin -- while every ordinary eye
 // origin is hundreds of metres to kilometres out in a ship's frame.

@@ -33,8 +33,8 @@ inline FlatUiTarget flatUiTargetClass(bool isBackBuffer, uint32_t w, uint32_t h,
 // the AA on, where the game's own frame dims them (the AA-off screenshots). Taken with the panels (kHolo), it lands in the layer after
 // them, in the game's order, and dims what the layer holds as it dims the scene. Only the exact pair is named; the layer's own refusals
 // still apply and leave the draw in H as before.
-constexpr uint64_t kFlatUiPanelGlassVs = 0x4BF5B83CBFE54849ull;
-constexpr uint64_t kFlatUiPanelGlassPs = 0x4981B99A0B30E9E2ull;
+constexpr uint64_t kFlatUiPanelGlassVs = 0xF5FCC5C2D8DCC06Eull;
+constexpr uint64_t kFlatUiPanelGlassPs = 0x0DF415FBB70AF12Full;
 inline bool flatUiPanelGlassPair(uint64_t vs, uint64_t ps) { return vs == kFlatUiPanelGlassVs && ps == kFlatUiPanelGlassPs; }
 
 // THE COCKPIT PANELS' FROSTED BACKING (flat only, 2026-11-21; F6's pixel history of edvr_gfx_20261121_113630, census #1 DCO 0 #1592
@@ -47,21 +47,21 @@ inline bool flatUiPanelGlassPair(uint64_t vs, uint64_t ps) { return vs == kFlatU
 // taken plate covered them (the radar's contacts hidden, the side holograms darkened). The plate stays in H, in the game's order, and is
 // issued once more into the HUD layer darken-only (ui_layer_math.h uiLayerDimBlend): what the layer holds from before it is dimmed as the
 // game dims it. That issue goes through ui_holo_remap.h's panel backing remap like a take; refused, the layer is left undimmed.
-constexpr uint64_t kFlatUiPanelBackingVs = 0x2CECEC3065EF0D4Aull;
-constexpr uint64_t kFlatUiPanelBackingPs = 0xA4D03619D631B186ull;
+constexpr uint64_t kFlatUiPanelBackingVs = 0x0465548F9DE478A3ull;
+constexpr uint64_t kFlatUiPanelBackingPs = 0x59A23EE4E4F29063ull;
 inline bool flatUiPanelBackingPair(uint64_t vs, uint64_t ps) { return vs == kFlatUiPanelBackingVs && ps == kFlatUiPanelBackingPs; }
 
 // The shared family rule, asked both ways (an HDR eye target, then the post-tonemap one) with no learned surface:
 // ui_layer_math.h's shader-pair recognitions, not a second hash table. Flat adds two pairs of its own ahead of it, the comms panel's glass and the panels' frosted backing.
 // legacyGlass: visual.cockpit_glass is legacy (the caller's one load of cockpitGlassLegacyLive); false names no canopy, so `odyssey` leaves the game's own canopy draw unnamed.
-// THE STAR GLARE STAYS IN THE SCENE (flat only, 2026-11-22). VS 94D5C556DFD6D705 with PS 912477AEF6958379 (holo_families.h's
+// THE STAR GLARE STAYS IN THE SCENE (flat only, 2026-11-22). VS 65A104DD004F56B8 with PS 912477AEF6958379 (holo_families.h's
 // kHoloContactE) is also the game's stock glare train over a star (docs/design-flat-temporal-aa-2026-09-23.md, "the stock glare train").
 // Taken with the hologram family (2026-11-21), the glare was tonemapped alone in the HUD layer and added over the already tonemapped sun:
 // F6's pixel history at the sun (edvr_gfx_20261122_011826, 01:25:39 AA on, 01:25:47 AA off, MetalFX, SS 0.85): the scene before the
 // tone the same both ways (3.28 red), the screen 2.93 with the AA on against 1.63 off, the game's own (the glare added to the scene
 // before the tone, 3.28 -> 3.81, and compressed with it). A VS/PS hash cannot tell the glare from the radar's use of the pair (the
 // corona family's case, R2 in holo_families.h), so flat names neither: the pair is drawn into H in the game's order, as before 2026-11-21.
-constexpr uint64_t kFlatUiGlareVs = 0x94D5C556DFD6D705ull;
+constexpr uint64_t kFlatUiGlareVs = 0x65A104DD004F56B8ull;
 constexpr uint64_t kFlatUiGlarePs = 0x912477AEF6958379ull;
 inline bool flatUiGlarePair(uint64_t vs, uint64_t ps) { return vs == kFlatUiGlareVs && ps == kFlatUiGlarePs; }
 
@@ -345,12 +345,12 @@ struct FlatUiMapAaTally {
 // draw. Neither is asked unless its own half of the shared layer is live (flatUiFamilyLive), so fix.ui_quality off leaves the weapons taken and the HUD alone.
 //
 // THE HOLOGRAMS, taken in part (the one rule; flatUiFamilyOf names the family only for the pairs it takes). The target sphere (the orrery and the
-// target-ship hologram: VS 5559BD94B6852E83 with PS EA02FAC2BD6C643C or E95634B0F61D218F) is taken whole: both its pairs carry camera rows with exactly the frame's phase
+// target-ship hologram: VS 8F0406C30FE7F2DC with PS F98A4172A82672DD or E6E29EE4A860F7BE) is taken whole: both its pairs carry camera rows with exactly the frame's phase
 // (2026-11-20 observation, 30 s in the cockpit: 1800 draws a pair, every one the phase, none zero or other). Left in the scene it writes no depth and no motion slot, so its
 // pixels take deep space's camera motion and smear when the ship turns. The take also needs the screen-depth remap (ui_holo_remap.h, admitted by the shared layer's begin step
 // from the DXBC captured at creation); a draw it cannot admit is refused to stock there, never taken unremapped.
 // The radar's pairs (DF3503CD, 5453D19B, A2C2D551, 9B34C331, 9611A454, B932058F, the icon core F8D8A92E) stay in the game's frame: they carry no camera rows on any draw, so their
-// jitter cannot be read (2026-10-09 13:51 flight, the loading screen's ghost: one pair of a hologram taken and six left split one picture). The frosted base 0146ABCC53240479
+// jitter cannot be read (2026-10-09 13:51 flight, the loading screen's ghost: one pair of a hologram taken and six left split one picture). The frosted base 72B92CF7CB0182D0
 // is no part of the hologram: it is drawn with the station menu's base VS (C4B4B334), never with the sphere's, and no family names it.
 inline bool flatUiLayerTakesFamily(UiLayerFamily f) {
     return f == UiLayerFamily::kHolo || f == UiLayerFamily::kFlightHud || f == UiLayerFamily::kSprite || f == UiLayerFamily::kHoloGeneric ||

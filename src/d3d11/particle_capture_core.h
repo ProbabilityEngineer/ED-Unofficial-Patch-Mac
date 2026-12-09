@@ -23,8 +23,8 @@ namespace particlecap {
 
 constexpr uint32_t kMaxShadow = 8192;      // the largest block this ever accepts
 constexpr uint32_t kMinBlock = 64;         // the smallest
-constexpr uint32_t kFirstRow = 270;
-constexpr uint32_t kLastRow = 279;         // inclusive
+constexpr uint32_t kFirstRow = 269;
+constexpr uint32_t kLastRow = 278;         // inclusive
 constexpr uint32_t kRangeBegin = kFirstRow * 16;
 constexpr uint32_t kRangeEnd = (kLastRow + 1) * 16;
 constexpr uint32_t kRangeBytes = kRangeEnd - kRangeBegin;

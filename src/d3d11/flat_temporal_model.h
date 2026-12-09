@@ -60,7 +60,7 @@ inline bool flatFreezeCbExemplar(FlatCbExemplar& out, const void* resource,
 
 // Engine scene constants rows 270..275 are outside the 4 KiB general CB
 // exemplar. This 96-byte slice is copied from a complete observed CPU write.
-constexpr uint32_t kFlatCameraOffset = 270u * 16u;
+constexpr uint32_t kFlatCameraOffset = 269u * 16u;
 constexpr uint32_t kFlatCameraBytes = 6u * 16u;
 inline bool flatCaptureCameraRows(unsigned char (&out)[kFlatCameraBytes],
                                   const void* source, uint32_t width) {

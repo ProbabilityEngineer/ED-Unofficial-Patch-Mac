@@ -101,8 +101,8 @@ uint64_t g_writes = 0, g_tinted = 0;
 // (the ring at Taygeta, an atmospheric planet at 4000 Ls); a write is re-tinted only where a light's colour (byte 0 of each 48 bytes) has
 // the colour of the game's light at the last sun write.
 constexpr uint64_t kLightReaderPs[] = {
-    0x15D1067AC3DBE44Cull, 0x4E4FF61E8A08FC7Eull, 0x6B8C26FAC5558C6Cull, 0x702C3974A260DE14ull, 0x80D2471DFF02654Full,
-    0x8717694A527EC745ull, 0x9343961582C81D86ull, 0xD0B9213C1F248335ull, 0xED91F94EC94FA5C2ull,
+    0xA91C324D5784AC30ull, 0x17D38FAC3280DC85ull, 0x04E1EB5F97868490ull, 0x1B17001A2C27BEBFull, 0xEFFF5BBE7F472CECull,
+    0x4E79695C65405FF5ull, 0x24D928ED0EFD8B1Aull, 0x5DFD210DE37D3310ull, 0x159BB11A8C0FBC9Bull,
 };
 constexpr unsigned kLightStride = 48, kLightMaxBytes = 1024, kLightLookupsPerFrame = 8;
 struct LightBuffer { ComPtr<ID3D11Buffer> buffer; uint32_t bytes = 0; void* mapped = nullptr; uint64_t lastUse = 0; uint64_t ps = 0; };
@@ -433,15 +433,15 @@ namespace {
 // since 2026-12-02 (in flight only until then, from where the probe was run): on foot at an asteroid-field outpost the asteroids took
 // the star's colour through the concourse windows and the dust did not. The row is checked against the game's light colour on every
 // draw (within 2%), so a b1 whose row 293 is something else is left as the game's and counted.
-constexpr uint64_t kHazeVolumeVs = 0x203DF51758AADC4Dull, kHazeVolumePs = 0xEEAAC839A9F09448ull;
-constexpr uint64_t kHazeRibbonVs = 0xB12F7A618E1BDE98ull, kHazeRibbonPs = 0x42AC0CACC9CDF72Bull;
+constexpr uint64_t kHazeVolumeVs = 0xB83C108DD3EECC4Bull, kHazeVolumePs = 0xEEAAC839A9F09448ull;
+constexpr uint64_t kHazeRibbonVs = 0x2943865EDBA6E60Dull, kHazeRibbonPs = 0xD3DFF7ED9AD76FB3ull;
 // The asteroid-field dust (2026-12-02): a ray-marched volume, seen through the windows of an asteroid-field outpost. Found by hiding
 // shaders by halves at the window (ps alone hidden, the dust went), and its light by making each row of the game's light colour in its
 // constant buffers red in turn: PS b1 row 293 turned it red (VS b1 26, 159, 293 and PS b1 26, 159 did nothing). The same row as the ring's.
-// Its second pass, the same vertex shader with ps 87EF79B19297B8C4, draws a fine layer over it (crazing, grey against the tinted dust until
+// Its second pass, the same vertex shader with ps 447F4426B84FDA59, draws a fine layer over it (crazing, grey against the tinted dust until
 // it was tinted too): found the same way, hidden together with the volume and then by its PS b1 row 293 made red.
-constexpr uint64_t kHazeFieldVs = 0x4AEC439CEC7FFDCEull, kHazeFieldPs = 0x94106BE6A6ADBF21ull, kHazeFieldLayerPs = 0x87EF79B19297B8C4ull;
-constexpr unsigned kHazeRow = 293;
+constexpr uint64_t kHazeFieldVs = 0x41237E1DB6480A4Aull, kHazeFieldPs = 0x94106BE6A6ADBF21ull, kHazeFieldLayerPs = 0x447F4426B84FDA59ull;
+constexpr unsigned kHazeRow = 292;
 bool g_inFlight = false;
 uint64_t g_hazeBound = 0, g_hazeSkipped = 0, g_hazeRefused = 0;
 ComPtr<ID3D11Buffer> g_hazeB1, g_hazeCopy;          // the game's b1 (watched), and the copy bound for the dust
