@@ -12,6 +12,8 @@ A link in a document here that leads nowhere points to one of those.
 
 ## Start here
 
+- [introduction.md](introduction.md): how the code fits together, and what
+  it expects of DXMT. Read first if you are working on the code.
 - [fixes.md](fixes.md): every fix and feature, with its setting (its VR parts
   do not apply here).
 - [settings-menu.md](settings-menu.md): the F8 menu.
