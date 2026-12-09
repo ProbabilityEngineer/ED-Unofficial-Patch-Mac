@@ -20,6 +20,7 @@
 #include "../common/default_flat_ini.h"
 #include "../common/fps_overlay_mode.h"
 #include "../common/runtime_profile.h"
+#include "../common/terrain_checkerboard_notice.h"   // tcn:: (the VR status hint below; goes with the profile fold)
 #include "../common/frame_flag.h"
 #include "../common/guard.h"
 #include "../common/hotkey.h"
@@ -64,13 +65,11 @@
 #include "menu_restart.h"
 #include "native_menu.h"
 #include "native_render_labels.h"
-#include "vr_runtime.h"
 #include "menu_schema.h"
 #include "perf_monitor.h"
 #include "sharpen_pass.h"
 #include "star_glow_bloom_reader.h"   // Elite's Bloom option, read for the Star glow row's hint (when a menu opens or the setting changes, never per frame)
 #include "temporal_pass.h"
-#include "terrain_checkerboard.h"   // Elite's terrain checkerboard rendering in VR: the worker's tick and the word it publishes
 #include "ui_layer_math.h"  // uiQualityParse: the HUD Anti-Aliasing row dims while fix.ui_quality is off (or the anti-aliasing is), UI quality read as the layer reads it
 #include "flat_ui_layer.h"   // flatUiLayerHudToneMergedRecently: the HUD Anti-Aliasing row's hint at SS >= 1.0
 #include "ui_layer_hud_aa.h"  // hudAaParse/hudAaWord: the HUD Anti-Aliasing row shows and steps off | light | sharp
@@ -285,9 +284,6 @@ struct State {
     // Elite's Supersampling below 1.0 in VR (vr_supersample_notice.h, design section 83): the headset toast is said once a
     // session, the Status line and the settings pages' note whenever vScreen has measured it. Never in a flat session.
     bool        vrSupersamplingToasted = false;
-    // Elite's terrain checkerboard rendering in VR (terrain_checkerboard_notice.h, design section 84): the published version that
-    // last toasted, 0 for never. The toast is said once per RAISE of the option, so it follows the file and can be said again.
-    uint32_t    terrainCheckerboardToasted = 0;
     // Parallel projection left on for a canted Pimax (parallel_projection_notice.h, docs/canted-projection.md): decided once a menu session,
     // at the first tick that holds the eye poses and the headset's names. The notice is the toast (said then) and the Status page's hint.
     // The latch belongs to the session nativeMenuSessionId names, so a close or a new session starts it again.
@@ -3179,12 +3175,12 @@ void buildContent(MenuContent& c) {
             // 500 ms). The supersampling answer is the one the line above just asked: vrss::below of the sizes it filled in, which
             // stay zero when it said no. This one is a live predicate on an atomic the worker publishes (VR profile only), so the hint
             // ends when the option is turned off in the game. No line of its own, for the reason above.
-            if (tcn::pickStatusHint(vrss::below(rw, rh, ew, eh), terrainCheckerboardOn(), s.tickMs) == tcn::Hint::Checkerboard)
+            if (tcn::pickStatusHint(vrss::below(rw, rh, ew, eh), false, s.tickMs) == tcn::Hint::Checkerboard)
                 tcn::formatStatusHint(c.hint, sizeof(c.hint));
             // Parallel projection left on for a canted Pimax (parallel_projection_notice.h) shares the same slot: alone when neither of the
             // two above applies, otherwise every third 6 s turn, so none of the three is hidden. Decided once a session (the tick above).
             if (s.parallelProjection.notice &&
-                ppn::statusHintTurn(vrss::below(rw, rh, ew, eh) || terrainCheckerboardOn(), s.tickMs, tcn::kHintAlternateMs))
+                ppn::statusHintTurn(vrss::below(rw, rh, ew, eh) || false, s.tickMs, tcn::kHintAlternateMs))
                 ppn::formatStatusHint(c.hint, sizeof(c.hint));
         }
         fillToSettingsHeight(c);
@@ -5426,7 +5422,6 @@ void openMenu(uint64_t now) {
                                 "hooked the compositor, so there is no door to draw the panel "
                                 "at. The menu stays closed and the keyboard stays the game's. "
                                 "See the runtime diagnosis in this log.");
-                vrRuntimeExplainOnce();
             }
             return;
         }
@@ -6236,28 +6231,6 @@ void menuTick(ID3D11Device* dev) {
                 }
             }
 
-            // Elite's terrain checkerboard rendering (terrain_checkerboard_notice.h, design section 84), VR only like the rest of this
-            // placement. The tick starts the reader on its own thread at the first VR frame boundary, once; everything after that loads the
-            // word it publishes and never a file. A toast once per RAISE of the option: toastOnRaise sets the latch (the published
-            // version) before the toasts test, so turning the option off and on again says it again and an option that stays on says it
-            // once. Gated on menu.toasts like every toast and logged either way; the open menu has it as the Status page's hint, a live
-            // predicate that ends when the option does.
-            terrainCheckerboardTick();
-            {
-                tcn::State cbState = tcn::State::Unknown;
-                uint32_t cbVersion = 0;
-                terrainCheckerboardPublished(&cbState, &cbVersion);
-                if (tcn::toastOnRaise(&s.terrainCheckerboardToasted, cbState, cbVersion)) {
-                    char terrainToast[96];
-                    char terrainNote[400];
-                    tcn::formatToast(terrainToast, sizeof(terrainToast));
-                    if (s.toasts) s.toastQueue.push_back(terrainToast);
-                    tcn::formatQueuedLog(terrainNote, sizeof(terrainNote), s.toasts, terrainToast);
-                    Log::get().note("%s", terrainNote);
-                    s.contentDirty = true;
-                }
-            }
-
             // Parallel projection left on for a canted Pimax (parallel_projection_notice.h, docs/canted-projection.md), VR only like the rest of
             // this placement. Decided once a menu session (ppn::SessionLatch), from the first tick that holds the eye poses the native menu was given
             // and the headset's names: ppn::decide, the same call the openxr half logs from. A close or a new session starts the decision again,
@@ -6804,8 +6777,6 @@ void menuShutdown() {
     stopWriter();
     menuPanelShutdown();
     perfMonitorShutdown();
-    // The terrain checkerboard reader's stop flag and wake event (it only reads, so nothing about it needs to run at process exit).
-    terrainCheckerboardShutdown();
 }
 
 }  // namespace edvr

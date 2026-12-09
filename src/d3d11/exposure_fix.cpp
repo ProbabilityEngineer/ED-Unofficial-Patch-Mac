@@ -26,7 +26,7 @@
 #include "flat_runtime.h"
 #include "flat_temporal.h"  // flat discovery and capture-only dispatch forwarding
 #include "object_probe.h"   // objectProbeNoteDispatch: the skin ledger's view of the palette chain (armed eye runs only)
-#include "vr_world_route.h"  // g_vrWorldInternal: the VR world route's own dispatches pass straight through
+#include "internal_call_scope.h"
 #include "../common/runtime_profile.h"
 #include "gpu_frame_timing.h"
                           // writers through THIS module's Dispatch hook,
@@ -656,7 +656,7 @@ void STDMETHODCALLTYPE hookedClearState(ID3D11DeviceContext* self) {
     // The VR world route's resolver isolates the context (SwapDeviceContextState, ClearState) around its own work: the game's
     // bindings are not forgotten by that (vscreen's hook on this slot steps aside for the same scope, and this one must not
     // run first and wipe the shadow).
-    if (g_vrWorldInternal) { g_state->realClearState(self); return; }
+    if (g_internalCall) { g_state->realClearState(self); return; }
     if (foreignContext(self)) {
         g_state->realClearState(self);
         return;
@@ -705,7 +705,7 @@ void STDMETHODCALLTYPE hookedDispatchIndirect(ID3D11DeviceContext* self,
         g_state->realDispatchIndirect(self, args, off);
         return;
     }
-    if (g_vrWorldInternal) { g_state->realDispatchIndirect(self, args, off); return; }   // the world route's own (vr_world_route.h)
+    if (g_internalCall) { g_state->realDispatchIndirect(self, args, off); return; }   // ED-UP's own (internal_call_scope.h)
     gpuFrameCommandIfLive(self);
     State* s = g_state;
     if (drawCensusArmed()) {
@@ -739,11 +739,10 @@ void STDMETHODCALLTYPE hookedDispatch(ID3D11DeviceContext* self, UINT x, UINT y,
         g_state->realDispatch(self, x, y, z);
         return;
     }
-    if (g_vrWorldInternal) { g_state->realDispatch(self, x, y, z); return; }   // the world route's own: not the game's exposure pass
+    if (g_internalCall) { g_state->realDispatch(self, x, y, z); return; }   // ED-UP's own: not the game's exposure pass
     gpuFrameCommandIfLive(self);
     State* s = g_state;
     ++s->thunkHits[kHitDispatch];
-    if (g_vrWorldWatchWrites && !foreignContext(self)) vrWorldRouteNoteDispatch();   // a UAV write into H after the resolve is the latch's
     if (foreignContext(self)) {
         // Recorded, then passed straight through. Deferred contexts reach
         // this thunk (in-place patching hooks the class), and until round

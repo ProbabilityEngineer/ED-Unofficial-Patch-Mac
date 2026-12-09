@@ -91,7 +91,6 @@ extern bool g_uiLayerIssueBlocked;
 extern bool g_uiLayerCrispOn;
 extern bool g_uiLayerCrispPending;
 extern bool g_uiLayerHudGlowPending;
-extern bool g_uiLayerWorldReissue;
 extern bool g_uiLayerMapsOn;
 extern uint64_t g_uiLayerGateFrame;
 extern uint64_t g_uiLayerNamedAt;
@@ -269,51 +268,11 @@ bool uiLayerHudToneStep();
 //
 // The on-foot world-screen gate the layer computes at its frame boundary (the journal's on-foot reading or the
 // screen's own busy depth: the 2D screen shows the world). The gate only runs while the layer is live, so the
-// answer is stale otherwise -- read uiLayerLiveForWorldRoute beside it. Render thread.
+// answer is stale otherwise. Render thread.
 bool uiLayerWorldScreenHeld();
-// The layer is live and has not stood down: exactly the condition under which the gate above is computed
-// (fix.ui_quality on, a temporal mode on, the jitter switches as shipped, not stood down). A route must not run
-// with the layer off. uiLayerNotLiveReason is the one line saying why not, nullptr when it is live.
-bool uiLayerLiveForWorldRoute();
+// uiLayerNotLiveReason is the one line saying why the layer is not live, nullptr when it is.
 const char* uiLayerNotLiveReason();
 
-// One load, for vscreen.cpp's draw path: the 2D screen composite just decided is the route's to RE-ISSUE. Set by
-// uiLayerDecide (which then returns false: the draw is not taken), cleared by the re-issue, by
-// uiLayerWorldReissueAbandon and at the frame boundary. While it is set the tail of the game's draw skips the
-// per-eye screen-motion reissues the layer will make unnecessary (the recognition still runs).
-inline bool uiLayerWorldReissuePending() { return detail::g_uiLayerWorldReissue; }
-// Right after the game's own issue of that draw: bind the eye's layer (cleared at the first draw of the frame as
-// ever), the viewport and scissor through the map with the jitter cancelled, the opaque blend conversion, no depth
-// target, the mipped screen at PS slot 0 and a trilinear sampler at PS slot 0 -- every other binding stays the
-// game's. False with the game's state untouched on any refusal (counted by reason; the first eight distinct
-// reasons are logged once each), and the eye route then serves the eye. The caller issues the game's draw
-// once more between Begin and End, exactly as the crisp tonemap re-issue does. All of it runs under
-// VrWorldInternalScope, so vscreen's hooks step aside.
-bool uiLayerWorldReissueBegin(ID3D11DeviceContext* ctx);
-// Puts every binding Begin changed back and, when the re-issue landed, tells the route which eye it took
-// (vrWorldRouteNoteEyeTaken). Safe without a Begin. landed false (the curved screen's strip draw faulted after Begin: panel_curve.h
-// panelCurveReissue returned false): the bindings go back, the eye is NOT taken, and the refusal is counted as a fault -- the eye
-// route serves the eye. Every other caller issues a draw that cannot fail this way and passes nothing.
-void uiLayerWorldReissueEnd(ID3D11DeviceContext* ctx, bool landed = true);
-// The decided draw went no further (the game's draw was swallowed or never issued): forget the pending re-issue.
-void uiLayerWorldReissueAbandon();
-// The door's preflight, from treat() before it commits an eye to layer-only: would the composite certainly run
-// over `frame` (the black frame the door is about to hand on) for this eye and sequence? 0 when it would; else a
-// ui_layer_math.h UiWorldDoorGap as an int, and the door leaves the eye to the eye route in the same call.
-int uiLayerWorldDoorGap(uint64_t sequence, uint32_t eye, ID3D11Texture2D* frame);
-// The route's counters for the current 30 s window (the same numbers the gates and the route's lines print), so a
-// rig or the route's own census can read them: the 2D screen draws asked of the decision and what became of them
-// (screenDecided indexes ui_layer_math.h's UiLayerDecision; a draw the route's mode let through is NOT in
-// [kRedirect] -- it is `reissued` once the re-issue ran), the draws the game left in an eye image after its screen
-// was re-issued (lost while the route owns that eye), and the route's own refusals (refused indexes UiWorldRefuse).
-struct UiLayerWorldStats {
-    uint64_t screenAsked = 0;
-    uint64_t screenDecided[24] = {};   // 24 wide: the orbit lines' and the bars' two decisions (2026-10-07) took the enum past 16
-    uint64_t reissued = 0;
-    uint64_t lostDraws = 0;
-    uint64_t refused[16] = {};
-};
-UiLayerWorldStats uiLayerWorldStats();
 
 // ---- the on-foot maps gate (ui_maps_math.h; docs/design-world-camera-motion-2026-09-30.md) ----
 //
@@ -343,8 +302,8 @@ inline bool uiLayerLastFrameNamed() { return detail::g_uiLayerGateFrame != 0 && 
 // vscreen.cpp, at a 2D screen composite the layer took while the maps gate is on: screen motion's recognition of that composite
 // matched (it is what keeps naming the world's source for the next frames; a take swallows the per-eye call that used to run it).
 void uiLayerMapsNoteRecognised();
-// The door runs layer-only for this eye in this sequence: the layer holds the eye's WHOLE picture. Either the VR world route's
-// re-issued world (vrWorldRouteDoorLayerOnly) or, with the maps gate on, a 2D screen the layer TOOK in this sequence while
+// The door runs layer-only for this eye in this sequence: the layer holds the eye's WHOLE picture. With the maps gate on, a
+// 2D screen the layer TOOK in this sequence while
 // nothing else was drawn into an eye-sized target (ui_maps_math.h uiMapsDoor). Asked by the temporal door and again by the
 // sharpen door for the same eye and sequence, with the same answer.
 bool uiLayerDoorLayerOnly(uint32_t eye, uint64_t sequence);

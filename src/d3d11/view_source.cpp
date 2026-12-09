@@ -29,10 +29,9 @@ bool readMem(void* dst, uintptr_t src, size_t n) noexcept {
     }
 }
 
-// The on-foot test the vscreen footprint uses (vscreen.cpp, the frame boundary): the world route's screen flag while the route is live,
-// else the journal's on-foot state.
+// On foot: the UI layer's world-screen gate while the layer is live (fix.ui_quality), else the journal's on-foot state.
 bool onFootNow() noexcept {
-    return uiLayerLiveForWorldRoute() ? uiLayerWorldScreenHeld() : (journalOnFootKnown() && journalOnFoot());
+    return uiLayerQualityLive() ? uiLayerWorldScreenHeld() : (journalOnFootKnown() && journalOnFoot());
 }
 
 float distance3(const float a[3], const float b[3]) noexcept {

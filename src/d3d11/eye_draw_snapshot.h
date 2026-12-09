@@ -16,7 +16,7 @@
 #include <utility>
 #include <map>
 #include <mutex>
-#include "vr_world_route.h" // VrWorldInternalScope keeps helper dispatches out of the game's census/hooks
+#include "internal_call_scope.h"
 #include "../common/dump_file.h"   // drawstate_/candidates_/menu_ .bin go out as .z
 #include <cstring>
 #include "holo_material.h"
@@ -1461,7 +1461,7 @@ private:
         Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> oldSrv;Microsoft::WRL::ComPtr<ID3D11UnorderedAccessView> oldUav;
         ctx->CSGetShader(&oldShader,classes,&classCount);ctx->CSGetShaderResources(0,1,&oldSrv);ctx->CSGetUnorderedAccessViews(0,1,&oldUav);
         {
-            VrWorldInternalScope internal;
+            InternalCallScope internal;
             ID3D11ShaderResourceView* input=source;ID3D11UnorderedAccessView* output=uav.Get();UINT initialCount=UINT_MAX;
             ctx->CSSetShaderResources(0,1,&input);ctx->CSSetUnorderedAccessViews(0,1,&output,&initialCount);
             ctx->CSSetShader(kernel.shader.Get(),nullptr,0);ctx->Dispatch(48,48,1);

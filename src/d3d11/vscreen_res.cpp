@@ -15,7 +15,6 @@
 #include "../common/vscreen_auto_state.h"
 #include "../common/vscreen_fit.h"
 #include "ui_layer_math.h"
-#include "vr_runtime.h"
 
 namespace edvr {
 namespace {
@@ -383,13 +382,7 @@ vscreenfit::RouteFacts routeFactsFromConfig(Config& cfg) {
     const bool jitterAsShipped = true;
     f.layerWhy = uiLayerNotLiveReasonFor(target, temporal, jitterAsShipped, /*stoodDown=*/false);
 
-    switch (vrRuntime()) {
-        case VrRuntime::NativeOpenXR:   f.runtime = vscreenfit::RuntimeKind::EdvrOpenXr; break;
-        case VrRuntime::OculusNative:   f.runtime = vscreenfit::RuntimeKind::OculusNative; break;
-        case VrRuntime::ForeignOpenvr:  f.runtime = vscreenfit::RuntimeKind::ForeignOpenvr; break;
-        case VrRuntime::NoneLoaded:
-        default:                        f.runtime = vscreenfit::RuntimeKind::NotLoadedYet; break;
-    }
+    f.runtime = vscreenfit::RuntimeKind::NotLoadedYet;   // no VR runtime is ever loaded
     return f;
 }
 

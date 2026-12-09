@@ -38,7 +38,6 @@ extern "C" IMAGE_DOS_HEADER __ImageBase;
 #include "../common/seat_context.h"   // seatContextPublish: the seat memory's word for the runtime
 #include "../common/guard.h"
 #include "../common/hotkey.h"
-#include "fss_res.h"
 #include "journal_watch.h"
 #include "flat_stationary_camera_capture.h"  // mapCameraFrame (the VR map camera's publisher)
 #include "optimized_station.h"   // fix.optimized_stations: the sealed-hangar station (install, the frame tick, the store and the sun skip)
@@ -95,14 +94,12 @@ extern "C" IMAGE_DOS_HEADER __ImageBase;
 #include "light_grid_cache_hook.h"   // lightGridCacheInstall at startup, lightGridCachePoll once a second, lightGridCacheNoteFrame per Present: the fragment-culling grid cache (both profiles)
 #include "stream_boost.h"            // streamBoostInstall at startup, streamBoostNoteFrame per Present, streamBoostPoll once a second: system-adaptive asset streaming boost (both profiles)
 #include "vehicle_rig.h"   // vehicleRigInstall at startup, vehicleRigPoll once a second (the vehicle frame's rigs, issue 186)
-#include "terrain_cull_cover_hook.h"   // terrainCullCoverInstall at startup, terrainCullCoverPoll once a second: the terrain cull frustum cover (VR)
 #include "carrier_door_occlusion_hook.h"   // carrierDoorOcclusionInstall at startup, carrierDoorOcclusionPoll once a second: Fleet Carrier bulkhead doorway occlusion exemption (both profiles, issue #343)
 #include "cross_profile_cost.h"   // the flat hooks' and the creation captures' cost while VR is active (log only)
 #include "frame_ticks.h"     // g_frameTicks: what the Present hook's own work cost, by name
 #include "boundary_tick.h"   // one fault budget per frame-boundary tick
 #include "vscreen.h"
 #include "glitch_frame.h"
-#include "transition_flash_eye_base.h"
 #include "vscreen_res.h"
 #include "celestial_motion.h"
 #include "desktop_vsync.h"  // in VR Elite's Present goes out with sync interval 0: the headset paces the frame, not the monitor
@@ -848,36 +845,7 @@ HRESULT STDMETHODCALLTYPE createTexture2DForwarded(ID3D11Device* self,
                                                    const D3D11_TEXTURE2D_DESC* desc,
                                                    const D3D11_SUBRESOURCE_DATA* init,
                                                    ID3D11Texture2D** out) {
-    if (self != g_state->device || !desc || !fssResWantsCreates()) {
-        return g_state->realCreateTexture2D(self, desc, init, out);
-    }
-    D3D11_TEXTURE2D_DESC d = *desc;
-    bool inflated = false;
-    float scale = 1.0f;
-    guardedBudget(g_createBudget, [&] {
-        inflated = fssResMaybeInflate(&d, init != nullptr, &scale);
-    });
-    if (!inflated) {
-        return g_state->realCreateTexture2D(self, desc, init, out);
-    }
-    const HRESULT hr = g_state->realCreateTexture2D(self, &d, init, out);
-    if (FAILED(hr)) {
-        // The inflated create failed -- out of memory is the realistic way.
-        // The game must still get its texture: fall back to the size it
-        // asked for, untracked, exactly as if the fix were off.
-        return g_state->realCreateTexture2D(self, desc, init, out);
-    }
-    if (out && *out) {
-        guardedBudget(g_createBudget, [&] {
-            // The exact scale comes from the match call above and is passed
-            // straight through rather than stashed in the module between the
-            // two calls: this hook runs on the game's streaming threads, and
-            // a pending value would be a race that mis-attributes one
-            // create's result to another's.
-            fssResNoteCreated(*out, desc->Width, desc->Height, d.Width, d.Height, scale);
-        });
-    }
-    return hr;
+    return g_state->realCreateTexture2D(self, desc, init, out);
 }
 
 // The same refusal line the other six creates get. Separate from the body
@@ -1353,13 +1321,8 @@ void configureDiagnosticHotkeys();   // defined beside ensureState
 void dumpCameraHistory(const char* trigger) {
     Log::get().note(
         "camera history dump (%s): the temporal pass's recent camera submissions follow, one TEMP "
-        "line per eye call and a TCAM line with the camera rows it saw. The transition flash fix is %s. "
-        "Every frame it holds is logged as 'transition flash: frame N held'; no such line near the "
-        "moment you reacted to means it did not hold one.",
-        trigger,
-        transitionFlashEyeBaseArmed()
-            ? "armed"
-            : "NOT armed (the log says why near its start), so it holds no frame");
+        "line per eye call and a TCAM line with the camera rows it saw.",
+        trigger);
     temporalPassDumpHistory(trigger);
 }
 
@@ -1784,8 +1747,6 @@ void presentFrameBoundary() {
             streamBoostPoll();
             // The vehicle rig's 30 s health line (issue 186).
             vehicleRigPoll(stampMs());
-            // The terrain cull cover's ten-minute heartbeat (written while its hook is live, zero counts included).
-            terrainCullCoverPoll(stampMs());
             // The Fleet Carrier bulkhead doorway occlusion exemption (activates on foot aboard a Fleet Carrier, ten-minute heartbeat while active).
             carrierDoorOcclusionPoll(stampMs());
             // The three diagnostic keys follow the file too (the menu's Hotkeys page).
@@ -2887,9 +2848,6 @@ void hookDevice(ID3D11Device* device) {
                          reinterpret_cast<void**>(&s.realCheckFormatSupport));
     s.deviceHook.replace(kDevSlotCheckFeatureSupport, &hookedCheckFeatureSupport,
                          reinterpret_cast<void**>(&s.realCheckFeatureSupport));
-    // Before the first create can arrive: the FSS resolution fix's flag is
-    // read here for install and on vScreen's reload path for live flips.
-    fssResConfigure(sentinelCfg);
     if (!s.deviceHook.commit()) {
         s.deviceHook.uninstall();
         // Nothing was patched, so there is nothing to be protecting against.
@@ -3092,9 +3050,6 @@ void hookDevice(ID3D11Device* device) {
             streamBoostInstall();
             // The vehicle rig (vehicle_rig.cpp, issue 186): a hook on the camera's SetTarget that reads the player vehicle's rigs and supplies the flat profile's vehicle frame, both profiles; no key. A build that is not 337337 is one log line.
             vehicleRigInstall();
-            // The terrain cull cover (terrain_cull_cover_hook.cpp; docs/terrain-culling.md): a CodeHook on the game's cull-plane builder, always on for a scope with VR (the flat
-            // profile passes through per call). A build that is not 337337 is scanned for the call site; anything short of one match is one log line and nothing patched.
-            terrainCullCoverInstall(!runtimeScopeIncludesVr());
             // Fleet Carrier bulkhead doorway occlusion exemption (carrier_door_occlusion_hook.cpp, issue #343): CodeHooks on TestBox and TestSphere, idle until on foot aboard a Fleet Carrier in either VR or flat.
             carrierDoorOcclusionInstall();
             // The optimized station (optimized_station.cpp): reads fix.optimized_stations; its hooks attach while it is on (VR by default; flat off).
@@ -3464,7 +3419,6 @@ void shutdownDeviceHooks() {
     vertexResyncShutdown();  // the vertex-buffer resync's session line (the hook itself stays; the game's process exit says the line through Log::setExitLine)
     streamBoostShutdown();
     shutdownGlitchFrameFix();
-    transitionFlashEyeBaseShutdown();
     shutdownVScreenFixes();
     shutdownExposureFix();
     // The swap-only or live-only probe's bare table, if that was what ran

@@ -26,13 +26,12 @@ struct DrawPathInputs {
     bool aaOff;               // VR's fix.temporal_aa reads off (vscreen's config refresh)
     bool gateWanted;          // draw_gate.h: some subscriber may act on a draw this frame
     bool engineVelocityLive;  // engine-record velocity is open (engineVelocityLiveNow)
-    bool vrWorld;             // the VR world route is armed (g_vrWorldWants)
     bool claimed;             // the verdict is not kNone: a fix claims this draw
 };
 
 // True when the draw takes the fast path: no verdict scopes, no engine velocity call, the game's draw issued directly.
 inline bool drawFastPathTaken(const DrawPathInputs& in) {
-    return !in.claimed && in.aaOff && !in.gateWanted && !in.engineVelocityLive && !in.vrWorld;
+    return !in.claimed && in.aaOff && !in.gateWanted && !in.engineVelocityLive;
 }
 
 // True when the VsSrv33 and Blend bind records are skipped. Their only reader is engine velocity, which is closed

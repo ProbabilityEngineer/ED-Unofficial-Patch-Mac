@@ -10,7 +10,6 @@
 #include "blend_probe.h"      // TEMPORARY blend probe (hotkey.blend_probe): one relaxed load per eye draw unarmed
 #include "concourse_pane.h"   // TEMPORARY concourse panes (diag.concourse_pane_mode): one relaxed load per real draw while nothing is armed
 #include "../common/d3d11_gpu_command_slots.h"
-#include "vr_runtime.h"
 
 #include <windows.h>
 
@@ -56,7 +55,6 @@
 #include "fss_panel.h"
 #include "fss_panel_rect.h"
 #include "fss_reveal.h"
-#include "fss_res.h"
 #include "depth_probe.h"      // Phase 0 item 3: which depth target the eye draws use, and how it reads
 #include "sharpen_pass.h"      // likewise: warm-up and totals; the sharpening runs at submit
 #include "menu.h"              // the settings menu's reload: its keys, then the row diff
@@ -68,10 +66,8 @@
 #include "boundary_tick.h"     // one fault budget per boundary tick
 #include "temporal_pass.h"     // and the temporal pass: warm-up, the camera capture, totals
 #include "glitch_frame.h"
-#include "transition_flash_eye_base.h"
 #include "holo_fix.h"
 #include "target_sharp.h"
-#include "wake_pulse.h"
 #include "scheduler_stack_probe.h"  // schedulerStackProbeShutdown
 #include "ui_depth.h"
 #include "draw_call_flags.h"     // build 6, item 3: a draw's own flags
@@ -79,7 +75,7 @@
 #include "scope_zoom.h"          // scopeZoomMarkArmed: the scope's gunsight mark family is named only while the lens is armed
 #include "ui_layer_math.h"
 #include "vs_may_want.h"
-#include "vr_world_route.h"  // VrWorldInternalScope: the world route's own D3D calls step past these hooks
+#include "internal_call_scope.h"
 #include "ui_surfaces.h"  // uiAtlasNoteWrite: the glyph atlas instrument's write count
 #include "celestial_motion.h"   // the planet patch constants' CPU shadow: the write tees, the draw capture, the boundary tick
 #include "cockpit_glass_probe.h"   // TEMPORARY: the canopy draw's state and constants, for the legacy-glass port
@@ -89,10 +85,7 @@
 #include "srv_turret.h"         // issue 140: the SRV turret view's HUD, a private geometry-shader pass bound around every issue of the HUD families' draws
 #include "srv_turret_math.h"    // issue 140: the HUD families' shader pairs
 #include "engine_velocity.h"
-#include "vr_world_route.h"
-#include "vr_camera_census.h"
 #include "vr_star_glow.h"        // visual.star_glow in the headset: a star pass issued once more into its H's layer, the bloom's first level fed H'
-#include "vscreen_footprint.h"   // fix.vscreen_res_width = auto's footprint instrument (the on-foot screen's width in the eye)
 #include "map_wait.h"         // the game's time inside Map, for the native timing line
 #include "flat_runtime.h"
 #include "flat_temporal.h"   // bounded, flat-profile-only scene discovery
@@ -103,7 +96,6 @@
 #include "intro_skip.h"
 #include "intro_upscale.h"
 #include "journal_watch.h"  // gameplay started, for the low-peak notice
-#include "loader_panel.h"
 #include "splash_dim.h"
 #include "quad_probe.h"
 #include "remlok_fix.h"
@@ -112,7 +104,6 @@
 #include "particle_fix.h"
 #include "unmap_read_probe.h"   // what the Unmap tee reads from the mapped pointer, counted and timed (log only)
 #include "sunglare_fix.h"
-#include "graphics_bridge.h"
 #include <intrin.h>
 
 namespace edvr {
@@ -543,11 +534,6 @@ struct State : DrawHot {
     PFN_DiscardResource      realDiscardResource = nullptr;
     PFN_DiscardView          realDiscardView = nullptr;
     PFN_SwapDeviceContextState realSwapDeviceContextState = nullptr;
-    // The bound target's underlying resource, cached per binding generation
-    // for the FSS viewport paths -- resolved only while fssResActive(), so a
-    // session that never opens the scanner never pays it.
-    uint32_t rtv0ResGen = 0;
-    void*    rtv0Res = nullptr;
     // Is the bound offscreen target the FSS body layer? Cached per binding
     // generation for the panel fix's mode gate: `fssBodyLayerGen` is the
     // generation the answer describes, `fssBodyLayerBound` the answer.
@@ -1311,11 +1297,6 @@ bool targetIsEyeSized(void* rtv, int* candOut = nullptr) {
     ResourceInfo info;
     if (!bindingResolve(rtv, &info) || !info.isTexture2D) return false;
 
-    // The FSS body layer at full resolution is now EXACTLY eye-sized -- the
-    // collision the panel-size exclusion below documents, arriving by a new
-    // door. Excluded by IDENTITY, which size cannot do: the inflated
-    // textures are tracked by pointer from their creation.
-    if (fssResIsInflated(info.resource)) return false;
 
     // ORDER MATTERS, and getting it wrong is a regression rather than a miss.
     //
@@ -1591,8 +1572,6 @@ inline bool foreignContext(ID3D11DeviceContext* self) {
 
 // Defined with the hooks below; the draw path's fss backstop runs first in
 // the file.
-void* currentRtv0Resource(State* s);
-bool viewportIs(const D3D11_VIEWPORT& v, uint32_t w, uint32_t h);
 
 // Record a draw we are about to decline. Cheap by construction: a linear scan
 // of at most eight entries, and GetType is asked ONCE per context rather than
@@ -1736,29 +1715,6 @@ void bindingAudit(State* s, ID3D11DeviceContext* ctx) {
         static_cast<unsigned long long>(s->psSetsNoHash));
 }
 
-// The FSS resolution fix's viewport scaling for one draw, lifted out of
-// beginPanelOverride verbatim and NOINLINE. Its D3D11_VIEWPORT is filled by
-// RSGetViewports -- a real /GS buffer, and the cookie on it is worth keeping
-// -- but while it sat inline, beginPanelOverride carried that cookie on every
-// draw of every session, although this runs only while fssResActive().
-__declspec(noinline) void fssResScaleDrawViewport(ID3D11DeviceContext* self, State* s) {
-    void* res = currentRtv0Resource(s);
-    uint32_t ow = 0, oh = 0;
-    if (!res || !fssResOrigSize(res, &ow, &oh)) return;
-    const float k = fssResScaleOf(res);
-    UINT nvp = 1;
-    D3D11_VIEWPORT vp{};
-    self->RSGetViewports(&nvp, &vp);
-    if (nvp >= 1 && viewportIs(vp, ow, oh)) {
-        vp.TopLeftX *= k;
-        vp.TopLeftY *= k;
-        vp.Width *= k;
-        vp.Height *= k;
-        s->realRSSetViewports(self, 1, &vp);
-        fssResNoteViewportScaled(true);
-    }
-}
-
 // The panel override's own constant buffer, made (or remade at a new size)
 // the first time a composite needs it. Lifted out of beginPanelOverride
 // verbatim and NOINLINE: its D3D11_BUFFER_DESC is a /GS buffer (a plain-data
@@ -1820,7 +1776,6 @@ uint32_t drawGateHolders(State* s) {
     if (s->censusSkipCount != 0 || s->censusSkipRangeCount != 0 || s->censusSkipOffCount != 0) m |= gateHolderBit(GateHolder::CensusSkip);
     if (s->quadSkipArmed) m |= gateHolderBit(GateHolder::QuadSkip);
     if (s->censusAutoW != 0) m |= gateHolderBit(GateHolder::CensusAuto);
-    if (fssResActive()) m |= gateHolderBit(GateHolder::FssRes);
     if (fssPanelWantsDraws()) m |= gateHolderBit(GateHolder::FssPanel);
     if (remlokWantsDraws()) m |= gateHolderBit(GateHolder::Remlok);
     if (holoWantsDraws()) m |= gateHolderBit(GateHolder::Holo);
@@ -1836,14 +1791,11 @@ uint32_t drawGateHolders(State* s) {
     if (backdropWantsDraws()) m |= gateHolderBit(GateHolder::Backdrop);
     if (scrimWantsDraws()) m |= gateHolderBit(GateHolder::Scrim);
     if (quadProbeWants()) m |= gateHolderBit(GateHolder::QuadProbe);
-    if (loaderPanelWants()) m |= gateHolderBit(GateHolder::LoaderPanel);
     if (introPanelWants()) m |= gateHolderBit(GateHolder::IntroPanel);
-    if (wakePulseWantsDraws()) m |= gateHolderBit(GateHolder::WakePulse);
     if (nightVisionWantsDraws()) m |= gateHolderBit(GateHolder::NightVision);
     if (spaceDustHidden()) m |= gateHolderBit(GateHolder::SpaceDustHidden);
     if (witchspaceStarsHidden()) m |= gateHolderBit(GateHolder::WitchspaceStarsHidden);
     if (depthProbeWanted()) m |= gateHolderBit(GateHolder::DepthProbe);
-    if (vscreenFootprintWanted()) m |= gateHolderBit(GateHolder::Footprint);   // the footprint instrument (vscreen_footprint.h): it reads the 2D screen's composite
     if (introCurveWants()) m |= gateHolderBit(GateHolder::IntroCurve);          // the splash's surface strip (intro_curve.h): it acts in the eye branch, below this gate -- and panelCurveWants()
                                                                                 // above is the ON-FOOT strip's flag, which stands down on its own while this one does not
     return m;
@@ -1990,7 +1942,7 @@ void pixelProbeAfterEye(State* s, ID3D11DeviceContext* self, uint32_t count,
 // The AA-off fast path's decision for one draw (draw_fast_path.h, 2026-10-13): the verdict the draw got, the three loads
 // the decision reads (relaxed), and the VR world route's flag. Every draw thunk asks this after beginPanelOverride.
 inline bool drawPathFast(DrawVerdict v) {
-    return drawFastPathTaken(DrawPathInputs{g_aaOffDraw.load(std::memory_order_relaxed), drawGateWanted(), engineVelocityLiveNow(), g_vrWorldWants,
+    return drawFastPathTaken(DrawPathInputs{g_aaOffDraw.load(std::memory_order_relaxed), drawGateWanted(), engineVelocityLiveNow(),
                                             v != DrawVerdict::kNone});
 }
 
@@ -2341,13 +2293,6 @@ DrawVerdict beginPanelOverride(ID3D11DeviceContext* self, char kind, UINT count,
             backdropOnDraw(self, kind, count, instances)) {
             return DrawVerdict::kBackdrop;
         }
-        // The resolution fix's draw-time backstop: if the game set the body
-        // layer's half-size viewport BEFORE binding the target, the set-time
-        // hook had nothing to match against and this draw would land in the
-        // bottom-left quarter of the inflated texture. Only draws into a
-        // tracked texture pay the viewport read -- six a frame in the FSS,
-        // none anywhere else.
-        if (fssResActive()) fssResScaleDrawViewport(self, s);
         // The auto arm's trigger: a draw into the watched size after a quiet
         // spell means a build just started, and the frames worth recording
         // are the ones about to happen. Cached per binding generation (the
@@ -2381,21 +2326,6 @@ DrawVerdict beginPanelOverride(ID3D11DeviceContext* self, char kind, UINT count,
                 s->censusAutoLastHitFrame = s->frameNo;
             }
         }
-        // The wake pulse (wake_pulse.h), beside the probe that found it and
-        // matched the same way: a draw shape into a target named by its
-        // proportion of the eye. A shipped fix rather than an instrument, so
-        // it is checked first and costs one bool when off.
-        // The target's size comes from rtv0Resolved: one resolve per binding
-        // generation instead of one per offscreen draw (it says what that
-        // trades, which is nothing a verdict here can see).
-        if (wakePulseWantsDraws()) {
-            const ResourceInfo* wp = rtv0Resolved(s);
-            if (wp && wp->isTexture2D &&
-                wakePulseSkips(self, kind, count, wp->a, wp->b,
-                               s->qsStartIndex, s->qsBaseVertex)) {
-                return DrawVerdict::kSkip;
-            }
-        }
         // The offscreen probe: skip draws INTO a buffer named by its size.
         // Resolved only while a spec is set -- the @ filters' unmemoised
         // discipline. The counting above must see skipped draws too.
@@ -2412,30 +2342,6 @@ DrawVerdict beginPanelOverride(ID3D11DeviceContext* self, char kind, UINT count,
                     ++s->censusSkipped;
                     return DrawVerdict::kSkip;
                 }
-            }
-        }
-        // The loader dialog's backdrop. Every draw into an interface-sized
-        // surface is offered, because the fix works by POSITION in the
-        // frame's draw sequence: it needs the whole composition to know
-        // which draw is the full-view backdrop and where the box it
-        // collapses onto is. A bound PS slot-0 texture marks the draw as
-        // text rather than a solid -- the measurement needs to know, and
-        // presence is enough, so nothing is resolved.
-        //
-        // Gated to loader-shaped frames: the main menu is a rendered hangar
-        // with a dark layer of its own, a different one, and nothing here
-        // should reach it. kSceneEyeDraws is that boundary already measured
-        // for this module. Last frame's count, because this one is still
-        // being counted.
-        if (loaderPanelWants() && s->eyeDrawsLastFrame < kSceneEyeDraws) {
-            ResourceInfo info;
-            if (bindingResolve(bindingGet(BindSlot::Rtv0), &info) &&
-                info.isTexture2D && info.a >= 1024 && info.b >= 512 &&
-                loaderPanelOnDraw(self, kind, count, instances,
-                                  s->qsStartIndex, s->qsBaseVertex,
-                                  info.a, info.b,
-                                  bindingGet(BindSlot::PsSrv0) != nullptr)) {
-                return DrawVerdict::kLoaderPanel;
             }
         }
         // The sub-draw probe: same target test as the offscreen skip above,
@@ -2468,15 +2374,11 @@ DrawVerdict beginPanelOverride(ID3D11DeviceContext* self, char kind, UINT count,
                 ResourceInfo info;
                 if (bindingResolve(bindingGet(BindSlot::Rtv0), &info) &&
                     info.isTexture2D) {
-                    if (fssResIsInflated(info.resource)) {
+                    uint32_t ew = 0, eh = 0;
+                    if (eyeTextureSize(&ew, &eh) &&
+                        (info.a == ew / 2 || info.a == (ew + 1) / 2) &&
+                        (info.b == eh / 2 || info.b == (eh + 1) / 2)) {
                         s->fssBodyLayerBound = true;
-                    } else {
-                        uint32_t ew = 0, eh = 0;
-                        if (eyeTextureSize(&ew, &eh) &&
-                            (info.a == ew / 2 || info.a == (ew + 1) / 2) &&
-                            (info.b == eh / 2 || info.b == (eh + 1) / 2)) {
-                            s->fssBodyLayerBound = true;
-                        }
                     }
                 }
             }
@@ -3003,7 +2905,6 @@ void STDMETHODCALLTYPE hookedClearRtv(ID3D11DeviceContext* self,
         ResourceInfo info{}; if (bindingResolve(rtv, &info))
             flatRuntimeWritten(static_cast<ID3D11Resource*>(info.resource),FlatOverlayMutationOp::ClearRtv);
     }
-    if (g_vrWorldWatchWrites) vrWorldRouteNoteRtvClear(rtv);
     if (flatTemporalCapturing()) flatTemporalClearColor(rtv);
     // The census's record of this clear, before the probes and before
     // the void fix touches the colour: the line carries what the GAME
@@ -4159,80 +4060,6 @@ __declspec(noinline) void crispHudTonemapReissue(ID3D11DeviceContext* self, char
     }
 }
 
-// The VR world route's re-issue (ui_layer.h): the 2D screen's composite, decided in the route's mode -- the layer
-// did NOT take it -- issued once more into the eye's layer right after the game's own issue, with the route's
-// mipped copy of the resolved screen at PS slot 0 and a trilinear sampler like the game's; every other binding is
-// the game's, still bound from its draw. A Begin that declines leaves the game's state untouched (counted by
-// reason, named once) and the eye to the eye route. The route's own D3D calls step past these hooks
-// (VrWorldInternalScope). NOINLINE for the reason pureDrawReissue is: two draws a frame, and only while the route
-// owns the world.
-// The VR camera census (vr_camera_census.h; the key is read only there): at the 2D screen's composite draw, which is one
-// an eye, tell the census the eye, so it can read that eye's view constants (b1 rows 269..272) back and log what EDVR
-// advertised for it. Observes only: the census copies and maps under the flat compute scope and never writes a binding.
-// NOINLINE and reached only with the census key on (the caller tests the flag); two draws a frame, and only the first
-// few on-foot frames spend anything (the census's own budget).
-__declspec(noinline) void cameraCensusEyeDraw(ID3D11DeviceContext* self) {
-    if (bindingShaderHash(BindSlot::Vs) != 0x354FFA688F456FB6ull || bindingShaderHash(BindSlot::Ps) != 0xCFE84157BC76E921ull) return;
-    ResourceInfo info{};
-    if (!bindingResolve(bindingGet(BindSlot::Rtv0), &info) || !info.isTexture2D) return;
-    const int eye = uiDepthEyeOfTarget(info.resource, info.a, info.b, info.fmt);
-    if (eye < 0 || eye > 1) return;
-    vrCameraCensusEyeDraw(self, static_cast<uint32_t>(eye));
-}
-
-// The footprint instrument (vscreen_footprint.h; fix.vscreen_res_width = auto): at the 2D screen's composite, after the game's
-// own issue, tell it the draw's arguments and the panel distance its constants carry. Observes only: its copies and Map run
-// under the flat compute scope and never write a binding. NOINLINE and reached only while the instrument is armed (the
-// caller tests the flag, and only for an eye-target draw); the instrument itself spends one tick count and a compare on every
-// composite it does not sample.
-__declspec(noinline) void footprintEyeDraw(ID3D11DeviceContext* self, float applied, INT baseVertex, UINT startInstance) {
-    if (bindingShaderHash(BindSlot::Vs) != 0x354FFA688F456FB6ull || bindingShaderHash(BindSlot::Ps) != 0xCFE84157BC76E921ull) return;
-    vscreenFootprintCompositeDraw(self, applied, static_cast<int>(baseVertex), static_cast<unsigned>(startInstance));
-}
-
-__declspec(noinline) void worldScreenReissue(ID3D11DeviceContext* self, char kind, UINT count,
-                                             UINT instances, const DrawArgs& args) {
-    if (uiLayerIssueBlocked()) return;
-    VrWorldInternalScope internal;
-    if (uiLayerWorldReissueBegin(self)) {
-        GpuCensusScope census(self, GpuCensusSection::FrameWorldLayer);
-        pureDrawReissue(ReissueCaller::WorldScreen, self, kind, count, instances, args);
-        uiLayerWorldReissueEnd(self);
-    }
-}
-
-// The same re-issue for a CURVED screen (fix.panel_curvature above 0). The game's draw was swallowed by the curve substitution
-// (panelCurveSubstitute drew the strip into the eye), so what is repeated into the eye's layer is that strip, by the very helper that
-// bound it for the game's draw (panel_curve.h panelCurveReissue): the layer's bend and placement are the game's by construction, at any
-// curvature and any panel distance (the distance override's constants are still bound: the caller is inside beginPanelOverride's
-// bracket). Ready is asked BEFORE the layer's bracket is opened, so a draw that cannot be made never opens one; a draw that faults
-// after it closes the bracket without taking the eye (uiLayerWorldReissueEnd(.., false)) and the eye route serves it.
-__declspec(noinline) void worldScreenReissueCurved(ID3D11DeviceContext* self) {
-    if (uiLayerIssueBlocked()) return;
-    VrWorldInternalScope internal;
-    if (!panelCurveReissueReady()) return;
-    if (uiLayerWorldReissueBegin(self)) {
-        GpuCensusScope census(self, GpuCensusSection::FrameWorldLayer);
-        const bool drawn = panelCurveReissue(self, reissueDrawIndexedInstanced<ReissueCaller::PanelCurve>);
-        uiLayerWorldReissueEnd(self, drawn);
-    }
-}
-
-// What the tail of the game's own issue does for a FLAT screen composite and a swallowed (curved) draw never reached, done for the
-// curved one right after the substitution: (1) the footprint instrument (vscreen_footprint.h; fix.vscreen_res_width = auto) reads the
-// quad the game bound -- the substitution has put the game's vertex buffer back -- so the screen's footprint is measured flat, which is
-// what the fit's m is defined at (the middle of the panel; vscreen_fit.h); (2) while the route owns the frame, screen motion's
-// recognition (its per-eye motion pass was skipped for the frame, as the flat tail skips it) and the route's re-issue of the strip.
-__declspec(noinline) void curvedScreenSwallowed(ID3D11DeviceContext* self, DrawVerdict v, UINT count, UINT instances,
-                                                const DrawArgs& args, bool routeOwns) {
-    if (self != g_state->ownerCtx) return;
-    if (g_state->rtv0Eye && count && instances && vscreenFootprintWanted())
-        footprintEyeDraw(self, v == DrawVerdict::kPanel ? g_state->distanceScale : 1.0f, args.base, args.startInstance);
-    if (!routeOwns) return;
-    if (screenMotionLive()) screenMotionRecognize();
-    worldScreenReissueCurved(self);
-}
-
 // fix.ui_quality (ui_layer.h): which piece of the interface an owner draw is.
 // Asked only while the layer is live. A draw into anything that is not an
 // eye target is none -- the GUI's own draws into its surfaces are the
@@ -4487,14 +4314,6 @@ void forwardWithVerdict(ID3D11DeviceContext* self, DrawVerdict v, const DrawCall
             if (on) uiLayerSeedDrawOutcome(original, substituted, redirected, known);
         }
     } seedOutcome{owner && uiLayerSeedDiagnostics()};
-    // The VR world route's pending re-issue of THIS draw (ui_layer.h): held for this call and no longer, so a draw
-    // that goes no further (swallowed, or never issued) cannot leave it for the next one.
-    struct WorldReissueScope {
-        bool on = false;
-        ~WorldReissueScope() {
-            if (on) uiLayerWorldReissueAbandon();
-        }
-    } worldReissue;
     // Set below, before the game's own issue, when the surface strip drew the intro movie's or the splash's composite in the place of the game's
     // flat quad (intro_curve.h, panel_curve.h panelCurveSurfaceDraw): the game's own draw is then not issued a second time.
     bool stripIssued = false;
@@ -4532,9 +4351,6 @@ void forwardWithVerdict(ID3D11DeviceContext* self, DrawVerdict v, const DrawCall
             uiLayer = uiLayerDecide(self, static_cast<int>(uiFamily), uiLayerVerdictForwards(v),
                                     g_state->curveThisDraw);
             normalDustFamily = uiFamily == UiLayerFamily::kNormalSpaceDust;
-            // The VR world route does not TAKE the 2D screen's composite: the game's draw is issued as it always
-            // was and re-issued into the layer right after it (worldScreenReissue below).
-            worldReissue.on = uiLayerWorldReissuePending();
             // The on-foot maps gate (ui_layer.h). While the layer TAKES the 2D screen's composite
             // the per-eye screen-motion calls at the tail of the game's draw stand aside (uiLayerRedirecting), and with them the
             // recognition that keeps naming the world's source: naming stops two frames after the last recognised composite, and
@@ -4577,12 +4393,6 @@ void forwardWithVerdict(ID3D11DeviceContext* self, DrawVerdict v, const DrawCall
         const bool afterPanelSized = !afterExcluded && uiLayerWorldScreenHeld() && srv0IsPanelSized(g_state, kind, count);
         uiLayer = uiLayerNoteOther(self, count, uiLayerVerdictForwards(v), g_state->curveThisDraw,
                                    afterExcluded, afterPanelSized, instances, static_cast<uint32_t>(v), kind);
-        // A draw the retry took is the layer's, not the route's to re-issue (the held screen's exclusion never
-        // lets it take a 2D screen composite; this keeps "taken AND re-issued" impossible by construction).
-        if (uiLayer && worldReissue.on) {
-            worldReissue.on = false;
-            uiLayerWorldReissueAbandon();
-        }
     }
     // The census of composites left in the scene, settled after BOTH takes (the
     // family's and the after-UI retry's): a composite is counted once, taken
@@ -4606,28 +4416,6 @@ void forwardWithVerdict(ID3D11DeviceContext* self, DrawVerdict v, const DrawCall
     // the surviving index ranges itself. Before the curve substitution
     // because both swallow, and two swallows would draw the quads twice.
     // The resized panel, which swallows the draw only when it succeeds.
-    if (v == DrawVerdict::kLoaderPanel) {
-        const bool layered = uiLayer && uiLayerBegin(self);
-        if (seedOutcome.on && layered) seedOutcome.redirected = true;
-        const bool swallowed = loaderPanelSubstitute(self, reissueDrawIndexedInstanced<ReissueCaller::LoaderPanel>,
-                                                     g_state->qsInstances,
-                                                     g_state->qsStartInstance);
-        if (seedOutcome.on) {
-            seedOutcome.substituted = swallowed;
-            seedOutcome.known = !swallowed; // substitute can withhold or issue geometry
-        }
-        // The loader panel withholds the draw or forwards the game's own:
-        // the second issues repeat the game's own, so they follow it.
-        // Altered only when the layer redirected it: a declined substitution issues the
-        // game's own draw untouched, which is not an altered draw.
-        const bool issued = !swallowed &&
-            observedDraw(classifyAlteredDraw(owner, true, false, layered));
-        if (layered) {
-            uiLayerEnd(self);
-            if (issued) uiLayerSecondIssues(self, kind, count, instances, args);
-        }
-        return;
-    }
     if (v == DrawVerdict::kQuadSkip) {
         if (seedOutcome.on) {
             seedOutcome.substituted = true;
@@ -4643,9 +4431,7 @@ void forwardWithVerdict(ID3D11DeviceContext* self, DrawVerdict v, const DrawCall
         g_state->curveThisDraw = false;
         const bool layered = uiLayer && uiLayerBegin(self);
         if (seedOutcome.on && layered) seedOutcome.redirected = true;
-        // The strip's own motion pass is the per-eye one the game's tail ends with, which the flat screen skips while the VR
-        // world route owns the frame (worldReissue.on: the route's re-issue below makes the eye layer-only); so does this.
-        const bool swallowed = panelCurveSubstitute(self, reissueDrawIndexedInstanced<ReissueCaller::PanelCurve>, !worldReissue.on);
+        const bool swallowed = panelCurveSubstitute(self, reissueDrawIndexedInstanced<ReissueCaller::PanelCurve>, true);
         if (seedOutcome.on) {
             seedOutcome.substituted = swallowed;
             // A successful substitute issues its mesh and can issue the
@@ -4653,13 +4439,7 @@ void forwardWithVerdict(ID3D11DeviceContext* self, DrawVerdict v, const DrawCall
             seedOutcome.known = !swallowed;
         }
         if (layered) uiLayerEnd(self);
-        if (swallowed) {
-            // The route's frame (worldReissue.on) re-issues the strip into the layer here, before the verdict's state is undone by
-            // the caller (endPanelOverride): the placement the second issue needs is still bound. Not a taken draw: taken and
-            // re-issued are exclusive (uiLayerDecide's plan is never made for a take).
-            curvedScreenSwallowed(self, v, count, instances, args, worldReissue.on);
-            return;
-        }
+        if (swallowed) return;
     }
     // One compare for the ordinary draw; the switch for the one with a
     // verdict (forwardVerdictBegin says why this is the same ladder).
@@ -4750,12 +4530,6 @@ void forwardWithVerdict(ID3D11DeviceContext* self, DrawVerdict v, const DrawCall
     // one bool load for the ordinary draw.
     if (originalIssued && uiLayerCrispPending()) {
         crispHudTonemapReissue(self, kind, count, instances, args);
-    }
-    // The VR world route: the 2D screen composite the layer did not take, issued above exactly as the game
-    // always did, is issued once more into the eye's layer from the mipped, resolved screen (ui_layer.h). Before
-    // the verdict's state is undone below: the placement state the second issue needs is still bound.
-    if (worldReissue.on && originalIssued) {
-        worldScreenReissue(self, kind, count, instances, args);
     }
     // A draw the UI layer took is not in the eye's colour at all, so the
     // interface depth below does not re-issue it: its depth and its
@@ -4867,9 +4641,8 @@ void STDMETHODCALLTYPE hookedCopyResource(ID3D11DeviceContext* self,
     noteStaleForward(kSlotCopyResource, reinterpret_cast<const void*>(g_state->realCopyResource),
                      "CopyResource");
     uiAtlasNoteWrite(dst, 2);
-    if (g_vrWorldWatchWrites && !foreignContext(self)) vrWorldRouteNoteWrite(dst);   // a write into H after the resolve is the latch's
     if(foreignContext(self))engineVelocityResourceUnknown(dst);
-    if (!foreignContext(self)) {motionResourceWritten(dst);if(celestialMotionAnyWatched())celestialMotionConstantsUnknownWrite(dst);if(fssResActive())fssResNoteCopyMaybeMismatched(dst,src);if(uiLayerWatching())uiLayerNoteCopy(dst,src);}
+    if (!foreignContext(self)) {motionResourceWritten(dst);if(celestialMotionAnyWatched())celestialMotionConstantsUnknownWrite(dst);if(uiLayerWatching())uiLayerNoteCopy(dst,src);}
     if (!foreignContext(self) && flatRuntimeActive()) {
         flatRuntimeSubstitution(self, FlatSubstEvent::kCopy);
         flatRuntimeOverlayResourceMutation(dst, FlatOverlayMutationOp::CopyResource,
@@ -5010,7 +4783,7 @@ void STDMETHODCALLTYPE hookedDrawIndexedInstancedIndirect(
         flatDraw.uiReissue([&] { HdrNitsScope reissueNits(self, self == g_state->ownerCtx && hdrOutputOn()); ReissueClock flatClock(ReissueCaller::FlatUi); g_state->realDrawIndexedInstancedIndirect(self, args, off); });
         return;
     }
-    if (g_vrWorldInternal) { g_state->realDrawIndexedInstancedIndirect(self, args, off); return; }
+    if (g_internalCall) { g_state->realDrawIndexedInstancedIndirect(self, args, off); return; }
     if (self == g_state->ownerCtx && uiLayerIssueBlocked()) return;
     gpuFrameCommandIfLive(self);
     // F45 (TEMPORARY instrument): an indirect draw's instance range is on the GPU; the marker probe only counts it.
@@ -5024,7 +4797,6 @@ void STDMETHODCALLTYPE hookedDrawIndexedInstancedIndirect(
         depthProbeNoteIndirectDraw(self, bindingGet(BindSlot::Dsv0));
         engineVelocityBeforeDraw(self, g_state->rtv0Eye);
         if (pixelProbeLive(g_state)) pixelProbeBefore(g_state, self);
-        if (g_vrWorldWants && self == g_state->ownerCtx) vrWorldRouteDraw(self);
     }
     {
         ConcoursePaneScope pane(self, 0, 0, 0, 'Z', kConcoursePaneCalls);   // withheld like a direct draw; no mirror (the counts are on the GPU)
@@ -5050,7 +4822,7 @@ void STDMETHODCALLTYPE hookedDrawInstancedIndirect(ID3D11DeviceContext* self,
         flatDraw.uiReissue([&] { HdrNitsScope reissueNits(self, self == g_state->ownerCtx && hdrOutputOn()); ReissueClock flatClock(ReissueCaller::FlatUi); g_state->realDrawInstancedIndirect(self, args, off); });
         return;
     }
-    if (g_vrWorldInternal) { g_state->realDrawInstancedIndirect(self, args, off); return; }
+    if (g_internalCall) { g_state->realDrawInstancedIndirect(self, args, off); return; }
     if (self == g_state->ownerCtx && uiLayerIssueBlocked()) return;
     gpuFrameCommandIfLive(self);
     // F45 (TEMPORARY instrument): an indirect draw's instance range is on the GPU; the marker probe only counts it.
@@ -5064,7 +4836,6 @@ void STDMETHODCALLTYPE hookedDrawInstancedIndirect(ID3D11DeviceContext* self,
         depthProbeNoteIndirectDraw(self, bindingGet(BindSlot::Dsv0));
         engineVelocityBeforeDraw(self, g_state->rtv0Eye);
         if (pixelProbeLive(g_state)) pixelProbeBefore(g_state, self);
-        if (g_vrWorldWants && self == g_state->ownerCtx) vrWorldRouteDraw(self);
     }
     {
         ConcoursePaneScope pane(self, 0, 0, 0, 'Y', kConcoursePaneCalls);   // withheld like a direct draw; no mirror (the counts are on the GPU)
@@ -5105,7 +4876,6 @@ void STDMETHODCALLTYPE hookedCopySubresourceRegion(
     noteStaleForward(kSlotCopySubresourceRegion, reinterpret_cast<const void*>(g_state->realCopySubresourceRegion),
                      "CopySubresourceRegion");
     uiAtlasNoteWrite(dst, 2);
-    if (g_vrWorldWatchWrites && !foreignContext(self)) vrWorldRouteNoteWrite(dst);
     if(foreignContext(self))engineVelocityResourceUnknown(dst);
     if (!foreignContext(self)) {
         // Buffer boxes are byte ranges. Keep the destination offset: a
@@ -5114,7 +4884,6 @@ void STDMETHODCALLTYPE hookedCopySubresourceRegion(
             motionResourceWritten(dst,dstX,uint64_t(dstX)+box->right-box->left);
         else motionResourceWritten(dst);
         if (celestialMotionAnyWatched()) celestialMotionConstantsUnknownWrite(dst);
-        if (fssResActive()) fssResNoteCopyMaybeMismatched(dst, src);
         if (uiLayerWatching()) uiLayerNoteCopy(dst, src);
     }
     if (!foreignContext(self) && flatRuntimeActive()) {
@@ -5152,7 +4921,6 @@ void STDMETHODCALLTYPE hookedUpdateSubresource(ID3D11DeviceContext* self,
     noteStaleForward(kSlotUpdateSubresource, reinterpret_cast<const void*>(g_state->realUpdateSubresource),
                      "UpdateSubresource");
     uiAtlasNoteWrite(dst, 0);
-    if (g_vrWorldWatchWrites && !foreignContext(self)) vrWorldRouteNoteWrite(dst);
     if(foreignContext(self))engineVelocityResourceUnknown(dst);
     if (!foreignContext(self)) {
         if(box && box->right>=box->left)motionResourceWritten(dst,box->left,box->right);
@@ -5205,7 +4973,7 @@ void STDMETHODCALLTYPE hookedResolveSubresource(ID3D11DeviceContext* self,
     if (foreignContext(self) && flatRuntimeActive()) flatRuntimeOverlayForeignMutation();
     noteStaleForward(kSlotResolveSubresource, reinterpret_cast<const void*>(g_state->realResolveSubresource),
                      "ResolveSubresource");
-    if(!foreignContext(self)){if(fssResActive())fssResNoteCopyMaybeMismatched(dst,src);}
+    
     if (!foreignContext(self) && flatRuntimeActive()) {
         flatRuntimeSubstitution(self, FlatSubstEvent::kResolve);
         auto detail=FlatMutationDetails::transfer(FlatOverlayMutationOp::Resolve,"ResolveSubresource",src,srcSub,dstSub);
@@ -5221,32 +4989,6 @@ void STDMETHODCALLTYPE hookedResolveSubresource(ID3D11DeviceContext* self,
     g_state->realResolveSubresource(self, dst, dstSub, src, srcSub, fmt);
 }
 
-// --- the FSS resolution fix's viewport half (fss_res.h) ---------------------
-
-// The bound render target's RESOURCE, cached per binding generation -- the
-// rtv0Eye pattern. Resolved only from the fss paths, which gate on
-// fssResActive(), so a session that never opens the scanner never pays it.
-void* currentRtv0Resource(State* s) {
-    const uint32_t gen = bindingGeneration(BindSlot::Rtv0);
-    if (s->rtv0ResGen != gen) {
-        s->rtv0ResGen = gen;
-        ResourceInfo info;
-        s->rtv0Res = bindingResolve(bindingGet(BindSlot::Rtv0), &info) &&
-                             info.isTexture2D
-                         ? info.resource
-                         : nullptr;
-    }
-    return s->rtv0Res;
-}
-
-// Half a pixel of tolerance: the game writes integral viewport floats, and
-// an equality test on floats is how a fix stops matching without a line
-// anywhere saying so.
-bool viewportIs(const D3D11_VIEWPORT& v, uint32_t w, uint32_t h) {
-    return v.Width > w - 0.5f && v.Width < w + 0.5f && v.Height > h - 0.5f &&
-           v.Height < h + 0.5f;
-}
-
 // NOT in the reclaim vouch list, deliberately: this slot carries an
 // experimental fix, and a tool re-pointing it costs that fix alone -- the
 // fss res notes going quiet in the log is the diagnosis. Vouching would
@@ -5257,23 +4999,6 @@ void STDMETHODCALLTYPE hookedRSSetViewports(ID3D11DeviceContext* self, UINT n,
     State* s = g_state;
     if (!foreignContext(self) && flatRuntimeActive()) flatRuntimeViewport(n, vps);
     if (!foreignContext(self) && flatTemporalCapturing()) flatTemporalViewport(n, vps);
-    if (foreignContext(self) || n != 1 || !vps || !fssResActive()) {
-        s->realRSSetViewports(self, n, vps);
-        return;
-    }
-    uint32_t ow = 0, oh = 0;
-    void* res = currentRtv0Resource(s);
-    if (res && fssResOrigSize(res, &ow, &oh) && viewportIs(vps[0], ow, oh)) {
-        const float k = fssResScaleOf(res);
-        D3D11_VIEWPORT v = vps[0];
-        v.TopLeftX *= k;
-        v.TopLeftY *= k;
-        v.Width *= k;
-        v.Height *= k;
-        s->realRSSetViewports(self, 1, &v);
-        fssResNoteViewportScaled(false);
-        return;
-    }
     s->realRSSetViewports(self, n, vps);
 }
 
@@ -5503,7 +5228,7 @@ void STDMETHODCALLTYPE hookedDraw(ID3D11DeviceContext* self, UINT count, UINT st
         if (!stationSkip && !hideSkip) flatDraw.uiReissue([&] { HdrNitsScope reissueNits(self, self == g_state->ownerCtx && hdrOutputOn()); ReissueClock flatClock(ReissueCaller::FlatUi); g_state->realDraw(self, count, start); });
         return;
     }
-    if (g_vrWorldInternal) { g_state->realDraw(self, count, start); return; }   // the world route's own draw (vr_world_route.h)
+    if (g_internalCall) { g_state->realDraw(self, count, start); return; }   // ED-UP's own draw (internal_call_scope.h)
     gpuFrameCommandIfLive(self);
     // F45 (TEMPORARY instrument): a non-instanced draw reads instance stream entry 0 (the marker probe's record match); staging copies only.
     if (cockpitGlassLegacyLive() && self == g_state->ownerCtx) cockpitGlassBeforeDraw(self); if (cockpitGlassProbeLive() && self == g_state->ownerCtx) cockpitGlassProbeDraw(self, 'D', count, 1);   // TEMPORARY (cockpit_glass_probe.h): before the verdict
@@ -5520,7 +5245,6 @@ void STDMETHODCALLTYPE hookedDraw(ID3D11DeviceContext* self, UINT count, UINT st
     const bool fast = drawPathFast(v);   // AA off, unclaimed, no subscriber: no verdict scope, no engine velocity (draw_fast_path.h)
     if (!fast && v == DrawVerdict::kNone && self == g_state->ownerCtx) engineVelocityBeforeDraw(self, g_state->rtv0Eye);
     if (self == g_state->ownerCtx && pixelProbeLive(g_state)) pixelProbeBefore(g_state, self);
-    if (g_vrWorldWants && self == g_state->ownerCtx) vrWorldRouteDraw(self);   // the VR world route's detector; at the tone, its resolve
     const bool starGlow = vrStarGlowWanted() && self == g_state->ownerCtx;   // visual.star_glow (vr_star_glow.h): one relaxed load while off
     if (starGlow) vrStarGlowBeforeDraw(self);
     bool drew = false;
@@ -5571,12 +5295,11 @@ void STDMETHODCALLTYPE hookedDrawAuto(ID3D11DeviceContext* self) {
         flatDraw.uiReissue([&] { HdrNitsScope reissueNits(self, self == g_state->ownerCtx && hdrOutputOn()); ReissueClock flatClock(ReissueCaller::FlatUi); g_state->realDrawAuto(self); });
         return;
     }
-    if (g_vrWorldInternal) { g_state->realDrawAuto(self); return; }
+    if (g_internalCall) { g_state->realDrawAuto(self); return; }
     if (self == g_state->ownerCtx && uiLayerIssueBlocked()) return;
     gpuFrameCommandIfLive(self);
     // No verdict on this path: the fast path's decision is the gate and the AA alone (draw_fast_path.h).
     if (self == g_state->ownerCtx && !drawPathFast(DrawVerdict::kNone)) engineVelocityBeforeDraw(self, g_state->rtv0Eye);
-    if (g_vrWorldWants && self == g_state->ownerCtx) vrWorldRouteDraw(self);
     {
         ConcoursePaneScope pane(self, 0, 0, 0, 'A', kConcoursePaneCalls);   // withheld like a direct draw; no mirror (the count is on the GPU)
         if (!pane.withheld()) g_state->realDrawAuto(self);
@@ -5625,7 +5348,7 @@ void STDMETHODCALLTYPE hookedDrawIndexed(ID3D11DeviceContext* self, UINT count,
         if (!stationSkip && !hideSkip) flatDraw.uiReissue([&] { HdrNitsScope reissueNits(self, self == g_state->ownerCtx && hdrOutputOn()); ReissueClock flatClock(ReissueCaller::FlatUi); g_state->realDrawIndexed(self, count, startIndex, baseVertex); });
         return;
     }
-    if (g_vrWorldInternal) { g_state->realDrawIndexed(self, count, startIndex, baseVertex); return; }
+    if (g_internalCall) { g_state->realDrawIndexed(self, count, startIndex, baseVertex); return; }
     gpuFrameCommandIfLive(self);
     // F45 (TEMPORARY instrument): a non-instanced draw reads instance stream entry 0 (the marker probe's record match); staging copies only.
     if (cockpitGlassLegacyLive() && self == g_state->ownerCtx) cockpitGlassBeforeDraw(self); if (cockpitGlassProbeLive() && self == g_state->ownerCtx) cockpitGlassProbeDraw(self, 'I', count, 1);   // TEMPORARY (cockpit_glass_probe.h): before the verdict
@@ -5643,7 +5366,6 @@ void STDMETHODCALLTYPE hookedDrawIndexed(ID3D11DeviceContext* self, UINT count,
     const bool fast = drawPathFast(v);   // draw_fast_path.h
     if (!fast && v == DrawVerdict::kNone && self == g_state->ownerCtx) engineVelocityBeforeDraw(self, g_state->rtv0Eye);
     if (self == g_state->ownerCtx && pixelProbeLive(g_state)) pixelProbeBefore(g_state, self);
-    if (g_vrWorldWants && self == g_state->ownerCtx) vrWorldRouteDraw(self);
     const bool starGlow = vrStarGlowWanted() && self == g_state->ownerCtx;   // visual.star_glow (vr_star_glow.h): one relaxed load while off
     if (starGlow) vrStarGlowBeforeDraw(self);
     bool drew = false;
@@ -5740,7 +5462,7 @@ void STDMETHODCALLTYPE hookedDrawInstanced(ID3D11DeviceContext* self, UINT perIn
         if (!stationSkip && !hideSkip) flatDraw.uiReissue([&] { HdrNitsScope reissueNits(self, self == g_state->ownerCtx && hdrOutputOn()); ReissueClock flatClock(ReissueCaller::FlatUi); g_state->realDrawInstanced(self, perInstance, instances, startVertex, startInstance); });
         return;
     }
-    if (g_vrWorldInternal) { g_state->realDrawInstanced(self, perInstance, instances, startVertex, startInstance); return; }
+    if (g_internalCall) { g_state->realDrawInstanced(self, perInstance, instances, startVertex, startInstance); return; }
     gpuFrameCommandIfLive(self);
     // F44 (TEMPORARY instrument): before the verdict, so the bindings read are the game's; copies into EDVR's staging only.
     if (cockpitGlassLegacyLive() && self == g_state->ownerCtx) cockpitGlassBeforeDraw(self); if (cockpitGlassProbeLive() && self == g_state->ownerCtx) cockpitGlassProbeDraw(self, 'N', perInstance, instances);   // TEMPORARY (cockpit_glass_probe.h): before the verdict
@@ -5761,7 +5483,6 @@ void STDMETHODCALLTYPE hookedDrawInstanced(ID3D11DeviceContext* self, UINT perIn
         engineVelocityNoteSkinDraw(self, startInstance, instances);   // F2: a skinned family's draw lists the instance entries it reads
     }
     if (self == g_state->ownerCtx && pixelProbeLive(g_state)) pixelProbeBefore(g_state, self);
-    if (g_vrWorldWants && self == g_state->ownerCtx) vrWorldRouteDraw(self);   // the tone is a DrawInstanced triangle: the route's trigger
     // The glare clamp only ever applies in this thunk -- the train is
     // DrawInstanced -- so it lives here rather than in the shared tail,
     // where three other thunks could never receive it.
@@ -5849,7 +5570,7 @@ void STDMETHODCALLTYPE hookedDrawIndexedInstanced(ID3D11DeviceContext* self,
         if (!stationSkip && !hideSkip) flatDraw.uiReissue([&] { HdrNitsScope reissueNits(self, self == g_state->ownerCtx && hdrOutputOn()); ReissueClock flatClock(ReissueCaller::FlatUi); g_state->realDrawIndexedInstanced(self, perInstance, instances, startIndex, baseVertex, startInstance); });
         return;
     }
-    if (g_vrWorldInternal) { g_state->realDrawIndexedInstanced(self, perInstance, instances, startIndex, baseVertex, startInstance); return; }
+    if (g_internalCall) { g_state->realDrawIndexedInstanced(self, perInstance, instances, startIndex, baseVertex, startInstance); return; }
     gpuFrameCommandIfLive(self);
     // F44 (TEMPORARY instrument): before the verdict, so the bindings read are the game's; copies into EDVR's staging only.
     if (cockpitGlassLegacyLive() && self == g_state->ownerCtx) cockpitGlassBeforeDraw(self); if (cockpitGlassProbeLive() && self == g_state->ownerCtx) cockpitGlassProbeDraw(self, 'X', perInstance, instances);   // TEMPORARY (cockpit_glass_probe.h): before the verdict
@@ -5859,7 +5580,7 @@ void STDMETHODCALLTYPE hookedDrawIndexedInstanced(ID3D11DeviceContext* self,
     DrawClock clock;
     // The sub-draw probe re-issues this draw from the verdict path, which
     // never sees these arguments. Stashed only while armed.
-    if (g_state->quadSkipArmed || quadProbeWants() || loaderPanelWants()) {
+    if (g_state->quadSkipArmed || quadProbeWants()) {
         g_state->qsIndexCount = perInstance;
         g_state->qsInstances = instances;
         g_state->qsStartIndex = startIndex;
@@ -5882,7 +5603,6 @@ void STDMETHODCALLTYPE hookedDrawIndexedInstanced(ID3D11DeviceContext* self,
         engineVelocityNoteSkinDraw(self, startInstance, instances);   // F2: a skinned family's draw lists the instance entries it reads
     }
     if (self == g_state->ownerCtx && pixelProbeLive(g_state)) pixelProbeBefore(g_state, self);
-    if (g_vrWorldWants && self == g_state->ownerCtx) vrWorldRouteDraw(self);
     const bool starGlow = vrStarGlowWanted() && self == g_state->ownerCtx;   // visual.star_glow (vr_star_glow.h): one relaxed load while off
     if (starGlow) vrStarGlowBeforeDraw(self);
     bool drew = false;
@@ -5950,25 +5670,12 @@ void STDMETHODCALLTYPE hookedDrawIndexedInstanced(ID3D11DeviceContext* self,
             // TEMPORARY (the concourse cull's VR bake, concourse_pane.h): while a bake runs, each eye's camera rows (VS b1 269..278) are copied on the GPU at its first
             // recognised scene draw of the frame. One relaxed load otherwise.
             if (recognisedScene && concourseVrBakeSnapArmed()) concoursePaneVrBakeSnapDraw(self);
-            // The VR camera census (vr_camera_census.h): at the 2D screen's composite, once an eye. g_vrWorldWants is true
-            // whenever the census is wanted, so with the key off this is one load of a false bool.
-            if (g_vrWorldWants && vrCameraCensusWanted()) cameraCensusEyeDraw(self);
-            // fix.vscreen_res_width = auto's footprint instrument: the same composite, the same moment. Armed only in the VR
-            // profile with the key auto; with the distance override applied to THIS draw its constants carry the scaled distance.
-            if (eyeGeometry && vscreenFootprintWanted())
-                footprintEyeDraw(self, v == DrawVerdict::kPanel ? g_state->distanceScale : 1.0f, baseVertex, startInstance);
-            // The VR world route re-issues this 2D screen composite into the eye's layer right after the game's
-            // own issue (ui_layer.h), and the door runs layer-only for the eye: the per-eye motion reissues below
-            // are unused while the route owns it (0.24 ms), so they are skipped -- but the RECOGNITION still runs.
-            // It is what keeps naming the world's source camera and depth for the next frames (the engine slot
-            // source and the weapon map depend on it), and it only ever ran inside screenMotionDraw.
-            if (screenMotionLive() && uiLayerWorldReissuePending()) screenMotionRecognize();
             // screenMotionLive() is the first term of both (screen_motion.h);
             // with fix.temporal_aa off these were two calls per draw that only
             // ever returned. Neither runs for a draw the UI layer took
             // (ui_layer.h): its pixels are not in the pass's input, and the
             // bound target and viewport are the layer's.
-            if (screenMotionLive() && !uiLayerRedirecting() && !uiLayerWorldReissuePending()) {
+            if (screenMotionLive() && !uiLayerRedirecting()) {
                 // The census (issue #38) times screen_motion.cpp's own GPU
                 // work now, not this call site: most calls into either
                 // function return above, at screenMotionLive()'s own flags
@@ -6644,16 +6351,13 @@ static void vScreenRefreshConfigBody(bool forced) {
     s->distanceIndex = readDistanceIndex(cfg);
     readEyeRenderSize(cfg, s);
     readCensusSkip(cfg, s);
-    fssResConfigure(cfg);
     remlokConfigure(cfg);
     holoConfigure(cfg);
     targetSharpConfigure(cfg);
-    wakePulseConfigure(cfg);
     uiDepthConfigure(cfg);
     uiLayerConfigure(cfg);
     scrimConfigure(cfg);
     quadProbeConfigure(cfg);
-    loaderPanelConfigure(cfg);
     splashDimConfigure(cfg);
     introPanelConfigure(cfg);
     introSkipConfigure(cfg);
@@ -6666,10 +6370,6 @@ static void vScreenRefreshConfigBody(bool forced) {
     backdropConfigure(cfg);
     fssPanelConfigure(cfg);
     fssRevealConfigure(runtimeFlatProfile());
-    // The transition-flash engine fix (transition_flash_eye_base.cpp), always on.
-    // The first call in a VR profile installs its consumer hook and reports
-    // Armed or Lost to the camera-buffer tap; later calls do nothing.
-    transitionFlashEyeBaseInstall();
     // The settings menu: its own keys, then the reload's diff -- every row's
     // value, the restart snapshot, and a toast for what changed from outside.
     menuConfigure(cfg);
@@ -6822,15 +6522,11 @@ EDVR_BOUNDARY_TICK(tkStarLight, "star_light");            // visual.star_light_c
 EDVR_BOUNDARY_TICK(tkObjectProbe, "object_probe");
 EDVR_BOUNDARY_TICK(tkPixelProbe, "pixel_probe");
 EDVR_BOUNDARY_TICK(tkBlendProbe, "blend_probe");   // TEMPORARY (blend_probe.h): arms, advances and reports a capture
-EDVR_BOUNDARY_TICK(tkWakePulse, "wake_pulse");
 EDVR_BOUNDARY_TICK(tkUiDepth, "ui_depth");
 EDVR_BOUNDARY_TICK(tkUiLayer, "ui_layer");
 EDVR_BOUNDARY_TICK(tkOrbitalWidth, "orbital_width");
 EDVR_BOUNDARY_TICK(tkSupercruiseBars, "supercruise_bars");
 EDVR_BOUNDARY_TICK(tkSrvTurretHud, "srv_turret_hud");
-EDVR_BOUNDARY_TICK(tkVrWorldRoute, "vr_world_route");
-EDVR_BOUNDARY_TICK(tkVrCameraCensus, "vr_camera_census");
-EDVR_BOUNDARY_TICK(tkVScreenFootprint, "vscreen_footprint");
 EDVR_BOUNDARY_TICK(tkScreenMotion, "screen_motion");
 EDVR_BOUNDARY_TICK(tkEngineVelocity, "engine_velocity");
 EDVR_BOUNDARY_TICK(tkCelestialMotion, "celestial_motion");
@@ -6846,7 +6542,6 @@ EDVR_BOUNDARY_TICK(tkSceneArrived, "scene_arrived");
 EDVR_BOUNDARY_TICK(tkIntroPanel, "intro_panel");
 EDVR_BOUNDARY_TICK(tkIntroCurve, "intro_curve");
 EDVR_BOUNDARY_TICK(tkIntroSkip, "intro_skip");
-EDVR_BOUNDARY_TICK(tkLoaderPanel, "loader_panel");
 EDVR_BOUNDARY_TICK(tkDrawCensusBoundary, "draw_census_boundary");
 EDVR_BOUNDARY_TICK(tkFssReveal, "fss_reveal");
 EDVR_BOUNDARY_TICK(tkRemlok, "remlok");
@@ -6895,7 +6590,6 @@ void vScreenFrameBoundary() {
         tkPixelProbe.run([&] { pixelProbeFrameBoundary(g_state->ownerCtx); depthWriterFrameBoundary(g_state->ownerCtx); });
         // Before drawGateSet below re-samples the draw gate, so a capture that starts here is seen by the next frame's first draw.
         tkBlendProbe.run([&] { blendProbeFrameBoundary(g_state->frameNo); });
-        tkWakePulse.run([&] { wakePulseReport(); });
         tkUiDepth.run([&] { uiDepthFrameBoundary(g_state->ownerCtx); });
         // fix.ui_quality: the layer's warm compile, the surfaces' five-second
         // cross-check and learning, the key's 30-second totals, and the end
@@ -6908,20 +6602,6 @@ void vScreenFrameBoundary() {
         tkSupercruiseBars.run([&] { supercruiseBarsFrameBoundary(g_state->ownerCtx); });
         // The SRV turret view's HUD pass (srv_turret.h, issue 140): settles a binding the last issue could not restore.
         tkSrvTurretHud.run([&] { srvTurretHudFrameBoundary(g_state->ownerCtx); });
-        // The VR world route (docs section 82) reads the world-screen gate the layer's boundary just computed, accounts the
-        // frame that ended, steps its ownership machine and arms its detector; the camera census runs after it. With
-        // the census off each returns at its first test when the route has nothing to do.
-        tkVrWorldRoute.run([&] { vrWorldRouteFrameBoundary(); });
-        tkVrCameraCensus.run([&] { vrCameraCensusFrameBoundary(); });
-        // fix.vscreen_res_width = auto's footprint instrument (vscreen_footprint.h): maps a sample whose copy has had time to
-        // run, and every 30 s prints its line and stores the on-foot head-on floor (p10) for the next launch's width. The gate it is
-        // handed is the one the route reads: the layer's world-screen gate while the layer is live, else the journal's word.
-        // Unarmed (the flat profile, an explicit width) it is one config read a second and returns.
-        tkVScreenFootprint.run([&] {
-            const bool onFoot = uiLayerLiveForWorldRoute() ? uiLayerWorldScreenHeld()
-                                                           : (journalOnFootKnown() && journalOnFoot());
-            vscreenFootprintFrameBoundary(g_state->ownerCtx, onFoot);
-        });
         tkScreenMotion.run([&] { screenMotionFrameBoundary(g_state->ownerCtx); });
         // presentFrameBoundary() already called engineVelocityNotePresentFrame() with the upcoming frame, so pass
         // clockAlreadyAdvanced=true so flat marker-plane eviction evaluates against the frame whose draws just ran.
@@ -6970,12 +6650,6 @@ void vScreenFrameBoundary() {
         // neither, said once when the scene arrives.
         tkIntroSkip.run([&] {
             introSkipTick(g_state->eyeDrawsLastFrame >= kSceneEyeDraws);
-        });
-        // The scene flag retires the loader fix when the intro ends: the
-        // same boundary the draw hook gates on, read at the frame edge.
-        tkLoaderPanel.run([&] {
-            loaderPanelTick(g_state->ownerCtx,
-                            g_state->eyeDrawsLastFrame >= kSceneEyeDraws);
         });
     }
     State* s = g_state;
@@ -7130,12 +6804,10 @@ void vScreenFrameBoundary() {
         // exposure-only install of being hooked over, with a solicited bug
         // report, is exactly the kind of lie this notice exists to end.
         const bool perDrawAskers = s->distanceEnabled;
-        char adviceBuf[1100];
         const char* advice;
         // The runtime paragraph goes on its own line AFTER the notice, not
         // inside it: this notice is already most of the log's 1200-byte line
         // buffer, and appending 784 more would truncate both mid-word.
-        bool explainRuntime = false;
         if (!perDrawAskers) {
             // Settled BEFORE the ask count is consulted: with every per-draw
             // consumer off, a zero eye-draw peak is structural whatever the
@@ -7157,21 +6829,6 @@ void vScreenFrameBoundary() {
                 "OpenComposite is a known one). ED-UP checks once a second and "
                 "re-patches -- look for VTableHook lines near this one saying "
                 "so. If there are none, report this log.";
-        } else if (!s->eyeW) {
-            // THE LINE THE RIFT S USER READ (2026-09-06). It ended "install
-            // openvr_api.dll as well" -- to a commander whose openvr_api.dll
-            // was installed, correct, and simply never opened, because the
-            // game was on its native Oculus back end. He then spent three
-            // rounds on his install. The advice is now whatever the module
-            // list actually supports; see vr_runtime.h.
-            snprintf(adviceBuf, sizeof(adviceBuf),
-                     "If one of those sizes is your eye texture, that is the collision -- change "
-                     "vscreen_res_width (2880 is safe, 1920 is off). If none "
-                     "of them is, this side is guessing at your eye textures because the openvr "
-                     "half has published nothing: %s. The next line says what to do about it.",
-                     vrRuntimeShortWhy());
-            advice = adviceBuf;
-            explainRuntime = true;
         } else {
             advice =
                 "If one of those sizes is your eye texture, that is the "
@@ -7194,7 +6851,6 @@ void vScreenFrameBoundary() {
             static_cast<unsigned long long>(s->panelExclusions),
             s->eyeW ? "has published its size" : "has published nothing",
             advice);
-        if (explainRuntime) vrRuntimeExplainOnce();
     }
 
     // ROLL THE SHAPE CANDIDATES, AND PROMOTE ONE IF THE DRAWS SAY SO.
@@ -7671,12 +7327,6 @@ void vScreenFrameBoundary() {
                                   [](char* out, size_t cap) { particleDescribeTarget(out, cap); }))
             Log::get().note("%s", line);
     }
-    // The engine fix's per-frame service: publishes the frame number its
-    // consumer hook reads (that hook can run on a scheduler job thread), logs
-    // a held frame, closes its event window, and owes the temporal pass its
-    // verdict once a held frame's eyes have been handed over. After
-    // glitchFrameBoundary, which closes the same frame.
-    transitionFlashEyeBaseFrameBoundary(s->frameNo);
     s->eyeDrawsThisFrame = 0;
     ++s->frameNo;
 
@@ -7695,38 +7345,9 @@ void vScreenFrameBoundary() {
 }
 
 void installVScreenFixes(ID3D11Device* device, HookMode mode) {
-    if (!device || g_state || g_transportSelected) return;
+    if (!device || g_state) return;
 
     Config& cfg = Config::get();
-    const bool wantVoid = false;
-    const float scale = 0.0f;
-    // Install the hooks whenever EITHER fix could be wanted now or later. Both
-    // are documented as changeable while the game runs, and a hook that was
-    // never installed cannot be switched on by editing a file -- so returning
-    // here on "nothing asked for" would make the documented behaviour impossible
-    // for anyone who starts with both off.
-    //
-    // The flash fix is part of that test, not a bystander. These context hooks
-    // are its ONLY source of the camera it watches and the frame boundary that
-    // counts its event windows -- it installs nothing itself. Consulting only
-    // the two panel fixes meant that turning both off, with panel_hooks_always =
-    // 0, silently took the flash fix with them: armed in the log, then nothing.
-    if (!wantVoid && scale == 1.0f && !glitchFrameWantsHooks() &&
-        !false &&
-        !false) {
-        // The optional fixes are deliberately dormant, but native discovery
-        // still needs the exact immediate-context transport. It has its own
-        // one-shot install and does not create State, configure a fix, or bind
-        // GPU timing. A failed vScreen install never reaches this branch, so
-        // it cannot acquire a second ExecuteCommandList hook.
-        if (!g_vScreenInstallAttempted) {
-            g_transportSelected = true;
-            (void)graphicsBridgeInstallTransport(device, mode);
-        }
-        return;
-    }
-    // Preserve the existing retry path after a failed optional-hook install,
-    // while forbidding a later switch to a second transport implementation.
     g_vScreenInstallAttempted = true;
 
     ID3D11DeviceContext* ctx = nullptr;
@@ -7765,21 +7386,19 @@ void installVScreenFixes(ID3D11Device* device, HookMode mode) {
     g_state = new State();
     g_state->installMs = stampMs();
     g_state->windowStartMs = g_state->installMs;
-    g_state->blackVoid = wantVoid;
-    g_state->distanceScale = scale;
-    g_state->distanceEnabled = scale != 1.0f;
+    g_state->blackVoid = false;
+    g_state->distanceScale = 0.0f;   // as the config reload sets it (the VR panel distance is gone)
+    g_state->distanceEnabled = true;
     g_state->distanceIndex = readDistanceIndex(cfg);
     readEyeRenderSize(cfg, g_state);
     readCensusSkip(cfg, g_state);
     remlokConfigure(cfg);
     holoConfigure(cfg);
     targetSharpConfigure(cfg);
-    wakePulseConfigure(cfg);
     uiDepthConfigure(cfg);
     uiLayerConfigure(cfg);
     scrimConfigure(cfg);
     quadProbeConfigure(cfg);
-    loaderPanelConfigure(cfg);
     splashDimConfigure(cfg);
     introPanelConfigure(cfg);
     introSkipConfigure(cfg);
@@ -7792,8 +7411,6 @@ void installVScreenFixes(ID3D11Device* device, HookMode mode) {
     backdropConfigure(cfg);
     fssPanelConfigure(cfg);
     fssRevealConfigure(runtimeFlatProfile());
-    // The engine fix. See the other call site's comment above.
-    transitionFlashEyeBaseInstall();
     sunglareConfigure(cfg);
     exposureConfigure(cfg);
     panelCurveConfigure(cfg);
@@ -8096,7 +7713,6 @@ extern "C" void* edvr_selftest_binding(unsigned int slot, uint32_t* generation) 
 namespace edvr {
 
 void shutdownVScreenFixes() {
-    graphicsBridgeUninstallTransport();
     if (!g_state) return;
 
     // Disarm the write watch before anything else. Leaving a page of somebody
@@ -8122,7 +7738,6 @@ void shutdownVScreenFixes() {
 
     g_state->distanceEnabled = false;
     panelCurveShutdown();
-    vscreenFootprintShutdown();
     particleShutdown();
     objectProbeShutdown();
     pixelProbeShutdown();
@@ -8143,8 +7758,6 @@ void shutdownVScreenFixes() {
     nightVisionShutdown();
     scrimShutdown();
     quadProbeShutdown();
-    wakePulseShutdown();
-    loaderPanelShutdown();
     splashDimShutdown();
     backdropShutdown();
     fssPanelShutdown();

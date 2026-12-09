@@ -9,7 +9,6 @@
 #include "../common/config.h"
 #include "../common/frame_flag.h"
 #include "../common/log.h"
-#include "transition_flash_eye_base.h"
 #include "transition_flash_eye_base_core.h"
 
 // The camera-buffer tap of the transition-flash engine fix (glitch_frame.h).
@@ -164,11 +163,6 @@ void glitchFrameObserve(const void* data, uint32_t bytes, const void* /*resource
     // Non-finite values compare false in both directions, so a NaN here would
     // pass every threshold test silently rather than failing one.
     if (!finite3(pos)) return;
-
-    // The engine fix's render tap (transition_flash_eye_base.cpp): it sees this
-    // pre-Unmap fill while an event's window is open and holds the frame at the
-    // first head-only one. The frame is s->frameNo -- the PRE-advance counter.
-    transitionFlashEyeBaseNoteSceneCB(s->frameNo, data, bytes);
 }
 
 void glitchFrameBoundary() {
