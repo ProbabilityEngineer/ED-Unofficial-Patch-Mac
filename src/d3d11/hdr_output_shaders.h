@@ -568,11 +568,14 @@ cbuffer edvrHdrNits : register(b13) { float4 edvrNits; float4 edvrRelease; };
 #define SHOULDER_COMPRESSION 1.5
 #define DISPLAY_GAMMA 2.2
 #define FP16_HEADROOM 64500.0
-// Where the straight line takes over, following F8 HDR highlights (advanced.hdr_release): Auto (and late) at the curve's output at
-// 60% of white, so everything the map shows below that is SDR's own and only what the curve squeezes towards its ceiling extends;
+// Where the straight line takes over, following F8 HDR highlights (advanced.hdr_release): Auto at 30% of white (below); late at
+// the curve's output at 60% of white, so everything the map shows below that is SDR's own and only what the curve squeezes towards its ceiling extends;
 // Vivid (midgrey) at mid grey, as the world's tone releases there, so more of the map rises above SDR.
 #define MAP_RELEASE_LATE 0.6
 #define MAP_RELEASE_MIDGREY 0.163979921774
+// Auto (2026-12-09): 30% of white, chosen on the System Map by eye (a live test key, 0.164 to 0.6): at 60% the curve's shoulder
+// had already faded the map's colours (washed out), at mid grey they were oversaturated. Flight's Auto releases at mid grey.
+#define MAP_RELEASE_AUTO 0.3
 #ifndef MAP_RELEASE_Y
 #define MAP_RELEASE_Y MAP_RELEASE_LATE
 #endif
@@ -626,7 +629,8 @@ float4 mapTone(float4 scene, float3 bloom) {
     // the world's tone reads them): 16 late, 128 auto fitted; neither (and not unbound) is midgrey or scene light, Vivid.
 #ifdef EDVR_LIVE_NITS
     const uint releaseFlags = (uint)(edvrNits.w + 0.5);
-    const float releaseY = releaseFlags == 0 || (releaseFlags & (16 | 128)) != 0 ? MAP_RELEASE_Y : MAP_RELEASE_MIDGREY;
+    const float releaseY = releaseFlags == 0 ? MAP_RELEASE_Y : (releaseFlags & 128) != 0 ? MAP_RELEASE_AUTO
+                         : (releaseFlags & 16) != 0 ? MAP_RELEASE_LATE : MAP_RELEASE_MIDGREY;
 #else
     const float releaseY = MAP_RELEASE_Y;
 #endif
