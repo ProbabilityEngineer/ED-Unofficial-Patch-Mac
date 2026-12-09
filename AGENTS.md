@@ -12,6 +12,10 @@ VR runtime, on-foot VR, installer, launcher, DLSS and XeSS were stripped
 (strip stages 1-2c). Test flights cost the owner real time: distinguish local
 checks from game results.
 
+New to the code? Read [docs/introduction.md](docs/introduction.md) first: the
+frame path with its files, the names left over from VR, and the contract with
+the DXMT fork (what each side reports and what ED-UP does on stock DXMT).
+
 ## Repositories and where things may go
 
 | Repository | Pushes | Never |
