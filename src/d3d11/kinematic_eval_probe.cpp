@@ -10,12 +10,12 @@ KinematicEvalProbe kinematicEvalProbe;
 
 namespace {
 const char* const kJobNames[KinematicEvalProbe::kJobCount]={
-    "Kinematic::UpdateRenderDataJob",   // body RVA 0x43245A0 (run thunk 0x42E2140)
-    "Kinematic::RenderDataBatch",       // body RVA 0x4322FA0 (run thunk 0x42E2710)
-    "Kinematic::UpdatePhysicsObjectsJob",// body RVA 0x432DF00 (run thunk 0x42E2160)
+    "Kinematic::UpdateRenderDataJob",   // body RVA 0x43AF1A0 (run thunk 0x42E2140)
+    "Kinematic::RenderDataBatch",       // body RVA 0x43ADBA0 (run thunk 0x42E2710)
+    "Kinematic::UpdatePhysicsObjectsJob",// body RVA 0x43B8B00 (run thunk 0x42E2160)
     "Kinematic::PrePhysicsAdvanceJob",  // body RVA 0x42E2150 (run is the body)
     "Kinematic::PrePhysicsAdvanceCurveJob",// body RVA 0x42E2170 (run is the body)
-    "Kinematic::Unnamed_BA0",           // body RVA 0x4324470 (run thunk 0x42E27C0)
+    "Kinematic::Unnamed_BA0",           // body RVA 0x43AF070 (run thunk 0x42E27C0)
 };
 }
 
@@ -727,7 +727,7 @@ void KinematicEvalProbe::writeJson(std::ostringstream& j) const {
      <<",\"max_items_per_call\":"<<bucketMaxItems_.load(std::memory_order_relaxed)
      <<"},\"bucket_items_direct\":[";
     {   // Names name the producer function; the fixture round-trips them verbatim.
-        static const char* const kNames[kDirectProducerCount]={"fun_144315a20","fun_14369f620"};
+        static const char* const kNames[kDirectProducerCount]={"fun_1443a0620","fun_14370d280"};
         for(uint32_t i=0;i<kDirectProducerCount;++i) {
             if(i)j<<',';
             const DirectBuildStat& s=direct_[i];

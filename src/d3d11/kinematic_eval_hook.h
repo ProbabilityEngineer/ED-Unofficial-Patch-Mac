@@ -30,7 +30,7 @@ void detachKinematicEvalHooks(KinematicEvalProbe* probe) noexcept;
 // were removed 2026-10-08.)
 
 // --- Engine-record velocity's emit feed (with fix.temporal_aa, phase 1) -----
-// FUN_144315A20 (direct producer 0) appends each kinematic rig record's
+// FUN_1443A0620 (direct producer 0) appends each kinematic rig record's
 // 0x150-byte pool records to its owner's node lists. The direct bracket calls
 // this observer AFTER the forward with the rig record (param_1), the owner
 // (param_2) and owner+0x2A4 read before and after -- the count of records the
@@ -58,7 +58,7 @@ const char* kinematicEvalMergeStatus() noexcept;
 using EngineClearObserverFn = void (*)(uintptr_t dictionary) noexcept;
 void kinematicEvalSetClearObserver(EngineClearObserverFn fn) noexcept;
 const char* kinematicEvalClearStatus() noexcept;
-// The vehicle rig's tap (vehicle_rig.cpp, issue 186): called with the record (param_1) after FUN_144315A20's forward returns, on the
+// The vehicle rig's tap (vehicle_rig.cpp, issue 186): called with the record (param_1) after FUN_1443A0620's forward returns, on the
 // producer's job thread, ONLY when the bracket already runs. It never opens the evaluator gate and has no want of its own: the game's evaluator runs exactly when it would without
 // the tap, and with engine motion off the tap is never called. Null = off: one atomic load.
 using VehicleRigEmitTapFn = void (*)(uintptr_t record) noexcept;
@@ -71,7 +71,7 @@ void kinematicEvalSetVehicleRigTap(VehicleRigEmitTapFn fn) noexcept;
 const char* kinematicEvalEmitAttach() noexcept;
 void kinematicEvalEmitDetach() noexcept;
 // Whether the observer above can be called at all: the hook set installed,
-// direct producer 0's relay (kinematic-build-144315a20) installed on its
+// direct producer 0's relay (kinematic-build-1443a0620) installed on its
 // own -- it stands down alone when CodeHook refuses it -- and the gate open.
 // False names the first missing piece in *why (a static string). Three
 // relaxed loads: engine-record velocity asks every frame, so that zero emit
@@ -102,7 +102,7 @@ const char* kinematicEvalSchedulerAttach() noexcept;
 void kinematicEvalSchedulerDetach() noexcept;
 
 // --- The cull gate probe's feed (advanced.cull_gate_capture) ----------------
-// FUN_144311C00, this file's evaluator target, IS the traversal's per-(record,
+// FUN_14439C820, this file's evaluator target, IS the traversal's per-(record,
 // view) gate, and FUN_1442B7040, the bucket bracket's target, is the
 // draw-item builder with its own per-view frustum (design doc §9). The probe
 // observes both through the relays already here: the gate's verdict AFTER the
@@ -144,7 +144,7 @@ bool kinematicEvalBuilderHooked() noexcept;
 const char* kinematicEvalPartTestStatus() noexcept;
 
 
-// The optimized station's producer-0 veto (FUN_144315A20, the emit hook's bracket): called with the record (rcx) and the owner (rdx) before the
+// The optimized station's producer-0 veto (FUN_1443A0620, the emit hook's bracket): called with the record (rcx) and the owner (rdx) before the
 // forward. True skips the forward and the emit observers after it: nothing is appended for the record. Producer 1 is never vetoed. Null = off.
 using DirectVetoFn = bool (*)(uintptr_t rec, uintptr_t owner) noexcept;
 void kinematicEvalSetDirectVeto(DirectVetoFn fn) noexcept;

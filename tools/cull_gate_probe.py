@@ -21,7 +21,7 @@ between the engine's and the pool's coordinates, the engine record behind
 each t33 record (its parts' world positions matched to the pool), and per
 engine record the per-eye verdicts of the three per-view tests -- the
 distance/LOD mask rec+0x208 (read by each eye view's own +0x570 bits, not its
-array index), the traversal gate FUN_144311C00, the draw-item builder's
+array index), the traversal gate FUN_14439C820, the draw-item builder's
 frustum -- beside the ledger's per-eye draws of its parts, with a per-slot
 tally (every claimant of a t33 slot kept, so a shadow-only twin at the same
 pivot never counts against a test) that says which test admits the pool
@@ -946,7 +946,7 @@ def part_row_terms(gate):
     camera (+0x540, xyz); size_ok, the screen-size term 0.5*(A*d + B) <= r
     (A = view +0x550, B = +0x560: the size of one pixel per metre of
     distance and its orthographic constant, FUN_14280F800); inside, the
-    frustum term (FUN_1404F4F10 on the view's dumped planes: out when
+    frustum term (FUN_1404F6030 on the view's dumped planes: out when
     n.c - w > r); f = A*(d - r)*s + B, the LOD distance (s = the context's
     +0x30). The third term, f <= t0 (the first float of the part's LOD
     table, param_1[4] -> *(entry+8), 0x80 bytes), and the LOD pick need that

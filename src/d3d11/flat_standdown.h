@@ -115,7 +115,7 @@ inline FlatFrameSeen flatFrameSeenFor(bool selected, FlatMonoReason reason) {
     return flatMonoReasonStructural(reason) ? FlatFrameSeen::Structural : FlatFrameSeen::Transient;
 }
 
-// Engine motion stood down (2026-11-11, session 183041): CodeHook refused kinematic-build-144315a20, so the emit hook
+// Engine motion stood down (2026-11-11, session 183041): CodeHook refused kinematic-build-1443a0620, so the emit hook
 // was never installed, and every selected frame then refused at engine-source-not-ready (24,980 refusals) while the
 // runtime still did its full per-draw work, 4-6 ms a frame. The selector cannot see that: the chain is fine. So a
 // frame that was treatable while the emit hook is refused for the process counts as refused for its structure, and

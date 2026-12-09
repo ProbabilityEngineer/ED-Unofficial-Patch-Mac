@@ -29,7 +29,7 @@ bool rd(void* dst, uintptr_t src, size_t n) noexcept {
 template <typename T>
 bool rdv(T* dst, uintptr_t src) noexcept { return rd(dst, src, sizeof(T)); }
 
-// The engine's own FUN_1404F4F10, guarded: returns false on a fault.
+// The engine's own FUN_1404F6030, guarded: returns false on a fault.
 bool frustumCall(CullGateProbe::FrustumFn fn, uintptr_t view, const float* point,
                  const float* interval, int32_t* out) noexcept {
     __try {
@@ -243,7 +243,7 @@ uint32_t CullGateProbe::noteBuilder(uintptr_t pose, uintptr_t ctx, uintptr_t mas
     b.pose = pose;
     b.ctx = ctx;
     b.activeMask = mask;
-    // Both callers (FUN_144322FA0:95, FUN_1443245A0:86) pass rec+0x210.
+    // Both callers (FUN_1443ADBA0:95, FUN_1443AF1A0:86) pass rec+0x210.
     const uintptr_t record = nibbles >= 0x210 ? nibbles - 0x210 : 0;
     b.record = record;
     uint64_t posePtr = 0;

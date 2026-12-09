@@ -346,7 +346,7 @@ static bool wiredTables(const std::string& shaderBuild, const std::string& varia
 }
 // The radar anchor moved in the game (experimental.srv_turret_radar_anchor; srv_radar_anchor.cpp). srv_turret.cpp: the key read with its literal default and said on the settings line; the frame
 // tick publishes the offset made from `on` (and from false in flat); a 5559BD94 draw the game's anchor carries is the game's own BEFORE it is counted; the draw path's switch needs the hook armed, the mode on or
-// reversed and the placement holding our offset; the shutdown shuts the gates. The setter hook: build 334925's identity, its prologue and the vtables; its callback ADDS the offset through the pure rule
+// reversed and the placement holding our offset; the shutdown shuts the gates. The setter hook: build 337337's identity, its prologue and the vtables; its callback ADDS the offset through the pure rule
 // (srv_turret_math.h radarPlacementMove) and hands the original the sum, and no code writes the placement fields itself (the first build's replace dropped the radar 1.96 m).
 // edup.ini ships the key in [experimental] with its ui: line (no menu token), default camera; build.bat compiles the file; the address audit lists it as exact-build only.
 static bool wiredAnchor(const std::string& module, const std::string& hook, const std::string& ini, const std::string& build, const std::string& audit) {
@@ -375,7 +375,7 @@ static bool wiredAnchor(const std::string& module, const std::string& hook, cons
     const size_t handed = found(sum) ? hook.find("return forward(iface, reinterpret_cast<uintptr_t>(Q), r8, r9);", sum) : npos;
     const bool adds = found(rule) && found(handed) && hook.find("return", sum) == handed && !found(hook.find("0x15B0")) && !found(hook.find("0x15F0")) && !found(hook.find("volatile uint32_t*"));
     const bool pinned = found(hook.find("constexpr uintptr_t kSetterRva = 0x38563A0;")) && found(hook.find("constexpr uintptr_t kObjectVtableRva = 0x5511DE8;")) &&
-                        found(hook.find("constexpr uintptr_t kInterfaceVtableRva = 0x5511F18;")) && found(hook.find("constexpr uint32_t kStamp = 0x6ADA8048u, kImageSize = 0x640C000u;")) &&
+                        found(hook.find("constexpr uintptr_t kInterfaceVtableRva = 0x5511F18;")) && found(hook.find("constexpr uint32_t kStamp = 0x6B18149Du, kImageSize = 0x64DC000u;")) &&
                         hook.find("if (stamp != kStamp || size != kImageSize) {", hook.find("RadarAnchorHookState srvRadarAnchorArm(char* whyOut, size_t cap) {")) <
                             hook.find("RadarAnchorHookState srvRadarAnchorState() {") &&   // the setter's own arm checks the build (the slot camera's arm has its own check)
                         found(hook.find("{0x48, 0x83, 0xEC, 0x48, 0x0F, 0x10, 0x02, 0x0F, 0x11, 0x81, 0x28, 0x15, 0x00, 0x00, 0x0F, 0x10, 0x4A, 0x10}")) &&
@@ -448,7 +448,7 @@ static bool wiredWriters(const std::string& vscreen, const std::string& module) 
            found(module.find("constexpr uint64_t kSchematicTerrainVs = 0x4EDE4BC9003BE352ull;"));
 }
 // CAMERA MODE (flight fe0b2560; srv_turret_math.h THE RADAR'S OWN CAMERA): the mode publishes a zero setter offset (the restore gives the game its placement back) and no yield (the setter's yield is for
-// on and reversed); the slot hook is pinned to build 334925 (the stamp and size, the RVA, the slot vtable, the 21 prologue bytes) and records only (no logging, no allocation); it
+// on and reversed); the slot hook is pinned to build 337337 (the stamp and size, the RVA, the slot vtable, the 21 prologue bytes) and records only (no logging, no allocation); it
 // hands the original the moved copy only for a radar slot (st::radarSlotTest) and the game's camera otherwise; the copy is rebased, then moved, with VP marked dirty; the frame tick
 // publishes D from the radar forward key and turns the writer watch on (camera mode alone); the draw path sends the radar's own picture billboards through the regular radar path and leaves the rest.
 static bool wiredSlotCamera(const std::string& module, const std::string& hook, const std::string& math) {
@@ -701,7 +701,7 @@ static void wiringCases() {
     check(wiredWriters(vscreen, module), "the radar picture's writers: the terrain schematic's and the Scorpion icon's render targets recorded from the draw path, a billboard matched on this frame's alone");
     check(!wiredWriters(replaced(vscreen, "if (owner && srvTurretRadarWritersOn()) srvTurretRadarWriterDraw(self, bindingShaderHash(BindSlot::Vs));", ""), module),
           "control: no writer watch (no billboard can match) trips the pin");
-    check(wiredSlotCamera(module, anchorHook, mathText), "camera mode: a zero setter offset and no yield, the slot hook pinned to build 334925 and quiet, the moved copy for a radar slot only, rebased then moved with VP dirty, D published, the radar's own billboards on the regular path");
+    check(wiredSlotCamera(module, anchorHook, mathText), "camera mode: a zero setter offset and no yield, the slot hook pinned to build 337337 and quiet, the moved copy for a radar slot only, rebased then moved with VP dirty, D published, the radar's own billboards on the regular path");
     check(!wiredSlotCamera(module, anchorHook, replaced(mathText, "mode == RadarAnchorMode::kCamera || radarForwardCm <= 0) return o;", "radarForwardCm <= 0) return o;")), "control: camera mode that still moves the placement trips the pin");
     check(!wiredSlotCamera(replaced(module, "on && setterMode && a.state", "on && a.state"), anchorHook, mathText), "control: camera mode with the anchor yield trips the pin");
     check(!wiredSlotCamera(module, replaced(anchorHook, "if (radar <= 0) return forward(slot, cam, r8, r9);", "(void)radar;"), mathText), "control: the moved camera handed to a slot that is not the radar's trips the pin");

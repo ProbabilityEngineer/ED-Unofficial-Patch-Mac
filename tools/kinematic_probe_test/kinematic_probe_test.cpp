@@ -337,9 +337,9 @@ void caseDirectBuild() {
           "9: producer 1 keeps a separate stat set (index 2 ignored)");
     std::ostringstream j;
     p.writeJson(j);
-    check(j.str().find("\"bucket_items_direct\":[{\"producer\":\"fun_144315a20\","
+    check(j.str().find("\"bucket_items_direct\":[{\"producer\":\"fun_1443a0620\","
                        "\"calls\":3,\"items\":47,\"neg_deltas\":1,\"read_faults\":1,"
-                       "\"max_items_per_call\":40},{\"producer\":\"fun_14369f620\","
+                       "\"max_items_per_call\":40},{\"producer\":\"fun_14370d280\","
                        "\"calls\":1,\"items\":900,\"neg_deltas\":0,\"read_faults\":0,"
                        "\"max_items_per_call\":900}]") != std::string::npos,
           "9: both producers serialize");

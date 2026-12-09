@@ -5,7 +5,7 @@
 // cache, so that pattern opens a new TCP connection and runs a full TLS
 // handshake for every file of a load. Keeping one multi handle per pump thread
 // leaves the cache in place: the same requests go out in the same order, and
-// a later request on that thread reuses the connection. On build 334925 an
+// a later request on that thread reuses the connection. On build 337337 an
 // early Continue dropped from about 64 s to about 10 s once this was in place.
 //
 // A handle that has been idle for more than 50 s is replaced. libcurl only

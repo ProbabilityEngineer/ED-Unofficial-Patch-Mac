@@ -26,7 +26,7 @@ void check(bool ok, const char* what) {
 template <typename T> void put(std::vector<uint8_t>& block, size_t off, const T& v) { std::memcpy(block.data() + off, &v, sizeof(T)); }
 uintptr_t addr(const std::vector<uint8_t>& block) { return reinterpret_cast<uintptr_t>(block.data()); }
 
-// The stand-in for FUN_1404F4F10: view 0 inside (1), view 1 outside (-1),
+// The stand-in for FUN_1404F6030: view 0 inside (1), view 1 outside (-1),
 // view 2 straddling (0) -- keyed by the view's own bit index (+0x578).
 uint64_t __fastcall fakeFrustum(uintptr_t view, const float* point, const float* interval) {
     uint32_t bit = 0;

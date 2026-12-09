@@ -2,9 +2,9 @@
 // takes (vehicle_frame.h) is the cockpit rig's root record, read at the emit; vehicle_rig.cpp is the glue (the hook, the SEH memory policy, the log). No game, no Windows:
 // tools\vehicle_rig_test drives it on plain memory, with a fault-injecting memory policy.
 //
-// WHAT IT READS. docs / the analysis note verify_20261104_vehicle_rig.txt (build 334925): the camera's ICameraTargetShip names the player's ship and its "ShipCockpit" module entity; each has
+// WHAT IT READS. docs / the analysis note verify_20261104_vehicle_rig.txt (build 337337): the camera's ICameraTargetShip names the player's ship and its "ShipCockpit" module entity; each has
 // an IKinematicRig interface I; the rig instance is R = *(I+0x2F0) (a POINTER: 0x4327EC0, 0x43280C0 and 0x43265F0 all load it from I+0x2F0 before reading +0x20, +0x30 or +0x280), its records
-// are one array of 0x2F0-byte records at *(R+0x280), count at *(R+0x298); the records are the ones the emit hook (FUN_144315A20) receives.
+// are one array of 0x2F0-byte records at *(R+0x280), count at *(R+0x298); the records are the ones the emit hook (FUN_1443A0620) receives.
 //
 // EVERYTHING HERE IS READ-ONLY. A memory policy M supplies `bool read(void* dst, uintptr_t src, size_t n)` (false on a fault); nothing writes the game.
 #pragma once
@@ -23,7 +23,7 @@ constexpr uint64_t kMaxRecords = 4096;       // a count past this is a wrong rea
 constexpr uint64_t kRecordStride = 0x2F0;
 constexpr uint32_t kReadyState = 4;          // I+0x328: 0 dead, 1 waiting, 2, 3 creating RT, 4 ready, 5 destroying RT, 6 destroying MT
 
-// The offsets (build 334925). H = a handle block, I = the IKinematicRig interface, R = the rig instance, rec = a rig record.
+// The offsets (build 337337). H = a handle block, I = the IKinematicRig interface, R = the rig instance, rec = a rig record.
 constexpr uintptr_t kHandleEntity = 0xC8;    // *(H+0xC8) = the entity E (0x647E90); *(H+0xC0) is the state
 constexpr uintptr_t kHandleState = 0xC0;
 constexpr uintptr_t kIfaceRig = 0x2F0;       // R = *(I+0x2F0)

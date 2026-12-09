@@ -25,16 +25,16 @@ namespace {
 
 using namespace mappointer;
 
-// Build 334925's addresses, each resolved through src\common\game_build.h (gameRva) so an unknown build finds them by signature or the pointer stands
+// Build 337337's addresses, each resolved through src\common\game_build.h (gameRva) so an unknown build finds them by signature or the pointer stands
 // down. kProjectRva is the projector's world-to-viewport function (vtable +0x18): uint64 f(void* k, const float* in, int idx, float* out). The hover
 // calls it through `call rbx` and returns to kPointerReturnRva (inside GalaxyMapVisualisation); the stars' calls go through the same function from
 // elsewhere. kCursorRva is the mouse cursor's per-frame update, rcx = the cursor object. kSystemPointerReturnRva is the same call in the System Map's per-frame step (docs/build-334925.md):
 // the same K and the same pointer block's +0x30, and its answer goes to the map's hover and select, which compare it in viewport x, y with each body projected through K. Optional: a build
 // where it is not found keeps the Galaxy Map's pointer, and the System Map stays as the game made it.
-constexpr uint32_t kProjectRva = 0x28948F0;
+constexpr uint32_t kProjectRva = 0x28DA290;
 constexpr uint32_t kPointerReturnRva = 0x3B91EE9;
 constexpr uint32_t kSystemPointerReturnRva = 0x3AF92A7;
-constexpr uint32_t kCursorRva = 0x474A740;
+constexpr uint32_t kCursorRva = 0x47E8B20;
 constexpr uint32_t kRvas[] = {kProjectRva, kPointerReturnRva, kCursorRva};
 constexpr uint32_t kSystemRvas[] = {kSystemPointerReturnRva};
 constexpr uint8_t kProjectPrologue[10] = {0x48, 0x89, 0x5C, 0x24, 0x08, 0x57, 0x48, 0x83, 0xEC, 0x40};

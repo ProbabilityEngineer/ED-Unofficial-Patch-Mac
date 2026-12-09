@@ -1,4 +1,4 @@
-// Build 334925 only (hook_signatures.py AUDIT_EXACT_ONLY). The two functions and
+// Build 337337 only (hook_signatures.py AUDIT_EXACT_ONLY). The two functions and
 // the pump's calls to them are not in the signature table yet, so an unknown
 // build stands down instead of guessing. The bytes below were read from
 // EliteDangerous64 of that build.
@@ -215,7 +215,7 @@ void netKeepaliveInstall() noexcept {
         return;
     }
     if (!gameBuildKnown()) {
-        standDown("this process is not build 334925");
+        standDown("this process is not build 337337");
         return;
     }
     const auto base = reinterpret_cast<std::uintptr_t>(GetModuleHandleW(nullptr));
@@ -240,8 +240,8 @@ void netKeepaliveInstall() noexcept {
     const bool prologuePins = sameBytes(initPrologue, kInitPrologue, sizeof(kInitPrologue)) &&
                               sameBytes(cleanupPrologue, kCleanupPrologue, sizeof(kCleanupPrologue));
     if (!keepArming(true, true, callPins, prologuePins)) {
-        standDown(callPins ? "curl_multi_init or curl_multi_cleanup does not begin with build 334925's bytes"
-                           : "the pump's call to curl_multi_init or curl_multi_cleanup is not build 334925's bytes");
+        standDown(callPins ? "curl_multi_init or curl_multi_cleanup does not begin with build 337337's bytes"
+                           : "the pump's call to curl_multi_init or curl_multi_cleanup is not build 337337's bytes");
         return;
     }
 
@@ -283,7 +283,7 @@ void netKeepaliveInstall() noexcept {
     }
     g_pool.setEnv(env);
     g_phase.store(1, std::memory_order_release);
-    Log::get().note("connection reuse: armed on build 334925: relays at %p and %p, beside the exe; each HTTP pump keeps one libcurl multi "
+    Log::get().note("connection reuse: armed on build 337337: relays at %p and %p, beside the exe; each HTTP pump keeps one libcurl multi "
                     "handle, so later loading requests reuse its TLS connection; a handle idle more than 50 s is replaced; counts for 600 s",
                     static_cast<void*>(g_initRelay), static_cast<void*>(g_cleanupRelay));
     HANDLE thread = CreateThread(nullptr, 0, &reportThread, nullptr, 0, nullptr);

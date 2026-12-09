@@ -8,7 +8,7 @@ rebuild moves left out of the comparison.  This tool is step 1: the offline
 generator, a copy of the runtime matcher in Python, and a check that measures
 whether the matcher would have found every address on builds we hold.
 
-    python tools/hook_signatures.py generate --exe analysis/EliteDangerous64-334925.exe ^
+    python tools/hook_signatures.py generate --exe analysis/EliteDangerous64-337337.exe ^
         --rvas .agents/build-334925/map_all.json --out build/hook_signatures.json [--dry-run]
     python tools/hook_signatures.py resolve --table build/hook_signatures.json --exe <exe>
     python tools/hook_signatures.py check --table build/hook_signatures.json --exe <exe> ^
@@ -2012,7 +2012,7 @@ AUDIT_NOT_ADDRESSES = (
     ("d3d11/draw_record_tag.h", (0x00A5C35A,), "the draw-record sentinel's XOR salt"),
     ("d3d11/flat_stationary_camera_capture.cpp", (0x6000000,),
      "the known build's bound on the RVAs the capture logs (an unknown build uses its SizeOfImage)"),
-    ("d3d11/scheduler_stack_probe.h", (0x4DB6000,),
+    ("d3d11/scheduler_stack_probe.h", (0x4E64000,),
      "the known build's end of .text, a stack-scan bound (an unknown build reads its own from the PE header)"),
 )
 _INT_TYPES = {"uintptr_t", "intptr_t", "uint64_t", "int64_t", "uint32_t", "int32_t", "size_t",

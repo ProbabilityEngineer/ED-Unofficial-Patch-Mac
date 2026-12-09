@@ -1,4 +1,4 @@
-// The pure half of native on foot's avatar hooks (native_on_foot_hooks.h): the build-334925 identity the build-keyed hooks share, the three
+// The pure half of native on foot's avatar hooks (native_on_foot_hooks.h): the build-337337 identity the build-keyed hooks share, the three
 // hooked functions' prologues, the camera controller's mode byte, the avatar dither-fade guard, the avatar component's part table and the
 // local-avatar tests, the census text, and the machine code of the callback relay. No Windows, no game and no Config, so
 // tools\native_on_foot_hooks_test drives the same code the DLL compiles.
@@ -16,14 +16,14 @@
 namespace edvr {
 namespace avh {
 
-// ---- identity: build 334925 ---------------------------------------------------------------------------------------------
-constexpr uintptr_t kControllerRva = 0x2DF3EA0;   // VesselCameraMountControl's update (rcx = the controller), vtable only
-constexpr uintptr_t kAvatarFadeRva = 0x3DD8C60;   // AvatarModelComponent's per-frame dither fade (rcx = the component, void): the head hiding's hook
+// ---- identity: build 337337 ---------------------------------------------------------------------------------------------
+constexpr uintptr_t kControllerRva = 0x2E3E1D0;   // VesselCameraMountControl's update (rcx = the controller), vtable only
+constexpr uintptr_t kAvatarFadeRva = 0x3E62180;   // AvatarModelComponent's per-frame dither fade (rcx = the component, void): the head hiding's hook
 constexpr uintptr_t kFadeModeRva = 0x5EA0C78;     // int, .data: the dither fade's mode, -1 = auto (the game's own); when not -1 every avatar gets
                                                   // enabled = (mode != 0) and amount = the float at kFadeAmountRva
 constexpr uintptr_t kFadeAmountRva = 0x60211F8;   // float, .data (zero-initialised, so 0)
-constexpr uint32_t kExpectedTimestamp = 1792704584u;   // the PE TimeDateStamp and SizeOfImage the other build-keyed hooks use
-constexpr uint32_t kExpectedImageSize = 104906752u;
+constexpr uint32_t kExpectedTimestamp = 1796740253u;   // the PE TimeDateStamp and SizeOfImage the other build-keyed hooks use
+constexpr uint32_t kExpectedImageSize = 105758720u;
 
 constexpr size_t kControllerPrologueBytes = 15;
 // `mov [rsp+8],rbx; mov [rsp+10h],rbp; mov [rsp+18h],rsi`. CodeHook steals the first (5 bytes).
@@ -32,14 +32,14 @@ inline constexpr uint8_t kControllerPrologue[kControllerPrologueBytes] = {
 
 constexpr size_t kAvatarFadePrologueBytes = 16;
 // `mov r11,rsp; push rbx; push rsi; push rdi; sub rsp,110h; mov rax,[rip+disp32]`: CodeHook steals 5 (`mov r11,rsp`, `push rbx`, `push rsi`), no
-// rip-relative byte among them (the disp32 is past byte 16, which is not compared). The entry is 32-byte aligned (32 mod 64 on build 334925).
+// rip-relative byte among them (the disp32 is past byte 16, which is not compared). The entry is 32-byte aligned (32 mod 64 on build 337337).
 inline constexpr uint8_t kAvatarFadePrologue[kAvatarFadePrologueBytes] = {
     0x4C, 0x8B, 0xDC, 0x53, 0x56, 0x57, 0x48, 0x81, 0xEC, 0x10, 0x01, 0x00, 0x00, 0x48, 0x8B, 0x05};
 
 // The skeleton interface's FindJoint(const char* name) -> u16 (0xFFFF = none), shared by RuntimeRigComponent and AnimatedObject (rcx = the
 // interface, rdx = the name): native on foot hooks it (callback relay, original first) to learn which interfaces the game attaches the local
 // player's avatars to. `mov [rsp+8],rbx` is the first instruction, five bytes with no rip-relative displacement: CodeHook steals exactly five.
-constexpr uintptr_t kFindJointRva = 0xFDEBB0;
+constexpr uintptr_t kFindJointRva = 0x10098F0;
 constexpr size_t kFindJointPrologueBytes = 16;
 inline constexpr uint8_t kFindJointPrologue[kFindJointPrologueBytes] = {
     0x48, 0x89, 0x5C, 0x24, 0x08, 0x57, 0x48, 0x83, 0xEC, 0x20, 0x48, 0x8B, 0x01, 0x48, 0x8B, 0xFA};
@@ -223,11 +223,11 @@ struct Sink {
 
 // ---- hiding the head parts of the local third-person avatar ---------------------------------------------------------------------
 // The avatar (AvatarModelComponent, "AMC") keeps 54 parts at AMC+0x11B0, 0x680 bytes each (the part enum is the index; the names are the table at
-// +0x5E9F820). A part has up to four instances (variants k = 0..3 at entry+0x10+8k) and, per instance, a VIEW MASK qword at entry+0x5F0+8k that the game's
-// visibility job zeroes and ORs every frame and the submit job (the one that calls the dither fade, 0x3DD8C60, at 0x3DA4A5B) reads right after the fade:
+// +0x5F64BF0). A part has up to four instances (variants k = 0..3 at entry+0x10+8k) and, per instance, a VIEW MASK qword at entry+0x5F0+8k that the game's
+// visibility job zeroes and ORs every frame and the submit job (the one that calls the dither fade, 0x3E62180, at 0x3DA4A5B) reads right after the fade:
 // an instance whose mask is zero is skipped (cmp qword ptr [r14],0 at 0x3DA4CFE). So a zero written after the fade returns removes the instance from every
 // view for that frame, race-free (the same thread), and nothing is restored: the game rewrites the masks next frame. (NOTES_p2.txt.)
-constexpr uintptr_t kPartNameTableRva = 0x5E9F820;
+constexpr uintptr_t kPartNameTableRva = 0x5F64BF0;
 constexpr uint32_t kPartCount = 54;
 constexpr uint32_t kPartStride = 0x680, kPartVariants = 4;
 constexpr uint32_t kOffAmcParts = 0x11B0;          // the part entry: AMC + this + idx*stride (the instance and mask offsets below are inside it)
@@ -285,14 +285,14 @@ inline bool isLocalAmc(uint32_t avatarPoseId, uint64_t avatarPose, uint64_t skel
 }
 // Which FindJoint call is an avatar attach: the caller is one of the two attach sites AND the name is the povCamera literal. Trivial on purpose: the hook sees
 // every FindJoint call of every system. 0 = site 1, 1 = site 2, -1 = neither.
-constexpr uintptr_t kFindSite1Rva = 0x19B3FD5, kFindSite2Rva = 0x19B4059, kPovNameRva = 0x51FCAD0;
+constexpr uintptr_t kFindSite1Rva = 0x19B3FD5, kFindSite2Rva = 0x19B4059, kPovNameRva = 0x52ADB00;
 inline int findCaptureSite(uintptr_t returnAddress, uintptr_t name, uintptr_t site1, uintptr_t site2, uintptr_t povName) {
     if (povName == 0 || name != povName) return -1;
     if (returnAddress == site1) return 0;
     if (returnAddress == site2) return 1;
     return -1;
 }
-// Is a site-2 attach the second half of the same invocation as the thread's last site-1 attach? 0x19B3F40 attaches ONE humanoid's avatars per call: index 1
+// Is a site-2 attach the second half of the same invocation as the thread's last site-1 attach? 0x19EC760 attaches ONE humanoid's avatars per call: index 1
 // (third person) at site 1, then index 0 (first person) at site 2, both from one frame (no push between: the return-address slot is the same address), and only
 // the local player has a first-person avatar. A pair is the local avatar's when the site-1 attach is still pending on this thread, sits at the same stack slot,
 // and is a different interface. A lone site-1 attach is any humanoid's (an NPC's) and never latches.

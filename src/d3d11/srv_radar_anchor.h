@@ -3,7 +3,7 @@
 //
 // The Scorpion's radar disc is a game hologram: the radar's terrain schematic is drawn from the live camera into a texture and shown on a billboard (vs 5559BD94). At the stock
 // turret camera the schematic's volume lies about 0.44 m BEHIND the eye, so the game's visibility gate keeps the picture's camera frozen and the picture is empty. This moves the
-// volume forward in the game itself, so the game frames, renders and billboards it right. Two hooks, build 334925 only (any other build, or a prologue that differs, stands a hook
+// volume forward in the game itself, so the game frames, renders and billboards it right. Two hooks, build 337337 only (any other build, or a prologue that differs, stands a hook
 // down and patches nothing):
 //   * the placement setter, for on and reversed (0x38563A0, interface slot +0x28 of the schematic's interface at obj+0x58; RCX = obj+0x58, RDX = the 4x4 P whose translation row is the
 //     hologram's place relative to the anchor, in the anchor's axes): the hook ADDS the offset to P's translation and calls the original with the sum (srv_turret_math.h
@@ -59,7 +59,7 @@ struct RadarAnchorStats {
 };
 RadarAnchorStats srvRadarAnchorStats();
 
-// THE SLOT CAMERA (experimental.srv_turret_radar_anchor = camera; docs\srv-turret-hud-2026-10-30.md, "the radar's own camera moved back"). The second hook, build 334925 only, on the
+// THE SLOT CAMERA (experimental.srv_turret_radar_anchor = camera; docs\srv-turret-hud-2026-10-30.md, "the radar's own camera moved back"). The second hook, build 337337 only, on the
 // schematic slot's update 0x36BF3C0 (RCX = the slot, RDX = the camera it frames, gates, billboards and renders its picture from): for the radar's slots (srv_turret_math.h
 // radarSlotTest: the terrain disc's and the Scorpion icon's, both lists, so both eyes) while a back distance is published, the original gets a private copy of the camera moved back by it
 // along the turret's forward (st::radarCameraBack, st::cameraMoveBy); every other call gets the game's camera. Once (later calls return the first answer): verify the build and the

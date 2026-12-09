@@ -1,6 +1,6 @@
 #pragma once
 // Pure, platform-agnostic hardware scaling and runtime pump-budget decisions
-// for Elite Dangerous's asset streaming boost (build 334925).
+// for Elite Dangerous's asset streaming boost (build 337337).
 //
 // No Win32 headers, no global state: unit-tested directly by stream_boost_test.
 
@@ -10,7 +10,7 @@
 namespace edvr {
 namespace stream_boost {
 
-// Stock Elite Dangerous (build 334925) streaming parameters.
+// Stock Elite Dangerous (build 337337) streaming parameters.
 constexpr uint32_t kStockStreamLoadCap = 30u;    // cmp rsi, 0x1e at StreamLoad (exe+0x9E8935)
 constexpr uint32_t kMaxStreamLoadCap = 256u;     // via 7-byte `cmp rsi, imm32` replacing `cmp rsi, 0x1e; movzx eax, al` (bounded below 512 to avoid O(N^2) TickActive overhead)
 constexpr uint32_t kStockPoolCap = 16u;          // SetMaxConcurrentStreams(16) at startup
@@ -43,7 +43,7 @@ constexpr uint32_t kBoostPendingThreshold = 8u;
 constexpr double kFlatTightFrameMs = 33.0;
 constexpr double kVrTightFrameMs = 11.0;
 
-// StreamCategory entry flag bitfield (build 334925, entry +0x14).
+// StreamCategory entry flag bitfield (build 337337, entry +0x14).
 constexpr uint32_t kFlagLoadableBit = 0x20000000u;
 
 inline bool isEntryWantLoad(float prio, uint32_t flags) noexcept {

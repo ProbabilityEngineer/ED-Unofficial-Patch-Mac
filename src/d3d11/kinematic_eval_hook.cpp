@@ -29,8 +29,8 @@ using RigEvalFn = uintptr_t (__fastcall*)(uintptr_t,uintptr_t);
 // param_5/param_6 and corrupt the items.
 using BucketFn = uintptr_t (__fastcall*)(uintptr_t,uintptr_t,uintptr_t,uintptr_t,
                                          uintptr_t,uintptr_t);
-// The direct bucket producers take the bucket as param_2: FUN_144315A20
-// has four register params, FUN_14369F620 three. One four-param forward
+// The direct bucket producers take the bucket as param_2: FUN_1443A0620
+// has four register params, FUN_14370D280 three. One four-param forward
 // covers both -- the three-param callee never reads r9, which is volatile.
 using DirectBuildFn = uintptr_t (__fastcall*)(uintptr_t,uintptr_t,uintptr_t,uintptr_t);
 
@@ -134,14 +134,14 @@ struct HookEntry {
 };
 
 // Job bodies behind the run thunks (recovered from the hash-verified exe,
-// SHA-256 ed5a8f8c...; thunk jmps decoded 2026-09-19):
+// SHA-256 acfbf3b2...; thunk jmps decoded 2026-09-19):
 constexpr uintptr_t kJobRvas[KinematicEvalProbe::kJobCount]={
-    0x43245A0, // UpdateRenderDataJob   (thunk 0x42E2140)
-    0x4322FA0, // render-data batch     (thunk 0x42E2710)
-    0x432DF00, // UpdatePhysicsObjectsJob (thunk 0x42E2160)
+    0x43AF1A0, // UpdateRenderDataJob   (thunk 0x42E2140)
+    0x43ADBA0, // render-data batch     (thunk 0x42E2710)
+    0x43B8B00, // UpdatePhysicsObjectsJob (thunk 0x42E2160)
     0x42E2150, // PrePhysicsAdvanceJob  (run IS the body)
     0x42E2170, // PrePhysicsAdvanceCurveJob (run IS the body)
-    0x4324470, // unnamed table BA0     (thunk 0x42E27C0)
+    0x43AF070, // unnamed table BA0     (thunk 0x42E27C0)
 };
 
 int64_t qpcNow() noexcept {
@@ -150,7 +150,7 @@ int64_t qpcNow() noexcept {
     return t.QuadPart;
 }
 
-// Job 2 (UpdatePhysicsObjectsJob, 0x432DF00) bit-compare-gates its NODE
+// Job 2 (UpdatePhysicsObjectsJob, 0x43B8B00) bit-compare-gates its NODE
 // matrix writes and appends every changed node to a dirty queue: the job
 // descriptor's +0x18 is a pointer to the queue's atomic append counter
 // (decomp_432B2A0, param_1[3]; flushed in 0x20 batches by FUN_14489C9F0).
@@ -274,30 +274,30 @@ HookEntry g_jobEntries[KinematicEvalProbe::kJobCount]={
 };
 HookEntry g_bucketEntry{"kinematic-bucket-build",KinematicEvalProbe::kBucketBuildRva,
                         reinterpret_cast<void*>(&bucketBuildObserved)};
-HookEntry g_primaryEntry{"engine-primary-rigid-emit",0x42B6D50u,
+HookEntry g_primaryEntry{"engine-primary-rigid-emit",0x4341940u,
                          reinterpret_cast<void*>(&primaryBuildObserved),&primaryGate};
-HookEntry g_poolCopyEntry{"engine-primary-pool-copy",0x4C846A0u,
+HookEntry g_poolCopyEntry{"engine-primary-pool-copy",0x4D31DC0u,
                           reinterpret_cast<void*>(&poolCopyObserved),&primaryGate};
-HookEntry g_poolMergeEntry{"engine-primary-list-merge",0x43513A0u,
+HookEntry g_poolMergeEntry{"engine-primary-list-merge",0x43DC000u,
                            reinterpret_cast<void*>(&poolMergeObserved),&primaryGate};
-HookEntry g_poolClearEntry{"engine-primary-list-clear",0x3684630u,
+HookEntry g_poolClearEntry{"engine-primary-list-clear",0x36F2390u,
                            reinterpret_cast<void*>(&poolClearObserved),&primaryGate};
 HookEntry g_directEntries[KinematicEvalProbe::kDirectProducerCount]={
-    {"kinematic-build-144315a20",KinematicEvalProbe::kDirectBuildRvas[0],
+    {"kinematic-build-1443a0620",KinematicEvalProbe::kDirectBuildRvas[0],
      reinterpret_cast<void*>(&directBuild0)},
-    {"kinematic-build-14369f620",KinematicEvalProbe::kDirectBuildRvas[1],
+    {"kinematic-build-14370d280",KinematicEvalProbe::kDirectBuildRvas[1],
      reinterpret_cast<void*>(&directBuild1)},
 };
 
 // --- The builder's per-part test (FUN_1442B6BE0), the gate probe's third site
 // decomp_42B3FC0.txt: f(param_1 = the builder's six-pointer block at its
 // rbp+0x70, param_2 = {u32 LOD, u8 passed}, param_3 = the view); frustum
-// (FUN_1404F4F10 at 0x1442B6C86) and screen-size/LOD on the part's own sphere.
+// (FUN_1404F6030 at 0x1442B6C86) and screen-size/LOD on the part's own sphere.
 // Its only caller is the builder's sub-item loop (0x1442B77B1; the other
 // xref, 0x1462B1388, is outside any function). The observer reads the
 // builder's frame around that call, so the signature below is not only the
 // prologue: it is every instruction the frame offsets were read from, in the
-// hash-verified exe (build 334925). Any mismatch stands this hook down alone.
+// hash-verified exe (build 337337). Any mismatch stands this hook down alone.
 constexpr uintptr_t kPartTestRva=0x42B6BE0u;
 constexpr uintptr_t kPartCallReturnRva=0x42B77B6u;   // after the call at 0x1442B77B1
 // mov [rsp+10h],rbx; mov [rsp+18h],rsi; push rdi; sub rsp,50h; mov rax,[rcx]; mov rdi,r8
@@ -379,8 +379,8 @@ __declspec(noinline) uintptr_t __fastcall evalObserved(uintptr_t descriptor,uint
 
 // Built v12: Elite's own off-screen branch of the rig eval 0x431DC40, performed in place of its body (bytes 0x431DE81..0x431DEA0; decomp_431AFE0.txt
 // lines 97 to 103). With collection = rig+0x348 (decomp line 78): [collection+0x629] = 0 (the byte written as r13b, which is zero on this path: r13
-// is cleared at 0x431DC77 and not written again); FUN_1443509B0(collection+0x300), which is mov dword [rcx+0x2A4], 0 (owner count); then, when
-// [collection+0x2E0] (the pipe) is non-null, FUN_1442B8380(pipe), which is add rcx,0x78 and jmp 0x1443509B0 (pipe+0x31C = 0). Both callees are
+// is cleared at 0x431DC77 and not written again); FUN_1443DB5D0(collection+0x300), which is mov dword [rcx+0x2A4], 0 (owner count); then, when
+// [collection+0x2E0] (the pipe) is non-null, FUN_144342F80(pipe), which is add rcx,0x78 and jmp 0x1443DB5D0 (pipe+0x31C = 0). Both callees are
 // Microsoft x64 with one argument in rcx: void(__fastcall*)(uintptr_t). Returns false, having written nothing, when the collection cannot be read;
 // any fault after the first write is counted and reported as a forward (the caller forwards).
 // Built v12.1: the rig whose evaluation forward is running on this thread (0 outside one). Set by rigEvalObserved around its forward.
@@ -393,7 +393,7 @@ std::atomic<uintptr_t> g_offScreenOwnerCall{0},g_offScreenPipeCall{0};
 // The off-screen branch's field witnesses (issue 124, docs\design-game-update-signatures-2026-10-25.md, 2026-10-25 round 2), all in the rig
 // eval's matched fragment [0x431DD7D, 0x431DECA): mov rbx,[rdi+0x348] (the collection), lea rcx,[rbx+0x300] (the owner-count call's
 // argument), mov byte [rbx+0x629],r13b (the byte the emulation writes), mov rcx,[rbx+0x2E0] (the pipe). The callees carry their own
-// (0x43509B0: mov dword [rcx+0x2A4],0; 0x42B8380: add rcx,0x78). On an unknown build each must be found before the veto attaches.
+// (0x43DB5D0: mov dword [rcx+0x2A4],0; 0x4342F80: add rcx,0x78). On an unknown build each must be found before the veto attaches.
 constexpr uint32_t kOffScreenWitnessRvas[4]={0x431DD7Du,0x431DE81u,0x431DE88u,0x431DE94u};
 bool rigOffScreenEmulate(uintptr_t rig) noexcept {
     const uintptr_t ownerCall=g_offScreenOwnerCall.load(std::memory_order_acquire),pipeCall=g_offScreenPipeCall.load(std::memory_order_acquire);
@@ -419,8 +419,8 @@ bool rigOffScreenEmulate(uintptr_t rig) noexcept {
     __try {
         for(int i=0;i<steps;++i) {
             if(kinds[i]==1)      *reinterpret_cast<volatile uint8_t*>(args[i])=0;          // mov byte [rbx+0x629], r13b (0)
-            else if(kinds[i]==2) reinterpret_cast<OffScreenCallFn>(ownerCall)(args[i]);  // lea rcx,[rbx+0x300]; call 0x43509B0
-            else if(kinds[i]==3) reinterpret_cast<OffScreenCallFn>(pipeCall)(args[i]);  // rcx = [rbx+0x2E0]; call 0x42B8380
+            else if(kinds[i]==2) reinterpret_cast<OffScreenCallFn>(ownerCall)(args[i]);  // lea rcx,[rbx+0x300]; call 0x43DB5D0
+            else if(kinds[i]==3) reinterpret_cast<OffScreenCallFn>(pipeCall)(args[i]);  // rcx = [rbx+0x2E0]; call 0x4342F80
         }
         done=true;
     } __except(EXCEPTION_EXECUTE_HANDLER) {
@@ -563,7 +563,7 @@ EDVR_JOB_WRAPPER(3) EDVR_JOB_WRAPPER(4) EDVR_JOB_WRAPPER(5)
 // the counters at entry and exit attributes appends to this call; summed
 // per session they are the engine-side item production the D3D11 draw
 // census joins against. Both append paths are covered: the inline site and
-// FUN_1442B6D50 run inside the forwarded call.
+// FUN_144341940 run inside the forwarded call.
 constexpr uint32_t kBucketWalkCap=64u;
 struct BucketSnap { uintptr_t bucket; int32_t start; };
 
@@ -824,7 +824,7 @@ uintptr_t __fastcall directBracket(uint32_t producer,uintptr_t a,uintptr_t b,
         } __except(EXCEPTION_EXECUTE_HANDLER) {items=0;neg=0;fault=true;}
     }
     kinematicEvalProbe.noteDirectBuild(producer,items,neg,fault);
-    // Engine-record velocity: FUN_144315A20 (producer 0) only, after the
+    // Engine-record velocity: FUN_1443A0620 (producer 0) only, after the
     // forward, while the records it appended are still this job's alone.
     if(producer==0 && !fault) {
         const auto emit=emitObserver.load(std::memory_order_acquire);
@@ -878,31 +878,31 @@ bool ensureInstalled(uintptr_t base) noexcept {
         if(!installOne(g_directEntries[i],base)) {
             // Same stand-down-alone rule; bucket_items_direct[i].calls == 0
             // with installed status is the signature, and CodeHook logs
-            // under the site's own name (kinematic-build-144315a20 /
-            // kinematic-build-14369f620).
+            // under the site's own name (kinematic-build-1443a0620 /
+            // kinematic-build-14370d280).
         }
     }
     return true;
 }
 
 // An unknown build only (issue 124): one line per hook entry, once, saying whether the signature resolver found it (at: its RVA in the
-// running build, 0 when not found) and, when found, why it still stands down (refusal, or null). Nothing on build 334925.
+// running build, 0 when not found) and, when found, why it still stands down (refusal, or null). Nothing on build 337337.
 void noteUnknownBuild(HookEntry& entry,uintptr_t at,const char* refusal) noexcept {
     if(entry.noted || gameBuildKnown() || !gameBuildIdentity(nullptr,nullptr))return;
     entry.noted=true;
     if(!at)
-        Log::get().note("kinematic hooks: %s, and %s (0x%llX in build 334925) was not found by signature; it stands down.",
+        Log::get().note("kinematic hooks: %s, and %s (0x%llX in build 337337) was not found by signature; it stands down.",
                         gameBuildText(),entry.name,static_cast<unsigned long long>(entry.rva));
     else if(refusal)
-        Log::get().note("kinematic hooks: %s (0x%llX in build 334925) was found by signature on %s at 0x%llX, but %s; it stands down.",
+        Log::get().note("kinematic hooks: %s (0x%llX in build 337337) was found by signature on %s at 0x%llX, but %s; it stands down.",
                         entry.name,static_cast<unsigned long long>(entry.rva),gameBuildText(),static_cast<unsigned long long>(at),refusal);
     else
-        Log::get().note("kinematic hooks: %s (0x%llX in build 334925) was found by signature on %s at 0x%llX.",
+        Log::get().note("kinematic hooks: %s (0x%llX in build 337337) was found by signature on %s at 0x%llX.",
                         entry.name,static_cast<unsigned long long>(entry.rva),gameBuildText(),static_cast<unsigned long long>(at));
 }
 
 // The executable check for the shared install: the evaluator found in the
-// running build (build 334925: its own RVA; an unknown build: by signature)
+// running build (build 337337: its own RVA; an unknown build: by signature)
 // and its prologue (or our own patch already there). Mirrors
 // KinematicEvalProbe::validateExecutableLocked without touching probe
 // state -- this file's copy-culture is deliberate.
@@ -920,13 +920,13 @@ bool targetValid(uintptr_t base) noexcept {
         valid=gamePinMatches(static_cast<uint32_t>(KinematicEvalProbe::kEvalRva),got,kPrologue,sizeof(kPrologue)) ||
                kinematicEvalHooksMatch(base+evalRva);
     } __except(EXCEPTION_EXECUTE_HANDLER) {return false;}
-    if(!valid)noteUnknownBuild(g_evalEntry,evalRva,"its prologue is not build 334925's outside the masked fields");
+    if(!valid)noteUnknownBuild(g_evalEntry,evalRva,"its prologue is not build 337337's outside the masked fields");
     return valid;
 }
 
 bool installOne(HookEntry& entry,uintptr_t base) noexcept {
     const uintptr_t rva=gameRva(static_cast<uint32_t>(entry.rva));
-    // An unknown build's line comes after the outcome, so "found" never precedes a refusal (nothing is logged on build 334925).
+    // An unknown build's line comes after the outcome, so "found" never precedes a refusal (nothing is logged on build 337337).
     if(!rva){noteUnknownBuild(entry,0,nullptr);return false;}
     entry.relay=allocateRelay(base+rva);
     if(!entry.relay){
@@ -972,7 +972,7 @@ bool patchIsOurs(const HookEntry& entry,uintptr_t base) noexcept {
     return bytes[0]==0xE9 && actual==displacement && std::memcmp(bytes+5,tail,sizeof(tail))==0;
 }
 
-// The n (<= 64) bytes at addr, copied into out for a pin compare by gamePinMatches (an exact compare on build 334925); null when n is
+// The n (<= 64) bytes at addr, copied into out for a pin compare by gamePinMatches (an exact compare on build 337337); null when n is
 // too long. No __try and no noexcept of its own: it runs under its caller's __try, which a fault reaches as before.
 const uint8_t* copied(uintptr_t addr,uint8_t (&out)[64],size_t n) {
     if(n>sizeof(out))return nullptr;
@@ -981,13 +981,13 @@ const uint8_t* copied(uintptr_t addr,uint8_t (&out)[64],size_t n) {
 }
 
 // FUN_1442B6BE0's build-keyed signature: null when the image is build
-// 334925 (or an unknown build where the signature resolver found it) and
+// 337337 (or an unknown build where the signature resolver found it) and
 // every byte the part observer's frame offsets rest on is in place (the
 // prologue, or our own patch followed by the prologue's rest); otherwise
 // the reason the hook stands down.
 
 const char* partTestSignature(uintptr_t base,const HookEntry& entry) noexcept {
-    if(!gameBuildIdentity(nullptr,nullptr))return "not build 334925 (no PE header)";
+    if(!gameBuildIdentity(nullptr,nullptr))return "not build 337337 (no PE header)";
     // The part test and the end of the builder's call to it in the running build (an unknown build: by signature, 0 when not found).
     const uintptr_t testRva=gameRva(static_cast<uint32_t>(kPartTestRva)),callEnd=gameRva(static_cast<uint32_t>(kPartCallReturnRva));
     if(!testRva||!callEnd)
@@ -1007,10 +1007,10 @@ const char* partTestSignature(uintptr_t base,const HookEntry& entry) noexcept {
         uint8_t b[64]{};
         for(const CodeBytes& c:kPartFrame) {
             const uintptr_t at=gameRva(static_cast<uint32_t>(c.rva));
-            if(!at)return "an unknown build, and the builder frame (FUN_1442B7040 in build 334925) was not found by signature";
+            if(!at)return "an unknown build, and the builder frame (FUN_1442B7040 in build 337337) was not found by signature";
             if(!gamePinMatches(static_cast<uint32_t>(c.rva),copied(base+at,b,c.n),c.b,c.n))return c.why;
         }
-        // The call's rel32 reaches the part test: the last pin holds it on build 334925; an unknown build's masked compare skips it.
+        // The call's rel32 reaches the part test: the last pin holds it on build 337337; an unknown build's masked compare skips it.
         int32_t rel=0;std::memcpy(&rel,reinterpret_cast<const void*>(base+callEnd-4),4);
         if(base+callEnd+static_cast<intptr_t>(rel)!=base+testRva)
             return "an unknown build: the builder's call found by signature does not reach FUN_1442B6BE0 found by signature";
@@ -1032,7 +1032,7 @@ bool partPatchIsOurs(uintptr_t base) noexcept {
            std::memcmp(bytes+5,kPartPrologue+5,sizeof(bytes)-5)==0;
 }
 
-// Verified build 334925: primary ABI/prologue, its sole builder callsite,
+// Verified build 337337: primary ABI/prologue, its sole builder callsite,
 // dictionary key/owner loads, and terminal append count. No guessed frame.
 const char* primarySignature(uintptr_t base) noexcept {
     constexpr uint8_t prologue[]={0x48,0x89,0x5C,0x24,0x10,0x48,0x89,0x6C,0x24,0x20,
@@ -1041,18 +1041,18 @@ const char* primarySignature(uintptr_t base) noexcept {
     constexpr uint8_t append[]={0x48,0xFF,0x42,0x18,0xFF,0x86,0xA4,0x02,0x00,0x00};
     constexpr uint8_t key[]={0x4C,0x8D,0x71,0x40}; // lea r14,[rcx+40h]
     constexpr uint8_t owner[]={0x48,0x8B,0x76,0x20}; // mov rsi,[rsi+20h]
-    // Every address below in the running build: build 334925, itself; an unknown build, found by signature (0: not found).
-    const uintptr_t primary=gameRva(0x42B6D50u),primaryEnd=gameRva(0x42B6D55u),caller=gameRva(0x42B7463u),callerEnd=gameRva(0x42B7468u),
-                    appendAt=gameRva(0x42B6FF8u),keyAt=gameRva(0x42B6D7Bu),ownerAt=gameRva(0x42B6EFCu),outerAt=gameRva(0x42B7040u),
+    // Every address below in the running build: build 337337, itself; an unknown build, found by signature (0: not found).
+    const uintptr_t primary=gameRva(0x4341940u),primaryEnd=gameRva(0x4341945u),caller=gameRva(0x42B7463u),callerEnd=gameRva(0x42B7468u),
+                    appendAt=gameRva(0x4341BE8u),keyAt=gameRva(0x434196Bu),ownerAt=gameRva(0x4341AECu),outerAt=gameRva(0x42B7040u),
                     outerEnd=gameRva(0x42B7045u);
     if(!primary||!primaryEnd||!caller||!callerEnd||!appendAt||!keyAt||!ownerAt||!outerAt||!outerEnd)
-        return "an unknown build, and the primary emit or its builder (0x42B6D50, 0x42B7040 in build 334925) was not found by signature";
+        return "an unknown build, and the primary emit or its builder (0x4341940, 0x42B7040 in build 334925) was not found by signature";
     __try {
         uint8_t got[sizeof(prologue)]{};
         std::memcpy(got,reinterpret_cast<const void*>(base+primary),sizeof(got));
-        if(g_primaryEntry.ready.load(std::memory_order_acquire) && gamePinMatches(0x42B6D50u,got,prologue,sizeof(got)))
+        if(g_primaryEntry.ready.load(std::memory_order_acquire) && gamePinMatches(0x4341940u,got,prologue,sizeof(got)))
             return "our primary patch is gone";
-        if(!gamePinMatches(0x42B6D50u,got,prologue,sizeof(got))) {
+        if(!gamePinMatches(0x4341940u,got,prologue,sizeof(got))) {
             int32_t jump=0;std::memcpy(&jump,got+1,4);
             const intptr_t expected=reinterpret_cast<intptr_t>(g_primaryEntry.relay)-intptr_t(base+primaryEnd);
             if(!g_primaryEntry.relay || got[0]!=0xE9 || jump!=expected ||
@@ -1060,13 +1060,13 @@ const char* primarySignature(uintptr_t base) noexcept {
         }
         uint8_t b[64]{};
         if(!gamePinMatches(0x42B7463u,copied(base+caller,b,sizeof(call)),call,sizeof(call)))return "primary caller mismatch";
-        // The call's rel32 reaches the primary: the pin holds it on build 334925; an unknown build's masked compare skips it.
+        // The call's rel32 reaches the primary: the pin holds it on build 337337; an unknown build's masked compare skips it.
         int32_t rel=0;std::memcpy(&rel,reinterpret_cast<const void*>(base+caller+1),4);
         if(base+callerEnd+static_cast<intptr_t>(rel)!=base+primary)
             return "an unknown build: the builder's call found by signature does not reach the primary emit found by signature";
-        if(!gamePinMatches(0x42B6FF8u,copied(base+appendAt,b,sizeof(append)),append,sizeof(append)))return "primary append mismatch";
-        if(!gamePinMatches(0x42B6D7Bu,copied(base+keyAt,b,sizeof(key)),key,sizeof(key)))return "primary key mismatch";
-        if(!gamePinMatches(0x42B6EFCu,copied(base+ownerAt,b,sizeof(owner)),owner,sizeof(owner)))return "primary owner mismatch";
+        if(!gamePinMatches(0x4341BE8u,copied(base+appendAt,b,sizeof(append)),append,sizeof(append)))return "primary append mismatch";
+        if(!gamePinMatches(0x434196Bu,copied(base+keyAt,b,sizeof(key)),key,sizeof(key)))return "primary key mismatch";
+        if(!gamePinMatches(0x4341AECu,copied(base+ownerAt,b,sizeof(owner)),owner,sizeof(owner)))return "primary owner mismatch";
         if(gameBuildKnown()) {
             uint64_t primaryHash=0xCBF29CE484222325ull,outerHash=primaryHash;
             for(uintptr_t i=5;i<0x2DA;++i)primaryHash=(primaryHash^*reinterpret_cast<const uint8_t*>(base+primary+i))*0x100000001B3ull;
@@ -1074,7 +1074,7 @@ const char* primarySignature(uintptr_t base) noexcept {
             if(primaryHash!=0x7C7152F32F46C674ull)return "primary body mismatch";
             if(outerHash!=0xD7B91C22824F5886ull)return "outer builder body mismatch";
         } else {   // an unknown build: the bodies hold displacements; the whole-function match proves every other byte of them
-            if(!gamePinProvenByMatch(0x42B6D55u,0x2D5))return "an unknown build, and the primary body is not proven by its signature match";
+            if(!gamePinProvenByMatch(0x4341945u,0x2D5))return "an unknown build, and the primary body is not proven by its signature match";
             if(!gamePinProvenByMatch(0x42B7045u,0xC91))return "an unknown build, and the outer builder body is not proven by its signature match";
         }
         // The complete outer body certifies six-argument setup and record/
@@ -1109,25 +1109,25 @@ const char* poolCopySignature(uintptr_t base) noexcept {
     constexpr uint8_t layout[]={0x48,0x8B,0x81,0xD0,0x00,0x00,0x00,0x4C,0x8B,0xF9,
         0x48,0x8B,0x59,0x10,0x48,0x8B,0x50,0x10,0x48,0x8B,0x82,0x00,0x01,0x00,0x00,
         0x4C,0x8B,0xB2,0x80,0x01,0x00,0x00,0x8B,0x68,0x10};
-    // In the running build: build 334925, itself; an unknown build, found by signature (0: not found).
-    const uintptr_t copier=gameRva(0x4C846A0u),copierEnd=gameRva(0x4C846A5u),layoutAt=gameRva(0x4C846BCu);
-    if(!copier||!copierEnd||!layoutAt)return "an unknown build, and the pool copier (0x4C846A0 in build 334925) was not found by signature";
+    // In the running build: build 337337, itself; an unknown build, found by signature (0: not found).
+    const uintptr_t copier=gameRva(0x4D31DC0u),copierEnd=gameRva(0x4D31DC5u),layoutAt=gameRva(0x4D31DDCu);
+    if(!copier||!copierEnd||!layoutAt)return "an unknown build, and the pool copier (0x4D31DC0 in build 337337) was not found by signature";
     __try {
         uint8_t got[sizeof(prologue)]{};
         std::memcpy(got,reinterpret_cast<const void*>(base+copier),sizeof(got));
-        if(!gamePinMatches(0x4C846A0u,got,prologue,sizeof(got))) {
+        if(!gamePinMatches(0x4D31DC0u,got,prologue,sizeof(got))) {
             int32_t actual=0;std::memcpy(&actual,got+1,4);
             if(!g_poolCopyEntry.relay || got[0]!=0xE9 ||
                actual!=reinterpret_cast<intptr_t>(g_poolCopyEntry.relay)-intptr_t(base+copierEnd) ||
                std::memcmp(got+5,prologue+5,sizeof(got)-5))return "pool copier prologue mismatch";
         } else if(g_poolCopyEntry.ready.load(std::memory_order_acquire))return "our pool copier patch is gone";
         uint8_t b[64]{};
-        if(!gamePinMatches(0x4C846BCu,copied(base+layoutAt,b,sizeof(layout)),layout,sizeof(layout)))return "pool copier layout mismatch";
+        if(!gamePinMatches(0x4D31DDCu,copied(base+layoutAt,b,sizeof(layout)),layout,sizeof(layout)))return "pool copier layout mismatch";
         if(gameBuildKnown()) {
             uint64_t hash=0xCBF29CE484222325ull;
             for(uintptr_t i=5;i<0x283;++i)hash=(hash^*reinterpret_cast<const uint8_t*>(base+copier+i))*0x100000001B3ull;
             if(hash!=0x9786D5F14E4CCA55ull)return "pool copier body mismatch";
-        } else if(!gamePinProvenByMatch(0x4C846A5u,0x27E))return "an unknown build, and the pool copier body is not proven by its signature match";
+        } else if(!gamePinProvenByMatch(0x4D31DC5u,0x27E))return "an unknown build, and the pool copier body is not proven by its signature match";
         return nullptr;
     } __except(EXCEPTION_EXECUTE_HANDLER) {return "pool copier image unreadable";}
 }
@@ -1142,16 +1142,16 @@ void ensurePoolCopy(uintptr_t base) noexcept {
 
 void ensurePoolMerge(uintptr_t base) noexcept {
     const char* why=nullptr;
-    // In the running build: build 334925, itself; an unknown build, found by signature (0: not found).
-    const uintptr_t merge=gameRva(0x43513A0u),mergeEnd=gameRva(0x43513A5u);
+    // In the running build: build 337337, itself; an unknown build, found by signature (0: not found).
+    const uintptr_t merge=gameRva(0x43DC000u),mergeEnd=gameRva(0x43DC005u);
     if(!merge||!mergeEnd) {
-        g_mergeStatus.store("an unknown build, and the list merge (0x43513A0 in build 334925) was not found by signature",std::memory_order_release);
+        g_mergeStatus.store("an unknown build, and the list merge (0x43DC000 in build 337337) was not found by signature",std::memory_order_release);
         return;
     }
     __try {
         constexpr uint8_t prologue[]={0x40,0x53,0x41,0x54,0x48,0x83,0xEC,0x28};
         uint8_t got[sizeof(prologue)]{};std::memcpy(got,reinterpret_cast<const void*>(base+merge),sizeof(got));
-        if(!gamePinMatches(0x43513A0u,got,prologue,sizeof(got))) {
+        if(!gamePinMatches(0x43DC000u,got,prologue,sizeof(got))) {
             int32_t jump=0;std::memcpy(&jump,got+1,4);
             if(!g_poolMergeEntry.relay || got[0]!=0xE9 ||
                jump!=reinterpret_cast<intptr_t>(g_poolMergeEntry.relay)-intptr_t(base+mergeEnd) ||
@@ -1163,7 +1163,7 @@ void ensurePoolMerge(uintptr_t base) noexcept {
             uint64_t hash=0xCBF29CE484222325ull;
             for(uintptr_t i=8;i<0x2A0;++i)hash=(hash^*reinterpret_cast<const uint8_t*>(base+merge+i))*0x100000001B3ull;
             if(hash!=0x70748E8D5FFA83CCull)why="merge body mismatch";
-        } else if(!gamePinProvenByMatch(0x43513A8u,0x298))why="an unknown build, and the merge body is not proven by its signature match";
+        } else if(!gamePinProvenByMatch(0x43DC008u,0x298))why="an unknown build, and the merge body is not proven by its signature match";
     } __except(EXCEPTION_EXECUTE_HANDLER){why="merge image unreadable";}
     if(why){g_mergeStatus.store(why,std::memory_order_release);return;}
     if(!g_poolMergeEntry.ready.load(std::memory_order_acquire) && !installOne(g_poolMergeEntry,base)) {
@@ -1172,20 +1172,20 @@ void ensurePoolMerge(uintptr_t base) noexcept {
     g_mergeStatus.store("hooked",std::memory_order_release);
 }
 void ensurePoolClear(uintptr_t base) noexcept {
-    // Verified build334925: void(dictionary RCX, allocatorOwner RDX),
+    // Verified build337337: void(dictionary RCX, allocatorOwner RDX),
     // specialized 336-byte nodes using DAT_145F00D70. Entire native body
     // [3684635,3684782) FNV below has no PE relocations; own entry separately.
     const char* why=nullptr;
-    // In the running build: build 334925, itself; an unknown build, found by signature (0: not found).
-    const uintptr_t clear=gameRva(0x3684630u),clearEnd=gameRva(0x3684635u);
+    // In the running build: build 337337, itself; an unknown build, found by signature (0: not found).
+    const uintptr_t clear=gameRva(0x36F2390u),clearEnd=gameRva(0x36F2395u);
     if(!clear||!clearEnd) {
-        g_clearStatus.store("an unknown build, and the typed clear (0x3684630 in build 334925) was not found by signature",std::memory_order_release);
+        g_clearStatus.store("an unknown build, and the typed clear (0x36F2390 in build 337337) was not found by signature",std::memory_order_release);
         return;
     }
     __try {
         constexpr uint8_t prologue[]={0x48,0x89,0x4C,0x24,0x08};
         uint8_t got[5]{};std::memcpy(got,reinterpret_cast<const void*>(base+clear),5);
-        if(!gamePinMatches(0x3684630u,got,prologue,5)) {
+        if(!gamePinMatches(0x36F2390u,got,prologue,5)) {
             int32_t jump=0;std::memcpy(&jump,got+1,4);
             if(!g_poolClearEntry.relay || got[0]!=0xE9 ||
                jump!=reinterpret_cast<intptr_t>(g_poolClearEntry.relay)-intptr_t(base+clearEnd))why="clear prologue mismatch";
@@ -1194,7 +1194,7 @@ void ensurePoolClear(uintptr_t base) noexcept {
             uint64_t hash=0xCBF29CE484222325ull;
             for(uintptr_t i=5;i<0x152;++i)hash=(hash^*reinterpret_cast<const uint8_t*>(base+clear+i))*0x100000001B3ull;
             if(hash!=0xEEC934673BEEED00ull)why="typed clear body mismatch";
-        } else if(!gamePinProvenByMatch(0x3684635u,0x14D))why="an unknown build, and the typed clear body is not proven by its signature match";
+        } else if(!gamePinProvenByMatch(0x36F2395u,0x14D))why="an unknown build, and the typed clear body is not proven by its signature match";
     } __except(EXCEPTION_EXECUTE_HANDLER){why="clear image unreadable";}
     if(why){g_clearStatus.store(why,std::memory_order_release);return;}
     if(!g_poolClearEntry.ready.load(std::memory_order_acquire) && !installOne(g_poolClearEntry,base)) {
@@ -1215,7 +1215,7 @@ void ensurePartTest(uintptr_t base) noexcept {
     if(why) {g_partStatus.store(why,std::memory_order_release);return;}
     const uintptr_t partReturn=gameRva(static_cast<uint32_t>(kPartCallReturnRva));   // found: partTestSignature checked it
     if(!partReturn){
-        g_partStatus.store("an unknown build, and the part test's call return (in build 334925) was not found by signature",
+        g_partStatus.store("an unknown build, and the part test's call return (in build 337337) was not found by signature",
                            std::memory_order_release);
         return;
     }
@@ -1252,13 +1252,13 @@ const char* kinematicEvalRigVetoAttach() noexcept {
         if(!patchIsOurs(g_evalEntry,base))return "opcode_mismatch";
         if(!g_rigEvalEntry.ready.load(std::memory_order_acquire))
             return "CodeHook refused kinematic-rig-eval; its own line names why";
-        const uintptr_t ownerCall=gameRva(0x43509B0u),pipeCall=gameRva(0x42B8380u);
+        const uintptr_t ownerCall=gameRva(0x43DB5D0u),pipeCall=gameRva(0x4342F80u);
         if(!ownerCall||!pipeCall)
-            return "an unknown build, and the off-screen branch's callees (0x43509B0, 0x42B8380 in build 334925) were not found by signature";
+            return "an unknown build, and the off-screen branch's callees (0x43DB5D0, 0x4342F80 in build 337337) were not found by signature";
         uint32_t missing=0;
         if(!gameRvasFound(kOffScreenWitnessRvas,4,&missing)) {
             static char why[200];   // under g_installMutex; the same text on every call for one build
-            std::snprintf(why,sizeof(why),"an unknown build, and the off-screen branch's field witness 0x%X (in build 334925) was not found by "
+            std::snprintf(why,sizeof(why),"an unknown build, and the off-screen branch's field witness 0x%X (in build 337337) was not found by "
                           "signature",missing);
             return why;
         }
@@ -1292,7 +1292,7 @@ const char* kinematicEvalDirectVetoAttach() noexcept {
         if(!ensureInstalled(base))return "install_failed";
         if(!patchIsOurs(g_evalEntry,base))return "opcode_mismatch";
         if(!g_directEntries[0].ready.load(std::memory_order_acquire))
-            return "CodeHook refused kinematic-build-144315a20; its own line names why";
+            return "CodeHook refused kinematic-build-1443a0620; its own line names why";
         directVetoWanted.store(true,std::memory_order_release);
         recomputeGateLocked();
         return "installed";
@@ -1412,7 +1412,7 @@ bool kinematicEvalEmitHookLive(const char** why) noexcept {
     if(!g_evalEntry.ready.load(std::memory_order_acquire))
         reason="the kinematic hook set is not installed; the emit's attach line names why";
     else if(!g_directEntries[0].ready.load(std::memory_order_acquire))
-        reason="CodeHook refused kinematic-build-144315a20; its own line names why";
+        reason="CodeHook refused kinematic-build-1443a0620; its own line names why";
     else if(evalGate.load(std::memory_order_acquire)==0)
         reason="the hook set's gate is closed (the emit is detached), so the relay never calls the bracket";
     if(why)*why=reason;

@@ -9,7 +9,7 @@
 //
 // Two engine functions, both already patched by kinematic_eval_hook.cpp:
 //
-//   * FUN_144311C00 -- the kinematic "evaluator" hook's own target -- IS the
+//   * FUN_14439C820 -- the kinematic "evaluator" hook's own target -- IS the
 //     traversal's per-(record, view) gate (decomp_430EFE0.txt): param_1 the
 //     gate context (param_1[0] -> the traversal's param_1, whose [0] is the
 //     render context; param_1[2] the engine record, stride 0x2F0), param_2 the
@@ -20,11 +20,11 @@
 //     builder: param_1 the record's pose context (rec+0x290), param_2 the
 //     render context, param_3 the collection's active view mask, param_4
 //     rec+0x210 (so the record is param_4-0x210). Its own per-view admission
-//     (decomp_42B4420.txt:250-275): view+0x570 & mask, then FUN_1404F4F10
+//     (decomp_42B4420.txt:250-275): view+0x570 & mask, then FUN_1404F6030
 //     (the view's planes, +0x30 pointer / +0x44 count) on the pose's
 //     transformed bounds, then -- under the global DAT_145ea63e9 and the
 //     view's +0x68D bit 0 -- the FUN_14288D1C0 visibility callback. The probe
-//     recomputes the first two with the engine's own FUN_1404F4F10 on the
+//     recomputes the first two with the engine's own FUN_1404F6030 on the
 //     builder's inputs (before the forward) and records where the third
 //     would apply; it never calls the callback.
 //
@@ -46,7 +46,7 @@
 // (decomp_42B4420.txt:504-523) -- the per-PART admission. It tests the part's
 // own sphere: param_1[0] -> the world centre the builder composed from the
 // model's +0x00 through the sub-item and the pose, param_1[1] -> a copy of
-// the model's +0x10 (its first float the radius), with FUN_1404F4F10 for the
+// the model's +0x10 (its first float the radius), with FUN_1404F6030 for the
 // frustum half and a screen-size and LOD pick against view +0x540/+0x550/
 // +0x560 (decomp_42B3FC0.txt), and writes {u32 LOD, u8 passed} to param_2;
 // the builder ORs the view's +0x570 bits into the item's mask on a pass. The
@@ -84,7 +84,7 @@ namespace edvr {
 
 class CullGateProbe {
 public:
-    // FUN_1404F4F10's shape: (view, float4 point, float2 interval) -> -1
+    // FUN_1404F6030's shape: (view, float4 point, float2 interval) -> -1
     // outside a plane, 1 inside all, 0 straddling (decomp_04F4E10.txt).
     using FrustumFn = uint64_t (__fastcall*)(uintptr_t view, const float* point, const float* interval);
 
@@ -114,8 +114,8 @@ public:
     static constexpr uint32_t kTableSlots = 1u << 14;
     static constexpr uint32_t kTableBytes = 0x80;
 
-    // Engine offsets (build 334925, the hash-verified executable).
-    static constexpr uintptr_t kFrustumRva = 0x4F4F10u;     // FUN_1404F4F10
+    // Engine offsets (build 337337, the hash-verified executable).
+    static constexpr uintptr_t kFrustumRva = 0x4F6030u;     // FUN_1404F6030
     static constexpr uintptr_t kVisGlobalRva = 0x5EA63E9u;  // DAT_145ea63e9
     // The builder's frame around its FUN_1442B6BE0 call, from the part test's
     // param_1 (= the builder's rbp+0x70, a six-pointer block it fills per
@@ -213,7 +213,7 @@ public:
     void configure(bool on) { on_ = on; }
     bool enabled() const { return on_; }
     // Preallocates and opens the window [first, first+kFrames). `frustum` is
-    // the engine's own FUN_1404F4F10 after its prologue check, or null (the
+    // the engine's own FUN_1404F6030 after its prologue check, or null (the
     // builder's frustum verdicts are then absent, flagged per record); the
     // CALLER attaches the relays and reports their status.
     bool arm(uint32_t first, FrustumFn frustum, uint8_t visGlobal) noexcept;

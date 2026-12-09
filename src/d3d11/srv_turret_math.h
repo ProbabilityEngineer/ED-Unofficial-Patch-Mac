@@ -59,7 +59,7 @@
 //                               reaches a vertex only when it is further than the pull plus 10 cm (and further than 1 m). 0 leaves the game's own depth.
 //   experimental.srv_turret_radar_anchor on | reversed | off | camera, default camera (THE RADAR'S OWN CAMERA below). on: the radar's terrain schematic (the volume the disc's picture is drawn from, about
 //                               0.44 m behind the eye at the stock camera, so the game drew nothing) moved forward by the radar-forward key IN THE GAME, along the turret's seated forward (on) or against it (reversed), put
-//                               in the anchor's axes: a hook on its placement setter adds the offset to the translation the game sets (srv_radar_anchor.cpp, build 334925 only). While the placement holds that offset the
+//                               in the anchor's axes: a hook on its placement setter adds the offset to the translation the game sets (srv_radar_anchor.cpp, build 337337 only). While the placement holds that offset the
 //                               two 5559BD94 billboard families are left to the game (the geometry shader does not move them); the other radar families keep its move. off: no move in
 //                               the game, the geometry shader's move as before. camera: no move of the placement; the radar's schematic camera is moved back by the radar-forward key instead.
 //
@@ -114,7 +114,7 @@ inline DepthMode depthModeOf(const char* text) {
     return DepthMode::kGame;
 }
 // experimental.srv_turret_radar_anchor (on | reversed | off | camera, default camera): whether the radar's terrain schematic is moved forward IN THE GAME by the radar-forward key (srv_radar_anchor.cpp, build
-// 334925 only), along the anchor's +Z (on) or -Z (reversed); off leaves the game's placement. RadarAnchorOffset below makes the offset. camera (the default, flown OK in flight e443b0c2): the placement
+// 337337 only), along the anchor's +Z (on) or -Z (reversed); off leaves the game's placement. RadarAnchorOffset below makes the offset. camera (the default, flown OK in flight e443b0c2): the placement
 // is the game's own, and the radar's schematic CAMERA is moved back by the radar-forward key instead (THE RADAR'S OWN CAMERA below).
 enum class RadarAnchorMode : uint8_t { kOn = 0, kReversed = 1, kOff = 2, kCamera = 3 };
 inline constexpr RadarAnchorMode kRadarAnchorDefault = RadarAnchorMode::kOff;

@@ -21,11 +21,11 @@ bool nativeOnFootWeaponUiCurrentSubmit(uintptr_t instance,NativeWeaponUiSubmitId
     if(!g_testUiSubmitActive||instance!=g_testUiSubmit.instance)return false;
     *out=g_testUiSubmit;return true;
 }
-// The rig links no resolver (src\common\game_build.cpp). These stand in for it as build 334925, the known build, for every probe
+// The rig links no resolver (src\common\game_build.cpp). These stand in for it as build 337337, the known build, for every probe
 // linked here: each binds its known RVAs unchanged and compares its pins exactly, as it does in the game on that build.
-bool gameBuildIdentity(uint32_t* stamp,uint32_t* size) noexcept {if(stamp)*stamp=1792704584u;if(size)*size=104906752u;return true;}
+bool gameBuildIdentity(uint32_t* stamp,uint32_t* size) noexcept {if(stamp)*stamp=1796740253u;if(size)*size=105758720u;return true;}
 bool gameBuildKnown() noexcept {return true;}
-const char* gameBuildText() noexcept {return "build 334925";}
+const char* gameBuildText() noexcept {return "build 337337";}
 uintptr_t gameRva(uint32_t knownRva) noexcept {return knownRva;}
 bool gameRvasFound(const uint32_t*,size_t,uint32_t* firstMissing) noexcept {if(firstMissing)*firstMissing=0;return true;}
 bool gamePinMatches(uint32_t,const uint8_t* got,const uint8_t* pin,size_t n) noexcept {return got&&pin&&std::memcmp(got,pin,n)==0;}
@@ -64,12 +64,12 @@ uintptr_t writerOwnershipFixtureReturn=0;uint64_t writerOwnershipGameReturn=0;
 extern "C" __declspec(noinline) void recordWriterUnwindCapture(uintptr_t dictionary,uintptr_t key){
     CONTEXT context{};RtlCaptureContext(&context);
     writerUnwindPending=writerUnwindProbe->beginLookupUnwindRvaForTest(
-        reinterpret_cast<uintptr_t>(&recordWriterUnwindResume),0x369FAF1,dictionary,key,context);
+        reinterpret_cast<uintptr_t>(&recordWriterUnwindResume),0x370D751,dictionary,key,context);
 }
 extern "C" __declspec(noinline) void recordWriterOwnershipUnwindCapture(uintptr_t dictionary,uintptr_t key){
     CONTEXT context{};RtlCaptureContext(&context);
     writerUnwindPending=writerUnwindProbe->beginLookupOwnershipUnwindRvaForTest(
-        reinterpret_cast<uintptr_t>(&recordWriterOwnershipUnwindResume),0x4315CCA,
+        reinterpret_cast<uintptr_t>(&recordWriterOwnershipUnwindResume),0x43A08CA,
         writerOwnershipFixtureReturn,writerOwnershipGameReturn,dictionary,key,context);
 }
 
@@ -108,7 +108,7 @@ void recordWriterTests(){
         0x24,0x48,0x8D,0x8B,0x00,0x03,0x00,0x00};
     check(edvr::ObjectRecordWriterProbe::ownershipOpcodeWindowMatchesForTest(0x431DE60,ownershipWindow.data(),ownershipWindow.size()),"exact Elite ownership dispatch window passes production guard");
     int32_t directDisplacement=0;memcpy(&directDisplacement,ownershipWindow.data()+14,sizeof(directDisplacement));
-    check(int64_t(0x431DE72)+directDisplacement==int64_t(0x43245A0),"exact direct rel32 independently resolves to 43245A0");
+    check(int64_t(0x431DE72)+directDisplacement==int64_t(0x43AF1A0),"exact direct rel32 independently resolves to 43AF1A0");
     auto wrongTarget=ownershipWindow;wrongTarget[15]=0xF7;
     check(!edvr::ObjectRecordWriterProbe::ownershipOpcodeWindowMatchesForTest(0x431DE60,wrongTarget.data(),wrongTarget.size()),"stale direct rel32 target is rejected");
     check(!edvr::ObjectRecordWriterProbe::ownershipOpcodeWindowMatchesForTest(0x431DE5F,ownershipWindow.data(),ownershipWindow.size()),"neighboring ownership instruction placement is rejected");
@@ -127,47 +127,47 @@ void recordWriterTests(){
     check(writerUnwindPending.record!=edvr::ObjectRecordWriterProbe::kNone&&p.recordsForTest().back().record.data==unwindRecord,"real unwind stops at writer caller and captures its stack record");
     p.completeLookup(writerUnwindPending,reinterpret_cast<uintptr_t>(entry.data()));
     fillRecord(stack.data()+0x50,1);
-    auto a=p.beginLookupRvaForTest(0x369FAF1,reinterpret_cast<uintptr_t>(stack.data()),dictionary,reinterpret_cast<uintptr_t>(keyBytes.data()),c);
+    auto a=p.beginLookupRvaForTest(0x370D751,reinterpret_cast<uintptr_t>(stack.data()),dictionary,reinterpret_cast<uintptr_t>(keyBytes.data()),c);
     p.completeLookup(a,reinterpret_cast<uintptr_t>(entry.data()));
-    check(p.recordsForTest().back().writer=="direct_369faf1"&&p.recordsForTest().back().record.data[7]==uint8_t(1+7*3),"direct writer captures caller-stack record");
+    check(p.recordsForTest().back().writer=="direct_370d751"&&p.recordsForTest().back().record.data[7]==uint8_t(1+7*3),"direct writer captures caller-stack record");
     std::vector<uint8_t> primaryStack(0x300),builder(0x60),pose(0xC0);fillRecord(primaryStack.data()+0x30,2);c.R12=reinterpret_cast<DWORD64>(pose.data());
-    auto b=p.beginLookupRvaForTest(0x42B6F0F,reinterpret_cast<uintptr_t>(primaryStack.data()),dictionary,reinterpret_cast<uintptr_t>(builder.data()+0x40),c);p.completeLookup(b,reinterpret_cast<uintptr_t>(entry.data()));
+    auto b=p.beginLookupRvaForTest(0x4341AFF,reinterpret_cast<uintptr_t>(primaryStack.data()),dictionary,reinterpret_cast<uintptr_t>(builder.data()+0x40),c);p.completeLookup(b,reinterpret_cast<uintptr_t>(entry.data()));
     check(p.recordsForTest().back().builder==reinterpret_cast<uintptr_t>(builder.data())&&p.recordsForTest().back().builderSnapshot.data.size()==0x60&&p.recordsForTest().back().objectSnapshot.data.size()==0xC0,"primary writer retains builder and complete context allocation");
     std::vector<uint8_t> inlineFrame(0x400);uintptr_t rbp=reinterpret_cast<uintptr_t>(inlineFrame.data()+0x80);fillRecord(reinterpret_cast<uint8_t*>(rbp+0x1C0),3);put64(inlineFrame,0x18,reinterpret_cast<uintptr_t>(pose.data()));c.Rbp=rbp;
     auto d=p.beginLookupRvaForTest(0x42B7AF6,0,dictionary,reinterpret_cast<uintptr_t>(keyBytes.data()),c);p.completeLookup(d,reinterpret_cast<uintptr_t>(entry.data()));
     check(p.recordsForTest().back().object==reinterpret_cast<uintptr_t>(pose.data())&&p.recordsForTest().back().record.data[0]==3,"inline writer reads spilled outer input and RBP record");
     std::vector<uint8_t> directStack(0x300);fillRecord(directStack.data()+0x60,4);
-    auto e=p.beginLookupRvaForTest(0x4315CCA,reinterpret_cast<uintptr_t>(directStack.data()),dictionary,reinterpret_cast<uintptr_t>(keyBytes.data()),c);p.completeLookup(e,reinterpret_cast<uintptr_t>(entry.data()));
+    auto e=p.beginLookupRvaForTest(0x43A08CA,reinterpret_cast<uintptr_t>(directStack.data()),dictionary,reinterpret_cast<uintptr_t>(keyBytes.data()),c);p.completeLookup(e,reinterpret_cast<uintptr_t>(entry.data()));
     std::vector<uint8_t> helperRecord(0x150);fillRecord(helperRecord.data(),5);c.Rbx=reinterpret_cast<DWORD64>(helperRecord.data());c.Rdi=reinterpret_cast<DWORD64>(object.data());
     edvr::g_testUiSubmit={};edvr::g_testUiSubmit.renderFrame=99;edvr::g_testUiSubmit.itemSerial=4;edvr::g_testUiSubmit.ordinal=0;
     edvr::g_testUiSubmit.submitThread=GetCurrentThreadId();edvr::g_testUiSubmit.submitQpc=1;edvr::g_testUiSubmit.instance=reinterpret_cast<uintptr_t>(object.data());
     edvr::g_testUiSubmit.renderer=0x10000;edvr::g_testUiSubmit.part=0x20000;edvr::g_testUiSubmit.nameId=28879;edvr::g_testUiSubmitActive=true;
-    auto f=p.beginLookupRvaForTest(0x434FDA9,0,dictionary,reinterpret_cast<uintptr_t>(keyBytes.data()),c);p.completeLookup(f,reinterpret_cast<uintptr_t>(entry.data()));
+    auto f=p.beginLookupRvaForTest(0x43DA9C9,0,dictionary,reinterpret_cast<uintptr_t>(keyBytes.data()),c);p.completeLookup(f,reinterpret_cast<uintptr_t>(entry.data()));
     edvr::g_testUiSubmitActive=false;
     check(p.recordsForTest().back().uiJoinStatus=="matched_instance_tls"&&p.recordsForTest().back().uiSubmit.ordinal==0&&
           p.recordsForTest().back().uiSubmit.instance==uintptr_t(c.Rdi)&&p.summary().uiJoinMatched==1,
           "UI packed-record join retains exact active instance TLS including ordinal zero");
     check(p.recordsForTest().back().objectSnapshot.data.size()==0x1A0&&p.recordsForTest().back().lookupStatus=="complete","helper writer retains bounded input and completed entry");
     edvr::ObjectRecordWriterProbe reserved;reserved.armForTest(79);reserved.setSyntheticRecordCountForTest(edvr::ObjectRecordWriterProbe::kRecordCap-edvr::ObjectRecordWriterProbe::kUiRecordReserve);
-    reserved.beginLookupRvaForTest(0x369FAF1,reinterpret_cast<uintptr_t>(directStack.data()),dictionary,reinterpret_cast<uintptr_t>(keyBytes.data()),c);
+    reserved.beginLookupRvaForTest(0x370D751,reinterpret_cast<uintptr_t>(directStack.data()),dictionary,reinterpret_cast<uintptr_t>(keyBytes.data()),c);
     check(reserved.recordsForTest().empty()&&reserved.summary().recordOverflow==1,"generic record limit leaves the UI record slots reserved");
     edvr::g_testUiSubmitActive=true;
-    auto reservedUi=reserved.beginLookupRvaForTest(0x434FDA9,0,dictionary,reinterpret_cast<uintptr_t>(keyBytes.data()),c);
+    auto reservedUi=reserved.beginLookupRvaForTest(0x43DA9C9,0,dictionary,reinterpret_cast<uintptr_t>(keyBytes.data()),c);
     check(reservedUi.record!=edvr::ObjectRecordWriterProbe::kNone&&reserved.recordsForTest().back().record.status=="available"&&
           reserved.summary().uiJoinMatched==1,"exact UI packed record survives generic slot saturation");reserved.finish();
     edvr::ObjectRecordWriterProbe fullUi;fullUi.armForTest(80);fullUi.setSyntheticRecordCountForTest(edvr::ObjectRecordWriterProbe::kRecordCap);
-    auto overflowUi=fullUi.beginLookupRvaForTest(0x434FDA9,0,dictionary,reinterpret_cast<uintptr_t>(keyBytes.data()),c);
+    auto overflowUi=fullUi.beginLookupRvaForTest(0x43DA9C9,0,dictionary,reinterpret_cast<uintptr_t>(keyBytes.data()),c);
     check(overflowUi.record==edvr::ObjectRecordWriterProbe::kNone&&fullUi.summary().uiReserveOverflow==1,
           "exhausted UI reserve is explicit instead of silently dropping a matched record");fullUi.finish();
     edvr::ObjectRecordWriterProbe byteReserved;byteReserved.armForTest(81);byteReserved.setRetainedBytesForTest(edvr::ObjectRecordWriterProbe::kByteCap);
-    auto byteUi=byteReserved.beginLookupRvaForTest(0x434FDA9,0,dictionary,reinterpret_cast<uintptr_t>(keyBytes.data()),c);
+    auto byteUi=byteReserved.beginLookupRvaForTest(0x43DA9C9,0,dictionary,reinterpret_cast<uintptr_t>(keyBytes.data()),c);
     check(byteUi.record!=edvr::ObjectRecordWriterProbe::kNone&&byteReserved.recordsForTest().back().record.status=="available"&&
           byteReserved.summary().byteBudgetDeclines>0,"matched UI packed record uses protected bytes after generic byte budget saturation");byteReserved.finish();
     edvr::g_testUiSubmitActive=false;
-    p.beginLookupRvaForTest(0x4350F76,0,dictionary,reinterpret_cast<uintptr_t>(keyBytes.data()),c);p.beginLookupRvaForTest(0x123456,0,dictionary,reinterpret_cast<uintptr_t>(keyBytes.data()),c);
-    std::vector<uint8_t> lateStack(0x200);fillRecord(lateStack.data()+0x50,8);auto late=p.beginLookupRvaForTest(0x369FAF1,reinterpret_cast<uintptr_t>(lateStack.data()),dictionary,reinterpret_cast<uintptr_t>(keyBytes.data()),c);p.completeLookup(late,reinterpret_cast<uintptr_t>(entry.data()));
+    p.beginLookupRvaForTest(0x43DBB96,0,dictionary,reinterpret_cast<uintptr_t>(keyBytes.data()),c);p.beginLookupRvaForTest(0x123456,0,dictionary,reinterpret_cast<uintptr_t>(keyBytes.data()),c);
+    std::vector<uint8_t> lateStack(0x200);fillRecord(lateStack.data()+0x50,8);auto late=p.beginLookupRvaForTest(0x370D751,reinterpret_cast<uintptr_t>(lateStack.data()),dictionary,reinterpret_cast<uintptr_t>(keyBytes.data()),c);p.completeLookup(late,reinterpret_cast<uintptr_t>(entry.data()));
     const auto s=p.summary();check(s.observed==7&&s.stored==7&&s.completed==7&&s.declinedManagement==1&&s.declinedUnknown==1,"all five writer recipes accepted and management/unknown callers declined");
-    std::vector<uint8_t> pendingStack(0x200);fillRecord(pendingStack.data()+0x50,9);auto pending=p.beginLookupRvaForTest(0x369FAF1,reinterpret_cast<uintptr_t>(pendingStack.data()),dictionary,reinterpret_cast<uintptr_t>(keyBytes.data()),c);
+    std::vector<uint8_t> pendingStack(0x200);fillRecord(pendingStack.data()+0x50,9);auto pending=p.beginLookupRvaForTest(0x370D751,reinterpret_cast<uintptr_t>(pendingStack.data()),dictionary,reinterpret_cast<uintptr_t>(keyBytes.data()),c);
     p.finish();check(p.recordsForTest().back().lookupStatus=="pending"&&p.summary().completed+1==p.summary().stored,"finish preserves an explicit incomplete lookup");
     p.armForTest(78);p.completeLookup(pending,reinterpret_cast<uintptr_t>(entry.data()));check(p.summary().completionFailures==1&&p.summary().stored==0,"stale pending completion is rejected by epoch");p.finish();
 
@@ -177,7 +177,7 @@ void recordWriterTests(){
     kinematicOwnerDirectUnwindStub(reinterpret_cast<uintptr_t>(rig.outer.data()),rig.directDictionary(),rig.directKey(),ownershipRecord.data());
     check(writerUnwindPending.record!=edvr::ObjectRecordWriterProbe::kNone&&ownershipProbe.recordsForTest().back().ownershipStatus=="linked","real nested unwind restores direct ancestor RBX/RDI and links ownership");
     ownershipProbe.completeLookup(writerUnwindPending,reinterpret_cast<uintptr_t>(entry.data()));
-    check(ownershipProbe.ownershipsForTest().back().branch=="direct_43245A0"&&ownershipProbe.ownershipsForTest().back().ancestorReturnOffset==0x431DE72,"direct ancestor return identifies 43245A0 branch");
+    check(ownershipProbe.ownershipsForTest().back().branch=="direct_43AF1A0"&&ownershipProbe.ownershipsForTest().back().ancestorReturnOffset==0x431DE72,"direct ancestor return identifies 43AF1A0 branch");
     writerOwnershipFixtureReturn=reinterpret_cast<uintptr_t>(&kinematicOwnerVirtualUnwindResume);writerOwnershipGameReturn=0x431DE7F;
     kinematicOwnerVirtualUnwindStub(reinterpret_cast<uintptr_t>(rig.outer.data()),rig.directDictionary(),rig.directKey(),ownershipRecord.data());
     ownershipProbe.completeLookup(writerUnwindPending,reinterpret_cast<uintptr_t>(entry.data()));
@@ -215,14 +215,14 @@ void recordWriterTests(){
     check(ownershipProbe.ownershipsForTest()[ownershipProbe.recordsForTest().back().ownershipId].parentStatus=="resolved_absent","resolved absent parent is explicit");ownershipProbe.completeLookup(absent,reinterpret_cast<uintptr_t>(entry.data()));
     put32(rig.outer,0x1B8,7);put64(rig.outer,0x1C0,reinterpret_cast<uintptr_t>(rig.parent.data()));auto unresolved=ownershipProbe.beginLookupOwnershipRvaForTest(0x42B7AF6,0,rig.inlineDictionary(),rig.directKey(),inlineCaller,0x431DE7F,ownerContext,3);
     check(ownershipProbe.ownershipsForTest()[ownershipProbe.recordsForTest().back().ownershipId].parentStatus=="unresolved","non-sentinel parent token is unresolved");ownershipProbe.completeLookup(unresolved,reinterpret_cast<uintptr_t>(entry.data()));
-    put64(rig.records,0x290,0);CONTEXT directCaller{};auto nullContext=ownershipProbe.beginLookupOwnershipRvaForTest(0x4315CCA,reinterpret_cast<uintptr_t>(directStack.data()),rig.directDictionary(),rig.directKey(),directCaller,0x431DE72,ownerContext,2);
+    put64(rig.records,0x290,0);CONTEXT directCaller{};auto nullContext=ownershipProbe.beginLookupOwnershipRvaForTest(0x43A08CA,reinterpret_cast<uintptr_t>(directStack.data()),rig.directDictionary(),rig.directKey(),directCaller,0x431DE72,ownerContext,2);
     const auto& nullOwner=ownershipProbe.ownershipsForTest()[ownershipProbe.recordsForTest().back().ownershipId];check(nullOwner.context==0&&nullOwner.contextSnapshot.status=="null_pointer","direct record without optional inline context retains outer ownership");ownershipProbe.completeLookup(nullContext,reinterpret_cast<uintptr_t>(entry.data()));
     put64(rig.records,0x290,reinterpret_cast<uintptr_t>(rig.context.data()));
     const auto beforeFault=ownershipProbe.ownershipSummary();CONTEXT badOwner=ownerContext;badOwner.Rdi=1;
     ownershipProbe.beginLookupOwnershipRvaForTest(0x42B7AF6,0,rig.inlineDictionary(),rig.directKey(),inlineCaller,0x431DE7F,badOwner,1);
-    put64(rig.collection,0x280,reinterpret_cast<uintptr_t>(rig.records.data()+0x10));ownershipProbe.beginLookupOwnershipRvaForTest(0x4315CCA,reinterpret_cast<uintptr_t>(directStack.data()),rig.directDictionary(),rig.directKey(),directCaller,0x431DE72,ownerContext,2);
+    put64(rig.collection,0x280,reinterpret_cast<uintptr_t>(rig.records.data()+0x10));ownershipProbe.beginLookupOwnershipRvaForTest(0x43A08CA,reinterpret_cast<uintptr_t>(directStack.data()),rig.directDictionary(),rig.directKey(),directCaller,0x431DE72,ownerContext,2);
     check(ownershipProbe.ownershipSummary().tupleReadFault==beforeFault.tupleReadFault+1&&ownershipProbe.ownershipSummary().recordRangeMismatch==beforeFault.recordRangeMismatch+1,"ownership faults and direct range refusal are explicit");
-    ownershipProbe.beginLookupRvaForTest(0x434FDA9,0,dictionary,reinterpret_cast<uintptr_t>(keyBytes.data()),c);check(ownershipProbe.recordsForTest().back().ownershipStatus=="unsupported_writer","unsupported ownership recipe preserves writer record");
+    ownershipProbe.beginLookupRvaForTest(0x43DA9C9,0,dictionary,reinterpret_cast<uintptr_t>(keyBytes.data()),c);check(ownershipProbe.recordsForTest().back().ownershipStatus=="unsupported_writer","unsupported ownership recipe preserves writer record");
     ownershipProbe.finish();writerUnwindProbe=nullptr;
 
     edvr::ObjectRecordWriterProbe capProbe;capProbe.armForTest(1);put64(rig.collection,0x280,reinterpret_cast<uintptr_t>(rig.records.data()));

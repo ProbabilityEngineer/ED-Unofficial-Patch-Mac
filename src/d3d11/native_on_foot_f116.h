@@ -19,7 +19,7 @@
 // controller pushes and pops that counter (slots +0x60, +0x58) and a sibling at +0x384 (slots +0x70, +0x68; slot +0x88 reads it for another component).
 // EDVR's creation patch (+0x1A16F48, 0x80 -> 0x78) asks slot +0x78 alone, so it drops the counter with the HMD test. Whether the game pushes it at a terminal is
 // not known: the hook reads both counters and the frame thread logs every rise, with the footprint at the time; the HUD's behaviour does not depend on them.
-// Every address is pinned against build 334925 (verified offline with capstone on that exe, and at run time by the bytes below), and per call the
+// Every address is pinned against build 337337 (verified offline with capstone on that exe, and at run time by the bytes below), and per call the
 // controller's vtable must be the verified one before its counters are read.
 #pragma once
 

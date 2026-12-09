@@ -1,6 +1,6 @@
 #pragma once
 // Build-specific, bounded capture of the KinematicRig render-record evaluator
-// (FUN_144311C00, RVA 0x4311C00) and a QPC bracket around the Kinematic job
+// (FUN_14439C820, RVA 0x439C820) and a QPC bracket around the Kinematic job
 // bodies, plus a rig-link capture on FUN_14431DC40 (RVA 0x431DC40): the
 // direct rig -> *(rig+0x348) collection link the job descriptor cannot give,
 // joined against the ownership capture at dump time.
@@ -22,7 +22,7 @@ namespace edvr {
 
 class KinematicEvalProbe {
 public:
-    static constexpr uintptr_t kEvalRva=0x4311C00u;
+    static constexpr uintptr_t kEvalRva=0x439C820u;
     static constexpr uint32_t kRecordCap=4096u;
     static constexpr uint32_t kTransitionCap=8192u;
     static constexpr uint32_t kVtableCap=128u;
@@ -36,11 +36,11 @@ public:
     static constexpr uintptr_t kBucketBuildRva=0x42B7040u;
     // The two DIRECT producers of the same bucket lists: the bucket arrives
     // as param_2, so their brackets skip the entry walk and read param_2+0x2A4
-    // directly. 0 = FUN_144315A20 (decomp_4312E00.txt; the collection batch's
-    // second item class via FUN_144314C60; FUN_144315C7C is inside it).
-    // 1 = FUN_14369F620 (decomp_369C9C0.txt; FUN_1436A3BB0's four call
+    // directly. 0 = FUN_1443A0620 (decomp_4312E00.txt; the collection batch's
+    // second item class via FUN_14439F860; FUN_144315C7C is inside it).
+    // 1 = FUN_14370D280 (decomp_369C9C0.txt; FUN_1437117F0's four call
     // sites -- the non-eye passes' builder family).
-    static constexpr uintptr_t kDirectBuildRvas[2]={0x4315A20u,0x369F620u};
+    static constexpr uintptr_t kDirectBuildRvas[2]={0x43A0620u,0x370D280u};
     static constexpr uint32_t kDirectProducerCount=2u;
     // Sized to cover a full capture window's mover demand: 31,514 samples
     // measured on flight 094158. 24 B/sample => ~768 KB, fine for a

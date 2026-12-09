@@ -226,8 +226,8 @@ uint32_t    g_gateGeoFrame = 0;         // the frame armGateProbe armed the pool
 static_assert(CullGateProbe::kNoRow == kGateProbeNoRow,
               "the builder bracket's thread-local row and the probe's 'no row' must agree");
 
-// FUN_1404F4F10's first sixteen bytes in the hash-verified executable
-// (analysis EliteDangerous64.exe at RVA 0x4F4F10): movups xmm3,[r8];
+// FUN_1404F6030's first sixteen bytes in the hash-verified executable
+// (analysis EliteDangerous64.exe at RVA 0x4F6030): movups xmm3,[r8];
 // xor r9d,r9d; movups xmm2,[rdx]; movaps xmm0,xmm3; movzx r8d,word[rcx+44].
 constexpr uint8_t kFrustumPrologue[16] = {0x41,0x0F,0x10,0x18,0x45,0x33,0xC9,0x0F,
                                           0x10,0x12,0x0F,0x28,0xC3,0x44,0x0F,0xB7};
@@ -250,13 +250,13 @@ void armGateProbe() {
     g_gateGeoFrame = 0;
     const uintptr_t base = reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
     // The plane test and the visibility global through the signature resolver (src\common\game_build.h): build
-    // 334925's RVAs there; another build's only when both were found, or the probe stands down.
+    // 337337's RVAs there; another build's only when both were found, or the probe stands down.
     const uint32_t gateRvas[] = {static_cast<uint32_t>(CullGateProbe::kFrustumRva),
                                  static_cast<uint32_t>(CullGateProbe::kVisGlobalRva)};
     uint32_t missing = 0;
     if (!gameRvasFound(gateRvas, std::size(gateRvas), &missing)) {
         g_gateHookStatus = "not_found";
-        Log::get().note("cull gate probe: refused: %s, and 0x%X (an address it needs in build 334925) was not found by "
+        Log::get().note("cull gate probe: refused: %s, and 0x%X (an address it needs in build 337337) was not found by "
                         "signature; nothing will be captured for eye run %ls (cull_gate_capture).",
                         gameBuildText(), missing, g_ledgerStamp);
         return;
@@ -270,7 +270,7 @@ void armGateProbe() {
     g_gateVisGlobal = 0;
     if (base) gateReadImage(&g_gateVisGlobal, base + visGlobalRva, 1);
     if (!gameBuildKnown())
-        Log::get().note("cull gate probe: the builder's plane test FUN_1404F4F10 (0x4F4F10 in build 334925) and the "
+        Log::get().note("cull gate probe: the builder's plane test FUN_1404F6030 (0x4F6030 in build 337337) and the "
                         "visibility global DAT_145ea63e9 (0x5EA63E9 in build 334925) were found by signature on %s at "
                         "0x%llX and 0x%llX (cull_gate_capture).", gameBuildText(),
                         static_cast<unsigned long long>(frustumRva), static_cast<unsigned long long>(visGlobalRva));
@@ -300,8 +300,8 @@ void armGateProbe() {
     g_eyeMeshSnapshot.armGeometry(first);
     g_gateGeoFrame = first;
     Log::get().note("cull gate probe: armed with eye run %ls for ledger frames %u..%u: engine hooks %s "
-                    "(the traversal's per-view gate FUN_144311C00 through the evaluator relay; the "
-                    "draw-item builder FUN_1442B7040 %s), the builder's plane test FUN_1404F4F10 %s, "
+                    "(the traversal's per-view gate FUN_14439C820 through the evaluator relay; the "
+                    "draw-item builder FUN_1442B7040 %s), the builder's plane test FUN_1404F6030 %s, "
                     "the builder's per-part test FUN_1442B6BE0 %s, visibility global DAT_145ea63e9 = %u; "
                     "pool-draw geometry for frame %u in the eye mesh snapshot. No reject, nothing on screen "
                     "(cull_gate_capture).",

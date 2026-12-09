@@ -24,7 +24,7 @@ namespace {
 
 using namespace stream_boost;
 
-// Build 334925 targets (hook_signatures.py AUDIT_EXACT_ONLY; installs only when gameBuildKnown()).
+// Build 337337 targets (hook_signatures.py AUDIT_EXACT_ONLY; installs only when gameBuildKnown()).
 constexpr uint32_t kStreamLoadRva = 0x9E86A0u;
 constexpr uint32_t kStreamLoadCapPinRva = 0x9E892Cu;
 constexpr size_t kStreamLoadCapPatchOffset = 9u;  // 0x9E8935..0x9E893B: `cmp rsi, 0x1e; movzx eax, al` (7 bytes)
@@ -61,7 +61,7 @@ constexpr uint8_t kSetMaxStreamsPin[kSetMaxStreamsPinBytes] = {
     0x14, 0x00, 0x00, 0x00,
 };
 
-// StreamCategory and fResService read-only offsets (build 334925).
+// StreamCategory and fResService read-only offsets (build 337337).
 constexpr uintptr_t kMinValidPtr = 0x10000u;
 constexpr size_t kOffEntriesPtr = 0x90u;
 constexpr size_t kEntryStride = 24u;
