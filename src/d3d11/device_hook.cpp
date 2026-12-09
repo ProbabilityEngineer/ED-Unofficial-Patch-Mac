@@ -44,7 +44,6 @@ extern "C" IMAGE_DOS_HEADER __ImageBase;
 #include "concourse_pane.h"   // TEMPORARY (docs\concourse-cull-2026-11-05.md): the concourse panes' frame tick
 #include "store_hook.h"
 #include "flat_world_witness.h"
-#include "onfoot_recorder.h"   // F213: onfootrec::mark, the on-foot mark key's job
 #include "ui_surfaces.h"   // the glyph atlas and sizing chain instruments
 #include "ui_panel_scale.h" // uiPanelScaleShutdown: the panel operands put back
 #include "ui_sizing_math.h" // uiDisplaySizeFromXml: DisplaySettings.xml, for the panel budget
@@ -87,7 +86,6 @@ extern "C" IMAGE_DOS_HEADER __ImageBase;
 #include "gpu_pass_profile.h"   // TEMPORARY hotkey.gpu_pass_profile: the GPU pass profiler's request
 #include "blend_probe.h"       // TEMPORARY hotkey.blend_probe: the blend probe's install and request
 #include "stall_watch.h"
-#include "remlok_fix.h"   // F27: remlokRememberVisorPs     // stallWatchBeat: the stall sampler's heartbeat, once per owned Present
 #include "vram_tick.h"       // vramWatchTick: the graphics memory watch, once per owned Present
 #include "mem_tick.h"        // memWatchTick: the process memory watch, once per owned Present (one atomic read; its thread does the sampling)
 #include "vertex_resync_hook.h"   // vertexResyncInstall at startup, vertexResyncPoll once a second: the f3d vertex-buffer cache repair (both profiles)
@@ -791,7 +789,6 @@ HRESULT STDMETHODCALLTYPE hookedCreatePS(ID3D11Device* self, const void* bytecod
         registerShaderHash(*out, hash);
         concoursePaneNoteShader(hash, bytecode, static_cast<size_t>(len));
         engineVelocityRememberPs(static_cast<ID3D11PixelShader*>(*out),hash,bytecode,static_cast<size_t>(len),linkage!=nullptr);
-        remlokRememberVisorPs(hash, bytecode, static_cast<size_t>(len));   // F27: the visor shader's bytes, for the per-eye variants
         if (runtimeScopeIncludesFlat()) {
             cross_profile::CaptureScope capture(!runtimeFlatProfile());
             FlatOverlayLayer::rememberPixelShader(static_cast<ID3D11PixelShader*>(*out),
@@ -1405,8 +1402,7 @@ void tickHotkeys() {
     if (g_state->blendProbeKey.pressed()) blendProbeRequest("blend_probe");   // TEMPORARY (blend_probe.h)
     // The eye dump key: the next treated frame's two eyes to disk.
     if (g_state->eyesKey.pressed()) temporalPassArmEyeDump();
-    // F213: the on-foot recording's mark. Nothing else happens on this thread for it.
-    if (g_state->onFootMarkKey.pressed()) onfootrec::mark();
+    (void)g_state->onFootMarkKey.pressed();   // F213's mark key: still read (its key awaits removal), but the on-foot recorder is gone
     if (g_state->missedCensusNotes < kMissedDumpNotes &&
         g_state->censusKey.takeMissedWhileUnfocused()) {
         ++g_state->missedCensusNotes;
