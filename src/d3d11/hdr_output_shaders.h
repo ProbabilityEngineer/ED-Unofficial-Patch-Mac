@@ -308,10 +308,23 @@ float3 vanillaPlus(float3 x) { return vanillaPlusAt(x, INFLECTION_X, INFLECTION_
 float3 vanillaPlusLate(float3 x) { return vanillaPlusAt(x, 0.450302, 0.6, 0.734137); }
 #ifdef EDVR_LIVE_NITS
 // advanced.hdr_release = auto: Elite's curve up to the release, then yr (x / xr)^k, which meets it with the same slope and reaches the
-// display's peak at 100 x mid grey. Per channel, as the curve is.
-float3 autoReleaseCurve(float3 x) {
+// display's peak at 100 x mid grey.
+// hue (advanced.hdr_highlights, the default): the power is taken on the brightest channel and all three are scaled by it. Above the
+// release the colour is the one Elite's curve gives it at the release (the input scaled so its brightest channel is there), made
+// brighter as a whole, so its channel ratios are kept. Per channel, a power k below 1 would raise the ratios to k too (k = 0.45 at
+// a 2.67 headroom: 4:1 red over green out as 1.9:1), washing bright colours towards white. Continuous at the release: there the
+// scaled input is the input itself and the factor is 1. Wholly below the release: Elite's curve, per channel, as before.
+// channel: per channel, as the curve is (before 2026-12-09, whatever the setting).
+float3 autoReleaseCurve(float3 x, bool hue) {
+    const float xr = max(edvrRelease.x, 1e-6);
     const float3 vanilla = pow(max(eliteCurveNoClip(x), 0.0), 2.2);
-    const float3 power = edvrRelease.y * pow(max(x / max(edvrRelease.x, 1e-6), 1e-6), edvrRelease.z);
+    if (hue) {
+        const float m = max(max(x.r, x.g), x.b);
+        if (!(m > xr)) return vanilla;
+        const float3 atRelease = pow(max(eliteCurveNoClip(x * (xr / m)), 0.0), 2.2);
+        return atRelease * pow(m / xr, edvrRelease.z);
+    }
+    const float3 power = edvrRelease.y * pow(max(x / xr, 1e-6), edvrRelease.z);
     return x > edvrRelease.x ? power : vanilla;
 }
 #endif
@@ -420,7 +433,7 @@ float4 m(float3 v0 : TEXCOORD1) : SV_Target {
     }
     const bool sceneLight = (liveFlags & 32) != 0;
     const bool autoRel = (liveFlags & 128) != 0;
-    float3 y = autoRel ? autoReleaseCurve(sceneLin)
+    float3 y = autoRel ? autoReleaseCurve(sceneLin, (liveFlags & 2) != 0)   // the hue setting, as doHue below reads it
              : sceneLight ? sceneLin * SCENE_GAIN : (liveFlags & 16) != 0 ? vanillaPlusLate(sceneLin) : vanillaPlus(sceneLin);
 #else
     float3 y = vanillaPlus(sceneLin);
