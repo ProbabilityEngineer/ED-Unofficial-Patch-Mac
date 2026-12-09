@@ -17,7 +17,7 @@ inline bool flatProjectionDrawUnchanged(uint64_t vs, uint64_t ps) {
            // Epic 20260925_173622, EDHM chain: the same inert packed-UV clip
            // VS; the mod-patched PS variant filters screen colour and samples
            // a vPos-scaled mask. No projection consumer on either side.
-           (vs == 0x525D47E3D5E2EFF4ull && ps == 0x0D617929FED842F0ull) ||
+           (vs == 0x525D47E3D5E2EFF4ull && ps == 0x4627DE2364DDE981ull) ||
            // Epic ad7607c6: fullscreen color/effect composition. VS derives
            // clip coordinates from vertex ID; PS samples/distorts screen
            // color without scene-depth reconstruction or a camera matrix.

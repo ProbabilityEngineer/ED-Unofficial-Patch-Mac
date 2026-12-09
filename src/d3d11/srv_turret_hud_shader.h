@@ -186,14 +186,14 @@ constexpr char kSrvTurretHudGsG[] = EDVR_SRV_TURRET_GS_HEAD
     EDVR_SRV_TURRET_GS_TAIL;
 
 // H also moves the lighting position (the camera-relative world position the pixel shader divides by its view depth) by the world vector of the move's eye-space displacement, from the camera's
-// right, up and forward vectors in rows 277 to 279 of the draw's vertex constants (GS slot 1: a 280-register view of the game's own VS slot 1).
+// right, up and forward vectors in rows 276 to 278 of the draw's vertex constants (GS slot 1: a 279-register view of the game's own VS slot 1).
 constexpr char kSrvTurretHudGsH[] = EDVR_SRV_TURRET_GS_HEAD
     "    float3 l : __USER_VERTEX_M_LIGHTINGPOSITION;\n"
     "    float2 m : __USER_VERTEX_M_TEXCOORD;\n"
     "    float4 pos : SV_Position;"
     EDVR_SRV_TURRET_GS_TAIL_A
     "cbuffer GameVS : register(b1) {\n"
-    "    float4 g[280];   // the game's vertex constants of this draw: [277] the camera's right, [278] up, [279] forward, unit vectors in world axes\n"
+    "    float4 g[279];   // the game's vertex constants of this draw: [276] the camera's right, [277] up, [278] forward, unit vectors in world axes\n"
     "};\n"
     EDVR_SRV_TURRET_GS_TAIL_B
     "        o.v.l += g[276].xyz * d.x + g[277].xyz * d.y + g[278].xyz * d.z;\n"

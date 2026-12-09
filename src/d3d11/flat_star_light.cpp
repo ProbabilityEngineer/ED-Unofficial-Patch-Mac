@@ -433,14 +433,14 @@ namespace {
 // since 2026-12-02 (in flight only until then, from where the probe was run): on foot at an asteroid-field outpost the asteroids took
 // the star's colour through the concourse windows and the dust did not. The row is checked against the game's light colour on every
 // draw (within 2%), so a b1 whose row 293 is something else is left as the game's and counted.
-constexpr uint64_t kHazeVolumeVs = 0x203DF51758AADC4Dull, kHazeVolumePs = 0xEEAAC839A9F09448ull;
-constexpr uint64_t kHazeRibbonVs = 0xB12F7A618E1BDE98ull, kHazeRibbonPs = 0x42AC0CACC9CDF72Bull;
+constexpr uint64_t kHazeVolumeVs = 0xB83C108DD3EECC4Bull, kHazeVolumePs = 0xEEAAC839A9F09448ull;
+constexpr uint64_t kHazeRibbonVs = 0x2943865EDBA6E60Dull, kHazeRibbonPs = 0xD3DFF7ED9AD76FB3ull;
 // The asteroid-field dust (2026-12-02): a ray-marched volume, seen through the windows of an asteroid-field outpost. Found by hiding
 // shaders by halves at the window (ps alone hidden, the dust went), and its light by making each row of the game's light colour in its
 // constant buffers red in turn: PS b1 row 293 turned it red (VS b1 26, 159, 293 and PS b1 26, 159 did nothing). The same row as the ring's.
-// Its second pass, the same vertex shader with ps 87EF79B19297B8C4, draws a fine layer over it (crazing, grey against the tinted dust until
+// Its second pass, the same vertex shader with ps 447F4426B84FDA59, draws a fine layer over it (crazing, grey against the tinted dust until
 // it was tinted too): found the same way, hidden together with the volume and then by its PS b1 row 293 made red.
-constexpr uint64_t kHazeFieldVs = 0x4AEC439CEC7FFDCEull, kHazeFieldPs = 0x94106BE6A6ADBF21ull, kHazeFieldLayerPs = 0x87EF79B19297B8C4ull;
+constexpr uint64_t kHazeFieldVs = 0x41237E1DB6480A4Aull, kHazeFieldPs = 0x94106BE6A6ADBF21ull, kHazeFieldLayerPs = 0x447F4426B84FDA59ull;
 constexpr unsigned kHazeRow = 292;
 bool g_inFlight = false;
 uint64_t g_hazeBound = 0, g_hazeSkipped = 0, g_hazeRefused = 0;

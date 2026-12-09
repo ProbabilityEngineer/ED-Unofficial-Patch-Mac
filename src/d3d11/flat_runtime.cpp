@@ -5126,12 +5126,12 @@ void flatRuntimePresent(IDXGISwapChain* swap, uint64_t frame, HRESULT hr, UINT f
             // Exact unknown scene pairs observed in build 0150638a. These
             // creation-cache probes run once per manual F10 arm, never per draw.
             constexpr uint64_t unknownVs[]={0xA1B7CFCD0BE7493Eull,0xCE24A73943632F55ull,
-                0x41E245D488BFE83Eull,0xB12F7A618E1BDE98ull,0x203DF51758AADC4Dull,
+                0x41E245D488BFE83Eull,0x2943865EDBA6E60Dull,0xB83C108DD3EECC4Bull,
                 0xB38FE3C0DB06E947ull,0xB75A6FF2CA9FA5D6ull,0xCCA13AFCA326AE80ull,
                 0xADDFAD4A6ABE2A97ull,0xBA25E5C3C5001497ull};
             constexpr uint64_t unknownPs[]={0x2DB678B6B558B604ull,0x1F64463B15189104ull,
-                0x6EF82262EB12A037ull,0x42AC0CACC9CDF72Bull,0xEEAAC839A9F09448ull,
-                0x7AB21760DAE294ABull,0xD56F859BE4781431ull,0x8085AE8DD1906CDCull,
+                0x6EF82262EB12A037ull,0xD3DFF7ED9AD76FB3ull,0xEEAAC839A9F09448ull,
+                0x7AB21760DAE294ABull,0xCFABD28247E7DA9Eull,0x8085AE8DD1906CDCull,
                 0xC49F999F7D3C801Dull,0x6EAA86EFE135B2D4ull};
             for(uint32_t i=0;i<10;++i){captureFlatProbeShader('v',unknownVs[i]);captureFlatProbeShader('p',unknownPs[i]);}
         } else {finishLightAudit(s,"arm-refused-projection-unavailable");s.projection.reset();s.projectionContext.Reset();s.projectionFrames=0;

@@ -9,7 +9,7 @@
 //
 // WHAT IS SWAPPED. (1) The geometry shader: the game binds none for these draws, and the binding declines (kGameHasGs) if it ever does -- a game geometry shader is
 // not ours to replace. (2) The geometry stage's constant buffer slot 0, which the game never binds either: srv_turret_math.h's TurretParams, four registers (the move, the eye's tangents, the anchor and the
-// translation in the eye's space). (3) For signature H only (the Scorpion's hologram), GS slot 1: the draw's own vertex constants (its VS slot 1, the view constants of which rows 277 to 279 are the
+// translation in the eye's space). (3) For signature H only (the Scorpion's hologram), GS slot 1: the draw's own vertex constants (its VS slot 1, the view constants of which rows 276 to 278 are the
 // camera's axes), taken with their range if the game bound one (VSGetConstantBuffers1) and set with the same range when it starts past the first constant (from the first constant the shader reads the same registers either way); the game binds nothing at GS slot 1 and gets that back too.
 #pragma once
 

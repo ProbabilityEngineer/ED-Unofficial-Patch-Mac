@@ -130,21 +130,21 @@ inline FlatProjectionRecipes flatProjectionDrawRecipes(uint64_t vs, uint64_t ps)
         if (ps == 0x8DE1C67BA66D0A1Full || ps == 0x6D0AA6D0845EFA92ull ||
             ps == 0x9FA2623BAFB4585Full) result.add(S::Vertex,0,L::ForwardDp4,4); break;
     case 0x41E245D488BFE83Eull: if (ps == 0x6EF82262EB12A037ull) result.add(S::Vertex,0,L::ForwardDp4,4); break;
-    case 0xB12F7A618E1BDE98ull: if (ps == 0x42AC0CACC9CDF72Bull) result.add(S::Vertex,0,L::ForwardDp4,4); break;
-    case 0x203DF51758AADC4Dull: if (ps == 0xEEAAC839A9F09448ull) result.add(S::Vertex,0,L::ForwardDp4,4); break;
+    case 0x2943865EDBA6E60Dull: if (ps == 0xD3DFF7ED9AD76FB3ull) result.add(S::Vertex,0,L::ForwardDp4,4); break;
+    case 0xB83C108DD3EECC4Bull: if (ps == 0xEEAAC839A9F09448ull) result.add(S::Vertex,0,L::ForwardDp4,4); break;
     case 0x4A82105E63EEBC33ull: if (ps == 0xDD371C57C9093BB8ull) result.add(S::Vertex,0,L::ForwardDp4,4); break;
     case 0xC0A4BB02264120C5ull: if (ps == 0xEC45FFADDCCA40E1ull) result.add(S::Vertex,0,L::ForwardDp4,4); break;
     case 0x8B44D9063A1E8A39ull: if (ps == 0xB71DF948F4B82D89ull) result.add(S::Vertex,0,L::ForwardDp4,4); break;
     case 0x1A6EE8FA9FE4F7B6ull: if (ps == 0x63ABD86359B57D01ull) result.add(S::Vertex,0,L::ForwardDp4,4); break;
     case 0x381D80284FE236F8ull: if (ps == 0x72BBDA3D4CD3E39Bull) result.add(S::Vertex,0,L::ForwardDp4,4); break;
     case 0x71DD8B8B09060A81ull: if (ps == 0x2D037A047171BF3Bull) result.add(S::Vertex,0,L::ForwardDp4,4); break;
-    case 0x939D01F28D1FEEA8ull: if (ps == 0xC5DF9CC943476289ull) result.add(S::Vertex,0,L::ForwardDp4,4); break;
+    case 0x128798F964672DC3ull: if (ps == 0xC5DF9CC943476289ull) result.add(S::Vertex,0,L::ForwardDp4,4); break;
     case 0xADDFAD4A6ABE2A97ull: if (ps == 0xC49F999F7D3C801Dull) result.add(S::Vertex,0,L::ForwardDp4,4); break;
     case 0xBA25E5C3C5001497ull: if (ps == 0x6EAA86EFE135B2D4ull) result.add(S::Vertex,0,L::ForwardDp4,4); break;
     // Billboard VS reads CB0 only at instructions 5-7 for anchor xyw.
     // Its subsequent divide and depth occlusion samples must see the same
     // jittered camera anchor; the final screen quad is intentionally nonlinear.
-    case 0xB75A6FF2CA9FA5D6ull: if (ps == 0xD56F859BE4781431ull) result.add(S::Vertex,0,L::ForwardDp4,4); break;
+    case 0xB75A6FF2CA9FA5D6ull: if (ps == 0xCFABD28247E7DA9Eull) result.add(S::Vertex,0,L::ForwardDp4,4); break;
     // The direct depthless effect emits o2 = sum(coord * CB2[8..10])
     // + CB2[11], the same column convention at a different offset.
     // EC998602 (Epic 20260927_132414, EDHM chain) is the same radar
@@ -185,7 +185,7 @@ inline FlatProjectionRecipes flatProjectionDrawRecipes(uint64_t vs, uint64_t ps)
     // that coordinate and reconstructs a ray from VS o2. CB1[144,145] are
     // the screen basis and [147].xyz is the adjustable ray origin; row 146
     // and all W components remain intact under InverseScreenRay.
-    case 0x4AEC439CEC7FFDCEull: if (ps == 0x87EF79B19297B8C4ull) result.add(S::Vertex,1,L::InverseScreenRay,144); break;
+    case 0x41237E1DB6480A4Aull: if (ps == 0x447F4426B84FDA59ull) result.add(S::Vertex,1,L::InverseScreenRay,144); break;
     default: break;
     }
     // Epic 5c78c34d menu capture: complete VS/PS creation blobs. Each PS
@@ -208,7 +208,7 @@ inline FlatProjectionRecipes flatProjectionDrawRecipes(uint64_t vs, uint64_t ps)
     // The skinned material VS instead writes four CB0[4..7] dot products;
     // its PS consumes only material UVs and orientation CB1[277..279].
     if (result.count == 0) switch (vs) {
-    case 0x0C4E76889907B963ull: if (ps == 0xA90825082F36756Eull) result.add(S::Vertex,1,L::ForwardColumns,269); break;
+    case 0x1A31088E387124E7ull: if (ps == 0xCCEFE0DF627878D7ull) result.add(S::Vertex,1,L::ForwardColumns,269); break;
     case 0x73947D5C6720B7D4ull: if (ps == 0xD18C4A0170526CEDull) result.add(S::Vertex,0,L::ForwardDp4,4); break;
     default: break;
     }
@@ -245,7 +245,7 @@ inline FlatProjectionRecipes flatProjectionDrawRecipes(uint64_t vs, uint64_t ps)
     case 0x6879A569958A0AB7ull: if (ps == 0x598174B6C0A54038ull) result.add(S::Vertex,1,L::ForwardColumns,269); break;
     case 0xCF53603A63ECE672ull: if (ps == 0xAADD5C4EE282FF70ull) result.add(S::Vertex,1,L::ForwardColumns,269); break;
     case 0x01BC4D64051EFDEFull: if (ps == 0x57FE400BE913432Bull) result.add(S::Vertex,1,L::ForwardColumns,269); break;
-    case 0xB38FE3C0DB06E947ull: if (ps == 0x4E79695C65405FF5ull || ps == 0x33DFFE4870508698ull) result.add(S::Vertex,1,L::ForwardColumns,269); break;
+    case 0xB38FE3C0DB06E947ull: if (ps == 0x4E79695C65405FF5ull || ps == 0xEA5221804457099Full) result.add(S::Vertex,1,L::ForwardColumns,269); break;
     case 0x680412EBDED19709ull:
         if (ps == 0x302226F2D8C0938Aull || ps == 0x83B49D330B073D9Aull) result.add(S::Vertex,0,L::ForwardDp4,4); break;
     case 0x35891B1994DFCB4Aull: if (ps == 0xD1D5D30894F7C143ull) result.add(S::Vertex,1,L::ForwardColumns,269); break;
@@ -331,11 +331,11 @@ inline FlatProjectionRecipes flatProjectionDrawRecipes(uint64_t vs, uint64_t ps)
     // projection is the last step on the world position. D's VS is the
     // multi-UV hull family with a new companion; its PS samples by vertex UV.
     if (result.count == 0) switch (vs) {
-    case 0x0A298DE7DF833A46ull: if (ps == 0x6FD4C38BA927C8C7ull) result.add(S::Vertex,1,L::ForwardColumns,269); break;
+    case 0x27C00040F754630Bull: if (ps == 0x73DCE520EC5A6DDFull) result.add(S::Vertex,1,L::ForwardColumns,269); break;
     case 0x3217EC31A43D73ACull: if (ps == 0x3E405053C3FF29DDull) result.add(S::Vertex,1,L::ForwardColumns,269); break;
     case 0xD25C297596B6A0D6ull: if (ps == 0x33758387B70944A1ull) result.add(S::Vertex,0,L::ForwardDp4,4); break;
     case 0xA89938EF767C26BEull:
-        if (ps == 0xA67821C901672FE2ull || ps == 0x235567BE2840B3EDull ||
+        if (ps == 0xA67821C901672FE2ull || ps == 0x61A9C0A713B726A2ull ||
             ps == 0x818212B5F404C002ull) result.add(S::Vertex,1,L::ForwardColumns,269); break;
     default: break;
     }
@@ -348,7 +348,7 @@ inline FlatProjectionRecipes flatProjectionDrawRecipes(uint64_t vs, uint64_t ps)
     // varying formed from CB2[2..4], not the patched CB2[10..13]. The EDHM
     // delta adds its t120 lookup table and scalar config reads only.
     if (result.count == 0) switch (vs) {
-    case 0xB2652AC486875E77ull: if (ps == 0xCAD1F585EDDC5641ull) result.add(S::Vertex,1,L::ForwardColumns,269); break;
+    case 0xB2652AC486875E77ull: if (ps == 0x19F93A94D2792964ull) result.add(S::Vertex,1,L::ForwardColumns,269); break;
     case 0x2778CA603B194DB9ull: if (ps == 0xAC7319C2ADC03F66ull) result.add(S::Vertex,1,L::ForwardColumns,269); break;
     case 0x7A0059C9974D8403ull: if (ps == 0xCDDFE2157F5654B8ull) result.add(S::Vertex,1,L::ForwardColumns,269); break;
     case 0x0357BBB2DEE43C1Full: if (ps == 0xBE02244365AD810Cull) result.add(S::Vertex,2,L::ForwardDp4,10); break;

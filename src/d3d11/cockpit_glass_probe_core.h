@@ -18,7 +18,7 @@ struct CanopyShader {
     const char* name;
 };
 constexpr CanopyShader kCanopyPs[9] = {
-    {0x70F56E2EB7032E1Aull, "intact q0-1"}, {0x3EAF4DB5B3E21089ull, "intact q2"}, {0x17D38FAC3280DC85ull, "intact q3"},
+    {0xF36532A719856B86ull, "intact q0-1"}, {0x3EAF4DB5B3E21089ull, "intact q2"}, {0x17D38FAC3280DC85ull, "intact q3"},
     {0xF90EA0D834A8B44Eull, "ice q0-1"},    {0x4BF640EED290C885ull, "ice q2"},    {0x7F770D61DEA7CD30ull, "ice q3"},
     {0x3B4EDBBAF1BA87BFull, "condensation q0-1"}, {0x2A4B54153FBF97EEull, "condensation q2"}, {0x8BF3105E514BC612ull, "condensation q3"},
 };

@@ -126,7 +126,7 @@ constexpr uint64_t kSpritePs  = 0x63ABD86359B57D01ull;
 // disassembly, 2026-09-08 -- the same shape as the menu panel's, which
 // takes t1 through s1 at TEXCOORD6).
 constexpr uint64_t kHoloPanelPs = kHoloLitPs;
-constexpr uint64_t kRingVs=0xB12F7A618E1BDE98ull, kRingPs=0x42AC0CACC9CDF72Bull;
+constexpr uint64_t kRingVs=0x2943865EDBA6E60Dull, kRingPs=0xD3DFF7ED9AD76FB3ull;
 constexpr uint64_t kOrbitalVs=0x922068CF3AB866A7ull, kOrbitalPs=0x6EEF165A350DA30Full;
 static_assert(kOrbitalVs==orbital_width::kVs && kOrbitalPs==orbital_width::kPs,"the orbit-line shader the module scales is the one this twin follows");
 // THE DRIVES' SMOKE (fix.temporal_aa_smoke, 2026-09-09): the trail a ship

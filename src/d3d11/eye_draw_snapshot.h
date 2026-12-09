@@ -64,7 +64,7 @@ public:
     static constexpr uint64_t kHud = 0xB7790CBFC6554097ull, kSprite=0x1A6EE8FA9FE4F7B6ull;
     static constexpr uint64_t kSpritePs=0x63ABD86359B57D01ull;
     static constexpr uint64_t kPanel=0xF8B8F9BD03EE64A5ull,kScreen=0xE262B84818F23EF6ull;
-    static constexpr uint64_t kVscreen=0x5C36AF051B98B9F1ull,kVscreenPs=0xCFE84157BC76E921ull;
+    static constexpr uint64_t kVscreen=0x354FFA688F456FB6ull,kVscreenPs=0xCFE84157BC76E921ull;
     static constexpr uint64_t kScene=0x07A6C49334B64D81ull;
     static constexpr uint64_t kNight=0xFCF7BD2896751D96ull,kNightPs=0x74FE3DE912E6354Dull;
     // Exact rifle bolt pair from the armed eye dump. Retain its existing
@@ -124,7 +124,7 @@ public:
     // billboard/flare vertices, not the weapon's t33 instance records.
     // Capture their placement; do not infer attachment from proximity.
     static bool sourceEffect(uint64_t vs) {
-        return vs==0x479789D0AA4876DFull || vs==0x3D05E7CF11AC9BEEull ||
+        return vs==0x479789D0AA4876DFull || vs==0x7C7D221D48456CFEull ||
                vs==0x0357BBB2DEE43C1Full || vs==0x963B52C73B4143ACull ||
                vs==0xE904D334BC8B11EAull || vs==0xD18F501A6F2A6CF1ull;
     }
@@ -132,7 +132,7 @@ public:
         // 04:54:29: point/spot lighting, streaks, beams and local particles
         // are separate from the corrected weapon mesh. Preserve the pixels
         // each pass adds, without changing or suppressing any of those draws.
-        return sourceEffect(vs) && vs!=0x3D05E7CF11AC9BEEull;
+        return sourceEffect(vs) && vs!=0x7C7D221D48456CFEull;
     }
     struct Layout {char semantic[64]{};uint32_t index=0,format=0,slot=0,offset=0,classification=0,step=0;};
     static const GUID& effectLayoutKey() {
@@ -166,7 +166,7 @@ public:
         case 0xA084ED9D2DBAC4CEull:case 0xB959D660CFF69FDFull:
         case 0x67AE6A496923EFE7ull:case 0x2778CA603B194DB9ull:
         case 0x01BC4D64051EFDEFull:case 0xE2DA11C67C3A1DE1ull:
-        case 0x9D800F45B12A6AACull:
+        case 0x8CE395239A9E204Bull:
         case kScene:case 0x069ABE1B01341B75ull:
         case 0xF9434D535D23F270ull:case 0x546890AFBE934D6Full:
         case 0xF7D1124819FB0569ull:case 0x9431170286419DBAull:
@@ -189,7 +189,7 @@ public:
     static bool bodyMeshSelector(uint64_t vs,uint64_t ps,uint32_t stencilRef,uint32_t count) noexcept {
         const bool bodyCount=count==13260 || count==30216 || count==23784 || count==7692 || count==37080;
         return bodyMeshCandidate(vs,ps,stencilRef,count) || (stencilRef==21 && bodyCount &&
-            ((vs==0x9D800F45B12A6AACull && ps==0x194DD6A677084A74ull) ||
+            ((vs==0x8CE395239A9E204Bull && ps==0x8DC55B20CD9769FAull) ||
              (vs==0xB959D660CFF69FDFull && ps==0x634A942BBE49F2BDull)));
     }
     static bool bodyMeshCandidate(uint64_t vs,uint64_t ps,uint32_t stencilRef,uint32_t count) noexcept {
@@ -216,12 +216,12 @@ public:
         case 0xC57D51F9B5CAC21Full: // matching 2304/104448-index depth/colour draws
         case 0xE409CC47AB266661ull:
         case 0xE6DB93C0029BF73Bull: // sphere draw using cb0[9..11], cb1[270..273]
-        case 0x26FC402B1274EE7Bull: // planetary pipeline, including the surface
+        case 0x1B7E16923ECBAB2Full: // planetary pipeline, including the surface
         case 0x9FFA5D5E79F04873ull:
         case 0x753E92EE407A5E9Aull:
         case 0x8EEE713148717129ull:
-        case 0xB12F7A618E1BDE98ull:
-        case 0x203DF51758AADC4Dull:
+        case 0x2943865EDBA6E60Dull:
+        case 0xB83C108DD3EECC4Bull:
         case 0x922068CF3AB866A7ull: // six 8194-vertex instances beside the bodies
         // The System Map's markers on a body (docs/galaxy-map-vr-2026-11-03.md, "The System Map"): the atmosphere ring and the landable arc are this shader's sprites, and the sizes of their mesh variants are in its vertex streams, which no dump held.
         case 0xF576B509683F05FCull:
@@ -229,7 +229,7 @@ public:
         // b0/b1/b2, so 1F17's CB1[41..48] and 939D's and 5C1D's CB0 rows 4-7 can be compared with the jittered scene camera's matrix of the
         // SAME frame (done 2026-10-16: all three carry the jitter; the jitter-cancel table says cancel for each).
         case 0x1F17BF54DB6EE407ull: // beams and bolts
-        case 0x939D01F28D1FEEA8ull: // multicannon rounds
+        case 0x128798F964672DC3ull: // multicannon rounds
         case 0xADDFAD4A6ABE2A97ull: // the shield strike's additive part
         // The shield-strike refraction (shield_ripple.h, R1): VS b0/b1/b2 here; the pixel shader's b1 row 90 (the gain) and s0's filter are
         // read at run time on the first draw and logged. PS b1 is the same buffer as VS b1 when the log's first-draw line says so.

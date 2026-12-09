@@ -16,7 +16,7 @@
 // constants) and that a pass-through geometry shader can carry. Scorpion only: see Part 1.
 //
 // EXCLUDED, with the reason (from the fxc disassembly and the eye dump 145941154001):
-//   vs B12F7A618E1BDE98 (ps 42AC0CACC9CDF72B) and vs 203DF51758AADC4D (ps EEAAC839A9F09448), the 5334-index shells: dp4 against cb0[4..7] of the mesh position, and cb0[7] in
+//   vs 2943865EDBA6E60D (ps D3DFF7ED9AD76FB3) and vs B83C108DD3EECC4B (ps EEAAC839A9F09448), the 5334-index shells: dp4 against cb0[4..7] of the mesh position, and cb0[7] in
 //     both Scorpion dumps (145941154001, 142608727001) read {unit xyz, +2.99e9 / +3.70e8 / +3.1e9}: they are bodies in the sky at gigametres. Their w is a view depth in metres, 3e8 to 3e9 of them,
 //     and no vertex of a shell can lie in a 1 to 4 m window, so a pass would only cost twelve 5334-index draws an eye.
 //   vs 65A104DD004F56B8 (ps 912477AEF6958379), the instanced glare sprite: its position is built in NDC (`mov r4.zw, l(0,0,0,1.0)`: z 0 and w a constant 1.0) and masked to
@@ -130,7 +130,7 @@ inline RadarAnchorMode radarAnchorModeOf(const char* text) {
     if (text && !std::strcmp(text, "camera")) return RadarAnchorMode::kCamera;
     return kRadarAnchorDefault;   // anything else, and nothing: the default (off)
 }
-// Signature H's geometry shader reads the draw's vertex constants at GS slot 1: the draw's own VS slot 1, rows 277 to 279 the camera's right, up and forward in world axes.
+// Signature H's geometry shader reads the draw's vertex constants at GS slot 1: the draw's own VS slot 1, rows 276 to 278 the camera's right, up and forward in world axes.
 inline constexpr uint32_t kGameCbSlot = 1;
 inline constexpr uint32_t kSceneRightRow = 276, kSceneUpRow = 277, kSceneForwardRow = 278, kSceneRows = 279;
 inline constexpr uint32_t kSceneSignature = 7;   // kSignatures[7] = 5559BD94, the Scorpion's hologram

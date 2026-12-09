@@ -57,7 +57,7 @@ constexpr Family kFamilies[] = {
     // every draw of this vertex shader uses it, world objects and the held tool alike, so unkeyed it left an on-foot view with no ship in
     // sight without a supported draw, and the tool's glow pass was refused hdr-camera-changed on the copy route. Patched, reflected,
     // created and identical in o0..o3 and depth on WARP with a 1D dummy at t120. Both profiles.
-    {0xB2652AC486875E77ull, "vs_B2652AC486875E77", {0xBE4D858CA791CEC9ull, 0xCAD1F585EDDC5641ull, 0, 0}},
+    {0xB2652AC486875E77ull, "vs_B2652AC486875E77", {0xBE4D858CA791CEC9ull, 0x19F93A94D2792964ull, 0, 0}},
     // 2026-09-29, the Krait's main-menu F10 capture: 235567BE is the stock pixel
     // shader of the hull PLATING (5 draws, ~70k vertices). Unkeyed, its draws wrote
     // depth over pool records without writing a slot, so 22.5% of the frame had a
@@ -69,7 +69,7 @@ constexpr Family kFamilies[] = {
     // (flatPs): VR never keyed it and stays as it was. Left for later, not keyed:
     // BBE58E40/7311054A (an SV_Position input); the flat census names it when it
     // draws. (AACFDCF2/CAD1F585, EDHM's build, was keyed 2026-11-16, above.)
-    {0xA89938EF767C26BEull, "vs_A89938EF767C26BE", {0x4C6ECE5D2FCDA820ull, 0xA67821C901672FE2ull, 0, 0}, false, 0x235567BE2840B3EDull},
+    {0xA89938EF767C26BEull, "vs_A89938EF767C26BE", {0x4C6ECE5D2FCDA820ull, 0xA67821C901672FE2ull, 0, 0}, false, 0x61A9C0A713B726A2ull},
     {0xFABC4C3582ECC7D8ull, "vs_FABC4C3582ECC7D8", {0x4351BB298DD54DB0ull, 0x46B412B3CF0A542Bull, 0x3EC912B4E2509CC2ull, 0}, false, 0, false, true},
     {0x6879A569958A0AB7ull, "vs_6879A569958A0AB7", {0xCE275087FB9FAA53ull, 0x598174B6C0A54038ull, 0, 0}},
     {0xE2DA11C67C3A1DE1ull, "vs_E2DA11C67C3A1DE1", {0x867C016BF07CFF5Full, 0x47AB9706D0F817FAull, 0xD058BF44A4CAFD22ull, 0}},
@@ -154,10 +154,10 @@ constexpr bool skinPair(uint64_t vs, uint64_t ps) noexcept {
 // not a native game shader. Re-running engineVelocityPatchPs on the captured
 // originals reproduces these exact creation-byte hashes:
 //   598174B6C0A54038 -> BCF75CEA37060EAE
-//   D058BF44A4CAFD22 -> 2F924695596C8195
-//   2CB80C50F6800E89 -> 25CC28229319DFA8
-//   BE4D858CA791CEC9 -> C4835018A5128866
-//   4351BB298DD54DB0 -> C21E17F391CC04AF
+//   D058BF44A4CAFD22 -> 27FAD72AF3E0A191
+//   2CB80C50F6800E89 -> 54A18153C0018AF1
+//   BE4D858CA791CEC9 -> C2CF2B4AFEF9C352
+//   4351BB298DD54DB0 -> 321C0CDC195E77CF
 // The device's creation hook dumps/registers EDVR shaders too. A census
 // reading these hashes live while the PS hook sees zero binds is expected
 // substitution, not evidence of a bypass. Do not key them as game variants.
@@ -167,12 +167,12 @@ struct SelfMarking {
 };
 constexpr SelfMarking kSelfMarking[] = {
     {0x6879A569958A0AB7ull, 0xBCF75CEA37060EAEull},
-    {0xE2DA11C67C3A1DE1ull, 0x2F924695596C8195ull},
+    {0xE2DA11C67C3A1DE1ull, 0x27FAD72AF3E0A191ull},
     // The 15:46 session's marker-bearing draws: these are also EDVR's
     // generated shaders, as the exact lineage above proves.
-    {0x4B621C3D293A069Cull, 0x25CC28229319DFA8ull},
-    {0xB2652AC486875E77ull, 0xC4835018A5128866ull},
-    {0xFABC4C3582ECC7D8ull, 0xC21E17F391CC04AFull},
+    {0x4B621C3D293A069Cull, 0x54A18153C0018AF1ull},
+    {0xB2652AC486875E77ull, 0xC2CF2B4AFEF9C352ull},
+    {0xFABC4C3582ECC7D8ull, 0x321C0CDC195E77CFull},
 };
 constexpr bool selfMarkingPair(uint64_t vs, uint64_t ps) noexcept {
     for (const SelfMarking& p : kSelfMarking)
