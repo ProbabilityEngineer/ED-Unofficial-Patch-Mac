@@ -56,6 +56,20 @@ WHAT IT CHECKS
   8. The FSR3 and TAA dispatch arms are still in flatMonoResolve's backend
      block, and Mfx was added as an `else if` beside them rather than by
      replacing one.
+  9. Against the DXMT checkout, when one is found: every private feature
+     number in `mfx::Feature`, every `kDxmt*` swapchain private-data GUID and
+     every `Dxmt*` struct in the header, and the two IIDs in
+     flat_isolation_mode.h, agree with DXMT's d3d11_interfaces.hpp (matched by
+     name: MetalFxTemporalScaler is MTL_FEATURE_METALFX_TEMPORAL_SCALER,
+     kDxmtHdrReferenceWhite is DXMT_PRIVATE_DATA_HDR_REFERENCE_WHITE,
+     DxmtHdrLayerState is DXMT_HDR_LAYER_STATE). ED-UP's copy of the contract
+     must name nothing the checked-out DXMT lacks, so check against the branch
+     ED-UP is built for (elite-mac).
+
+WHERE DXMT IS LOOKED FOR, in order: `--dxmt DIR`, the environment variable
+EDUP_DXMT_DIR, `../dxmt` beside this tree, and `../../forks/dxmt` (the owner's
+layout: ~/git/ports/ED-UP-Mac and ~/git/forks/dxmt). The run names the
+checkout and its commit, or says the cross-check was skipped.
 
 `--self-test` runs each of these over fixtures in a temp folder -- including a
 descriptor with a field reordered, an IID with one digit changed, a backend
@@ -77,6 +91,8 @@ RESOLVE_CPP = "src/d3d11/flat_mono_resolve.cpp"
 RUNTIME_CPP = "src/d3d11/flat_runtime.cpp"
 SHADER_H = "src/d3d11/flat_mono_shader_source.h"
 TEMPORAL_MODE_H = "src/common/temporal_mode.h"
+ISOLATION_H = "src/d3d11/flat_isolation_mode.h"
+DXMT_HEADER = os.path.join("src", "d3d11", "d3d11_interfaces.hpp")
 
 # DXMT at db83f85, src/d3d11/d3d11_interfaces.hpp:24 and :36. These are the
 # values, and they are what a QueryInterface compares -- not the mechanism each
@@ -258,7 +274,146 @@ def gate_modes(text, function, return_type="bool"):
             re.findall(r'_stricmp\(\s*mode\.c_str\(\)\s*,\s*"([^"]*)"', match.group(1))}
 
 
-def checks(root):
+def find_dxmt(root, argv=None, environ=None):
+    """The DXMT checkout to cross-check against, or None. See the module doc for the order."""
+    argv = sys.argv[1:] if argv is None else argv
+    environ = os.environ if environ is None else environ
+    candidates = []
+    if "--dxmt" in argv:
+        index = argv.index("--dxmt")
+        if index + 1 < len(argv):
+            candidates.append(argv[index + 1])
+    if environ.get("EDUP_DXMT_DIR"):
+        candidates.append(environ["EDUP_DXMT_DIR"])
+    parent = os.path.dirname(os.path.abspath(root).rstrip(os.sep))
+    candidates.append(os.path.join(parent, "dxmt"))
+    candidates.append(os.path.join(os.path.dirname(parent), "forks", "dxmt"))
+    for candidate in candidates:
+        if os.path.isfile(os.path.join(candidate, DXMT_HEADER)):
+            return candidate
+    return None
+
+
+def dxmt_describe(dxmt):
+    """The checkout and, when git answers, its branch and commit, for the log line."""
+    import subprocess
+    try:
+        info = subprocess.run(["git", "-C", dxmt, "log", "-1", "--format=%h"], capture_output=True, text=True, timeout=10)
+        branch = subprocess.run(["git", "-C", dxmt, "branch", "--show-current"], capture_output=True, text=True, timeout=10)
+        if info.returncode == 0:
+            return "%s (%s at %s)" % (dxmt, branch.stdout.strip() or "detached", info.stdout.strip())
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return dxmt
+
+
+def name_key(name):
+    """A spelling-free key: MetalFxTemporalScaler and METALFX_TEMPORAL_SCALER both give metalfxtemporalscaler."""
+    return name.replace("_", "").lower()
+
+
+def all_guids(text):
+    """Every GUID constant declared as `[static|inline] [const|constexpr] GUID NAME = {...};`, as name -> string."""
+    found = {}
+    for name, body in re.findall(r"\bGUID\s+(\w+)\s*=\s*\{([^;]*)\};", text, re.S):
+        numbers = re.findall(r"0x([0-9a-fA-F]+)", body)
+        if len(numbers) == 11:
+            values = [int(v, 16) for v in numbers]
+            found[name] = guid_string((values[0], values[1], values[2], values[3:]))
+    return found
+
+
+def com_interface_iids(text):
+    """DXMT's DEFINE_COM_INTERFACE("iid", Name) declarations, as name -> iid."""
+    return dict((name, iid.lower()) for iid, name in
+                re.findall(r'DEFINE_COM_INTERFACE\(\s*"([0-9a-fA-F-]+)"\s*,\s*(\w+)\s*\)', text))
+
+
+def enum_values(text, pattern):
+    """The enumerators of the first enum whose head matches pattern, as name -> int."""
+    match = re.search(pattern + r"\s*\{(.*?)\}", text, re.S)
+    if not match:
+        return None
+    values = {}
+    for name, value in re.findall(r"(\w+)\s*=\s*(0x[0-9a-fA-F]+|\d+)", match.group(1)):
+        values[name] = int(value, 0)
+    return values
+
+
+def struct_fields(text, name):
+    """A struct's fields as (type, name) pairs in declared order, comma lists expanded; None if absent."""
+    match = re.search(r"struct\s+" + name + r"\s*\{(.*?)\n\s*\};", text, re.S)
+    if not match:
+        return None
+    fields = []
+    for declaration in match.group(1).split(";"):
+        declaration = " ".join(declaration.split())
+        if not declaration:
+            continue
+        head = re.match(r"([A-Za-z_]\w*)\s+(.*)$", declaration)
+        if not head:
+            return None
+        for field in head.group(2).split(","):
+            fields.append((head.group(1), field.strip()))
+    return fields
+
+
+def dxmt_contract_checks(check, root, dxmt):
+    """Check 9: ED-UP's copy of the private contract against DXMT's own header."""
+    theirs = strip_comments(read(DXMT_HEADER, dxmt))
+    ours = strip_comments(read(HEADER, root))
+
+    # The interface IIDs ED-UP spells, in both files that spell them.
+    their_iids = com_interface_iids(theirs)
+    for name, expected in (("IMTLD3D11ContextExt", IID_CONTEXT_EXT), ("IMTLD3D11ContextExt1", IID_CONTEXT_EXT1)):
+        check(their_iids.get(name) == expected, "DXMT still declares %s as %s" % (name, expected))
+    isolation_path = os.path.join(root, ISOLATION_H)
+    if os.path.exists(isolation_path):
+        isolation = all_guids(strip_comments(read(ISOLATION_H, root)))
+        for constant, interface in (("kDxmtDeviceExtIid", "IMTLD3D11DeviceExt"),
+                                    ("kDxmtContextExtIid", "IMTLD3D11ContextExt")):
+            check(constant in isolation and isolation[constant] == their_iids.get(interface),
+                  "%s: %s is DXMT's %s (%s)" % (ISOLATION_H, constant, interface, their_iids.get(interface)))
+
+    # The descriptor's field order.
+    theirs_order = re.search(r"struct\s+MTL_TEMPORAL_UPSCALE_D3D11_DESC\s*\{(.*?)\n\};", theirs, re.S)
+    theirs_fields = re.findall(r"^\s*(?:[A-Za-z_]\w*)\s*\*?\s*([A-Za-z_]\w*)\s*;",
+                               theirs_order.group(1), re.M) if theirs_order else None
+    check(theirs_fields == [name for name, _ in DESC_FIELDS], "DXMT's descriptor field order still matches EDVR's")
+
+    # Feature numbers, by name.
+    our_features = enum_values(ours, r"enum\s+class\s+Feature\b[^{]*")
+    their_features = enum_values(theirs, r"enum\s+MTL_FEATURE\b[^{]*")
+    if check(our_features and their_features is not None,
+             "both declare the CheckFeatureSupport features (%s mfx::Feature, DXMT MTL_FEATURE)" % HEADER):
+        theirs_by_key = dict((name_key(n[len("MTL_FEATURE_"):]), (n, v)) for n, v in their_features.items()
+                             if n.startswith("MTL_FEATURE_"))
+        for name, value in sorted(our_features.items()):
+            match = theirs_by_key.get(name_key(name))
+            check(match is not None and match[1] == value,
+                  "mfx::Feature::%s = 0x%x is DXMT's %s" % (name, value,
+                      "%s = 0x%x" % match if match else "(absent: DXMT has no such feature)"))
+
+    # Swapchain private-data GUIDs, by name.
+    their_guids = dict((name_key(n[len("DXMT_PRIVATE_DATA_"):]), (n, g)) for n, g in all_guids(theirs).items()
+                       if n.startswith("DXMT_PRIVATE_DATA_"))
+    for name, value in sorted(all_guids(ours).items()):
+        if not name.startswith("kDxmt"):
+            continue
+        match = their_guids.get(name_key(name[len("kDxmt"):]))
+        check(match is not None and match[1] == value,
+              "%s = {%s} is DXMT's %s" % (name, value, "%s = {%s}" % match if match else "(absent)"))
+
+    # The structs that cross as private data, by name and field for field.
+    for name in sorted(set(re.findall(r"struct\s+(Dxmt\w+)\s*\{", ours))):
+        their_name = "DXMT_" + re.sub(r"(?<!^)(?=[A-Z])", "_", name[len("Dxmt"):]).upper()
+        mine, other = struct_fields(ours, name), struct_fields(theirs, their_name)
+        check(mine is not None and mine == other,
+              "struct %s matches DXMT's %s field for field%s" % (
+                  name, their_name, "" if mine == other else " (ours %s, DXMT's %s)" % (mine, other)))
+
+
+def checks(root, dxmt=None):
     """Returns a list of (ok, message) pairs."""
     out = []
 
@@ -294,26 +449,14 @@ def checks(root):
               "%s: sizeof(TemporalUpscaleDesc) asserted %s, layout gives %d"
               % (HEADER, want_size.group(1) if want_size else "absent", size))
 
-    # 3. against DXMT's own header, when a checkout is beside the tree. A build
+    # 3 and 9. against DXMT's own header, when a checkout was found. A build
     #    machine without DXMT checks the pinned values above and says so.
-    dxmt = os.path.join(os.path.dirname(root.rstrip(os.sep)), "dxmt",
-                        os.path.join("src", "d3d11", "d3d11_interfaces.hpp"))
-    if os.path.exists(dxmt):
-        with open(dxmt, "rb") as handle:
-            theirs = handle.read().decode("utf-8", "replace")
-        for name, expected in (("IMTLD3D11ContextExt", IID_CONTEXT_EXT),
-                               ("IMTLD3D11ContextExt1", IID_CONTEXT_EXT1)):
-            found = re.search(r'DEFINE_COM_INTERFACE\(\s*"([0-9a-fA-F-]+)"\s*,\s*' + name + r"\b", theirs)
-            check(found is not None and found.group(1).lower() == expected,
-                  "DXMT still declares %s as %s" % (name, expected))
-        theirs_order = re.search(r"struct\s+MTL_TEMPORAL_UPSCALE_D3D11_DESC\s*\{(.*?)\n\};", theirs, re.S)
-        theirs_fields = re.findall(r"^\s*(?:[A-Za-z_]\w*)\s*\*?\s*([A-Za-z_]\w*)\s*;",
-                                   theirs_order.group(1), re.M) if theirs_order else None
-        check(theirs_fields == want_order,
-              "DXMT's descriptor field order still matches EDVR's")
+    if dxmt:
+        out.append((True, "DXMT checkout: %s" % dxmt_describe(dxmt)))
+        dxmt_contract_checks(check, root, dxmt)
     else:
-        out.append((True, "no DXMT checkout beside the tree: the pinned IIDs and layout were checked, "
-                          "the live cross-check against DXMT's header was SKIPPED"))
+        out.append((True, "no DXMT checkout found (--dxmt, EDUP_DXMT_DIR, ../dxmt, ../../forks/dxmt): the pinned "
+                          "IIDs and layout were checked, the cross-check against DXMT's header was SKIPPED"))
 
     # 4. the mode exists, names itself, and is selectable.
     resolve_h = strip_comments(read(RESOLVE_H, root))
@@ -575,7 +718,13 @@ def checks(root):
 
 
 def main():
-    results = checks(ROOT)
+    argv = sys.argv[1:]
+    asked = argv[argv.index("--dxmt") + 1] if "--dxmt" in argv and argv.index("--dxmt") + 1 < len(argv) else None
+    asked = asked or os.environ.get("EDUP_DXMT_DIR") or None
+    if asked and not os.path.isfile(os.path.join(asked, DXMT_HEADER)):
+        sys.stderr.write("FAIL  the DXMT checkout asked for (--dxmt or EDUP_DXMT_DIR) has no %s: %s\n" % (DXMT_HEADER, asked))
+        return 1
+    results = checks(ROOT, find_dxmt(ROOT))
     width = max(len(message) for _, message in results)
     failed = 0
     for ok, message in results:
@@ -636,6 +785,52 @@ bool mfxEvaluate(ID3D11DeviceContext* ctx, ID3D11Texture2D* colour, ID3D11Textur
     "\n".join('static_assert(offsetof(TemporalUpscaleDesc, %s) == %d, "");' % (n, o)
               for n, o in x64_layout(DESC_FIELDS)[0].items()),
 )
+
+# Check 9's fixtures: ED-UP's header with the private contract in it, the isolation IIDs, and DXMT's header to match.
+GOOD_CONTRACT_HEADER = GOOD_HEADER.replace(
+    "enum class Feature : int { MetalFxTemporalScaler = 0 };",
+    """enum class Feature : int {
+    MetalFxTemporalScaler = 0,
+    PrivatePartialWriteMaskDiscardFixed = 0x45440001,
+    PrivateIndexedStreamOutputFixed = 0x45440003,
+};""").replace("}}\n", """inline constexpr GUID kDxmtHdrReferenceWhite = {0x464f2dfc, 0xe6b1, 0x4e9d, {0xb8, 0x53, 0x6d, 0x67, 0xd8, 0x4d, 0xce, 0xf0}};
+struct DxmtHdrLayerState {
+    UINT Size;
+    UINT64 Seq, Checks;
+    float EdrCurrent;
+};
+}}
+""")
+
+GOOD_ISOLATION_H = """#pragma once
+inline const GUID kDxmtDeviceExtIid = {0xefc77ae6, 0x2179, 0x4c0a, {0xb8, 0x44, 0x76, 0x61, 0xca, 0x0d, 0xcd, 0xe7}};
+inline const GUID kDxmtContextExtIid = {0x43ace3ce, 0x1956, 0x448b, {0xa4, 0xeb, 0xae, 0xe6, 0x8b, 0xde, 0xb2, 0x83}};
+"""
+
+GOOD_DXMT = """#pragma once
+struct MTL_TEMPORAL_UPSCALE_D3D11_DESC {
+%s
+};
+DEFINE_COM_INTERFACE("43ace3ce-1956-448b-a4eb-aee68bdeb283", IMTLD3D11ContextExt) : public IUnknown {};
+typedef enum MTL_FEATURE {
+  MTL_FEATURE_METALFX_TEMPORAL_SCALER = 0,
+  // a comment = 0x1 that must not be read
+  MTL_FEATURE_PRIVATE_PARTIAL_WRITEMASK_DISCARD_FIXED = 0x45440001,
+  MTL_FEATURE_PRIVATE_HDR_REFERENCE_WHITE = 0x45440002,
+  MTL_FEATURE_PRIVATE_INDEXED_STREAM_OUTPUT_FIXED = 0x45440003,
+} MTL_FEATURE;
+static const GUID DXMT_PRIVATE_DATA_HDR_REFERENCE_WHITE = {
+    0x464f2dfc, 0xe6b1, 0x4e9d, {0xb8, 0x53, 0x6d, 0x67, 0xd8, 0x4d, 0xce, 0xf0}};
+struct DXMT_HDR_LAYER_STATE {
+  UINT Size;
+  UINT64 Seq, Checks;
+  float EdrCurrent;
+};
+DEFINE_COM_INTERFACE("19a8e35a-38be-418f-94e3-9f7323936870", IMTLD3D11ContextExt1) : public IMTLD3D11ContextExt {};
+DEFINE_COM_INTERFACE("efc77ae6-2179-4c0a-b844-7661ca0dcde7", IMTLD3D11DeviceExt) : public IUnknown {};
+""" % "\n".join("  %s %s%s;" % ("void" if size == 8 else "UINT", "*" if size == 8 else "", name)
+                for name, size in DESC_FIELDS)
+
 
 GOOD_SOURCE = """#include "metal_fx_engine.h"
 namespace edvr {
@@ -788,8 +983,17 @@ def self_test():
             # the fixture keeps them so check 7 has something to find.
             return root
 
-        def failures_for(**kwargs):
-            return [message for ok, message in checks(fixture(**kwargs)) if not ok]
+        def failures_for(dxmt_header=None, isolation_h=None, **kwargs):
+            root = fixture(**kwargs)
+            dxmt = None
+            if dxmt_header is not None:
+                write_fixture(root, ISOLATION_H, isolation_h if isolation_h is not None else GOOD_ISOLATION_H)
+                dxmt = tempfile.mkdtemp(prefix="edvr-mfx-dxmt-")
+                write_fixture(dxmt, DXMT_HEADER, dxmt_header)
+            return [message for ok, message in checks(root, dxmt) if not ok]
+
+        def contract_failures(header=GOOD_CONTRACT_HEADER, dxmt_header=GOOD_DXMT, isolation_h=None):
+            return failures_for(header=header, dxmt_header=dxmt_header, isolation_h=isolation_h)
 
         # The layout arithmetic itself, independent of any file: a field moved
         # must move the offsets, and the size must follow.
@@ -808,7 +1012,49 @@ def self_test():
             print("self-test FAIL: the good fixture failed:\n  " + "\n  ".join(failures_for()), file=sys.stderr)
             return 1
 
+        if contract_failures():
+            print("self-test FAIL: the good DXMT contract fixture failed:\n  " + "\n  ".join(contract_failures()),
+                  file=sys.stderr)
+            return 1
+
+        # Finding DXMT: the owner's layout (ports/<tree>, forks/dxmt), and an explicit --dxmt winning over it.
+        layout = tempfile.mkdtemp(prefix="edvr-mfx-layout-")
+        tree = os.path.join(layout, "ports", "tree")
+        os.makedirs(tree)
+        write_fixture(os.path.join(layout, "forks", "dxmt"), DXMT_HEADER, GOOD_DXMT)
+        explicit = tempfile.mkdtemp(prefix="edvr-mfx-explicit-")
+        write_fixture(explicit, DXMT_HEADER, GOOD_DXMT)
+        if (find_dxmt(tree, [], {}) != os.path.join(layout, "forks", "dxmt")
+                or find_dxmt(tree, ["--dxmt", explicit], {}) != explicit
+                or find_dxmt(tree, [], {"EDUP_DXMT_DIR": explicit}) != explicit
+                or find_dxmt(explicit, [], {}) is not None):
+            print("self-test FAIL: find_dxmt does not follow --dxmt, EDUP_DXMT_DIR, ../dxmt, ../../forks/dxmt", file=sys.stderr)
+            return 1
+        print("ok  %-52s found in the documented order" % "the DXMT checkout")
+
         cases = []
+
+        # Check 9: ED-UP's copy of the private contract against DXMT's header.
+        cases.append(("a private feature renumbered in DXMT",
+                      contract_failures(dxmt_header=GOOD_DXMT.replace("STREAM_OUTPUT_FIXED = 0x45440003",
+                                                                      "STREAM_OUTPUT_FIXED = 0x45440004"))))
+        cases.append(("a private feature ED-UP asks for and DXMT lacks",
+                      contract_failures(dxmt_header=GOOD_DXMT.replace(
+                          "  MTL_FEATURE_PRIVATE_PARTIAL_WRITEMASK_DISCARD_FIXED = 0x45440001,\n", ""))))
+        cases.append(("a private-data GUID with one digit changed",
+                      contract_failures(dxmt_header=GOOD_DXMT.replace("0x464f2dfc", "0x464f2dfd"))))
+        cases.append(("a private-data GUID DXMT lacks",
+                      contract_failures(dxmt_header=GOOD_DXMT.replace("DXMT_PRIVATE_DATA_HDR_REFERENCE_WHITE",
+                                                                      "DXMT_PRIVATE_DATA_SOMETHING_ELSE"))))
+        cases.append(("a private-data struct with two fields swapped",
+                      contract_failures(dxmt_header=GOOD_DXMT.replace("UINT64 Seq, Checks;", "UINT64 Checks, Seq;"))))
+        cases.append(("a private-data struct with a field's type changed",
+                      contract_failures(dxmt_header=GOOD_DXMT.replace("  float EdrCurrent;", "  double EdrCurrent;"))))
+        cases.append(("the device extension IID mistyped in flat_isolation_mode.h",
+                      contract_failures(isolation_h=GOOD_ISOLATION_H.replace("0xefc77ae6", "0xefc77ae7"))))
+        cases.append(("DXMT's descriptor reordered",
+                      contract_failures(dxmt_header=GOOD_DXMT.replace("  UINT AutoExposure;\n  UINT InReset;",
+                                                                      "  UINT InReset;\n  UINT AutoExposure;"))))
 
         # A descriptor field reordered: every offset can stay put and the ABI
         # still breaks, so the order must be compared, not just the numbers.
