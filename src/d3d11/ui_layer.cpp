@@ -13,11 +13,9 @@
 // owner, which may open a frame -- is only read, under native_temporal's own
 // lock, through nativeTemporalDrawJitter.
 #include "ui_layer.h"
-#include "galaxy_map_ui.h"   // the Galaxy Map's panel mask and probe: mapui::pointerOpen, the panel shaders' hashes, the blend states
 
 #include "ui_layer_math.h"
 #include "ui_layer_idle.h"
-#include "map_run_core.h"   // the Galaxy Map's run of sprites: when the real context's render targets change
 #include "flat_ui_layer.h"  // the back-off trail's hooks (log only; the flat profile calls them)
 #include "flat_star_glow_math.h"  // visual.star_glow: the blend equation of the star pass
 #include "ui_scene_composites.h"  // the census of the interface composites left in the scene, and its line
@@ -96,7 +94,6 @@ bool g_uiLayerWatching = false;
 bool g_uiSeedDiagnostics = false;
 bool g_uiLayerRedirecting = false;
 bool g_uiLayerIssueBlocked = false;
-bool g_uiLayerMapRunHeld = false;   // the VR Galaxy Map's run of sprites is held (ui_layer.h)
 bool g_uiLayerCrispOn = false;      // the HDR HUD take/re-issue armed this frame (with the layer)
 bool g_uiLayerCrispPending = false; // a tonemap draw was admitted; its re-issue follows its draw
 bool g_uiLayerHudGlowPending = false; // an eye's HDR HUD layer holds this frame's light that no first-level draw has taken (headset bloom)
@@ -457,22 +454,6 @@ struct Eye {
     uint64_t mSeq = 0;
     UiLayerIdle mIdle;
 
-    // The Galaxy Map's panel mask (galaxy_map_ui.h): the panels' alpha alone, A8_UNORM at the 8-bit layer's size (e.w, e.h), made at the first panel draw of a Galaxy Map,
-    // cleared at the first panel draw (or the arrow's probe) of each eye-frame and released at the frame boundary once the map is shut.
-    Ptr<ID3D11Texture2D> maskTex;
-    Ptr<ID3D11RenderTargetView> maskRtv;
-    Ptr<ID3D11ShaderResourceView> maskSrv;
-    uint32_t maskW = 0, maskH = 0;
-    uint64_t maskSeq = 0;
-
-    // The Galaxy Map's sprite depth (galaxy_map_ui.h, THE SPRITES' DEPTH): D16_UNORM at the HDR layer's size, reversed (cleared to 0, nearer larger), cleared at the first map sprite
-    // of each eye-frame and released at the frame boundary once the map is shut. mapDepthFail*: the size a creation failed at, not tried again until the size changes.
-    Ptr<ID3D11Texture2D> mapDepthTex;
-    Ptr<ID3D11DepthStencilView> mapDepthDsv;
-    uint32_t mapDepthW = 0, mapDepthH = 0;
-    uint64_t mapDepthSeq = 0;
-    uint32_t mapDepthFailW = 0, mapDepthFailH = 0;
-
     // The 8-bit layer's depth-stencil target, for UI that TESTS depth or
     // stencil.
     LayerDs ds;
@@ -496,10 +477,6 @@ struct Eye {
     DsDirect dsDirect[2];
     uint32_t dsDirectNext = 0;
     const void* dsDirectRefused = nullptr;
-    // The System Map's cut-out behind the bodies (mapBodiesPunch): the frame it was last made for and its view of the game's depth.
-    uint64_t mapPunchSeq = 0;
-    const void* mapPunchTex = nullptr;
-    Ptr<ID3D11ShaderResourceView> mapPunchSrv;
 
     // the crisp-HUD half's of fix.ui_quality HDR HUD layer: R16G16B16A16_FLOAT at the 8-bit layer's
     // size (the door's output x the same target), holding the cockpit HUD
@@ -701,17 +678,6 @@ struct Draw {
     ID3D11BlendState* blend = nullptr;
     FLOAT factor[4] = {};
     UINT sampleMask = 0xFFFFFFFFu;
-    // The game's depth-stencil state and rasterizer state, held while a Galaxy Map sprite issue binds its own (galaxy_map_ui.h, THE SPRITES' DEPTH); put back at restore.
-    ID3D11DepthStencilState* dsState = nullptr;
-    UINT dsRef = 0;
-    bool dsStateSaved = false;
-    ID3D11RasterizerState* rsState = nullptr;
-    bool rsStateSaved = false;
-    // The Galaxy Map's run of sprites (map_run_core.h): this issue bound (or kept) the eye's HDR layer and D16, so restore() hands the game's targets to the run instead of binding them.
-    bool mapRunBound = false;
-    int mapRunEye = -1;
-    ID3D11RenderTargetView* mapRunRtv = nullptr;   // identity only until the run starts, then a reference is taken
-    ID3D11DepthStencilView* mapRunDsv = nullptr;
     // The write-back's own save (the game's targets, while its depth-only
     // re-issue runs with no colour target bound).
     ID3D11RenderTargetView* wbRtv[D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT] = {};
@@ -1661,158 +1627,6 @@ bool ensureMult(ID3D11DeviceContext* ctx, Eye& e, int eye) {
     return true;
 }
 
-// The Galaxy Map's panel mask (galaxy_map_ui.h): A8_UNORM at the 8-bit layer's size, made at the first panel draw of a map. The memory is the cost of the mask, said
-// when it is made (40 MB for both eyes at 4508x4510) and let go at the frame boundary once the map is shut.
-bool ensureMapMask(ID3D11DeviceContext* ctx, Eye& e, int eye) {
-    if (e.maskTex && e.maskW == e.w && e.maskH == e.h) return true;
-    const bool resized = e.maskTex != nullptr;
-    Ptr<ID3D11Device> dev;
-    ctx->GetDevice(&dev);
-    e.maskW = e.maskH = 0;
-    e.maskSeq = 0;
-    if (!dev || !e.w || !makeTarget(dev.Get(), e.w, e.h, DXGI_FORMAT_A8_UNORM, &e.maskTex, &e.maskRtv, &e.maskSrv)) {
-        e.maskTex.Reset();
-        e.maskRtv.Reset();
-        e.maskSrv.Reset();
-        return false;
-    }
-    e.maskW = e.w;
-    e.maskH = e.h;
-    Log::get().note("galaxy map: %s eye's panel mask %s at %ux%u (A8_UNORM, %.1f MB): the panels' alpha, which says where the arrow's tip is on a panel; let go when the map shuts.",
-                    eye == 0 ? "left" : "right", resized ? "re-created" : "created", e.w, e.h, uiLayerMB(uiLayerBytes(e.w, e.h, 1)));
-    return true;
-}
-
-// The mask for this eye-frame: made if need be and cleared at the frame's first use (the layer's own frame sequence).
-bool prepareMapMask(ID3D11DeviceContext* ctx, int eye, uint64_t seq) {
-    if (eye < 0 || eye > 1) return false;
-    Eye& e = g_eye[eye];
-    bool ok = false;
-    guarded("uiLayer.mapMask", [&] {
-        if (!ensureMapMask(ctx, e, eye)) return;
-        if (e.maskSeq != seq) {
-            const FLOAT zero[4] = {0.0f, 0.0f, 0.0f, 0.0f};
-            vScreenClearRenderTargetViewRaw(ctx, e.maskRtv.Get(), zero);
-            e.maskSeq = seq;
-        }
-        ok = true;
-    });
-    return ok;
-}
-
-// The Galaxy Map's sprite depth (galaxy_map_ui.h, THE SPRITES' DEPTH): made at the first map sprite of a Galaxy Map in VR. The memory is its cost, said when it is made (40.6 MB for
-// both eyes at 4508x4510) and let go at the frame boundary once the map is shut. A failure leaves the sprites drawn as the game made them, said once a size.
-bool ensureMapDepth(ID3D11DeviceContext* ctx, Eye& e, int eye) {
-    if (e.mapDepthTex && e.mapDepthW == e.hdrW && e.mapDepthH == e.hdrH) return true;
-    if (!e.hdrW || !e.hdrH || (e.mapDepthFailW == e.hdrW && e.mapDepthFailH == e.hdrH)) return false;
-    const bool resized = e.mapDepthTex != nullptr;
-    e.mapDepthTex.Reset();
-    e.mapDepthDsv.Reset();
-    e.mapDepthW = e.mapDepthH = 0;
-    e.mapDepthSeq = 0;
-    Ptr<ID3D11Device> dev;
-    ctx->GetDevice(&dev);
-    D3D11_TEXTURE2D_DESC td{};
-    td.Width = e.hdrW;
-    td.Height = e.hdrH;
-    td.MipLevels = 1;
-    td.ArraySize = 1;
-    td.Format = mapui::kDepthFormat;
-    td.SampleDesc.Count = 1;
-    td.Usage = D3D11_USAGE_DEFAULT;
-    td.BindFlags = D3D11_BIND_DEPTH_STENCIL;
-    if (!dev || FAILED(dev->CreateTexture2D(&td, nullptr, &e.mapDepthTex)) || FAILED(dev->CreateDepthStencilView(e.mapDepthTex.Get(), nullptr, &e.mapDepthDsv))) {
-        e.mapDepthTex.Reset();
-        e.mapDepthDsv.Reset();
-        e.mapDepthFailW = e.hdrW;
-        e.mapDepthFailH = e.hdrH;
-        mapui::g_depth.unavailable.fetch_add(1, std::memory_order_relaxed);
-        Log::get().note("galaxy map: %s eye's sprite depth could not be made at %ux%u (D16_UNORM): the map's sprites are drawn in the game's order, as before", eye == 0 ? "left" : "right", e.hdrW, e.hdrH);
-        return false;
-    }
-    e.mapDepthW = e.hdrW;
-    e.mapDepthH = e.hdrH;
-    mapui::g_depth.made.fetch_add(1, std::memory_order_relaxed);
-    Log::get().note("galaxy map: %s eye's sprite depth %s at %ux%u (D16_UNORM, %.1f MB): the map's sprites test it and the solid ones write it, so a nearer sprite is not painted over by a farther one drawn later; let go when the map shuts.",
-                    eye == 0 ? "left" : "right", resized ? "re-created" : "created", e.hdrW, e.hdrH, uiLayerMB(uiLayerBytes(e.hdrW, e.hdrH, 2)));
-    return true;
-}
-
-// The depth for this eye-frame: made if need be and cleared to 0 (the reversed depth's far) at the frame's first use (the layer's own frame sequence). Null: not made.
-ID3D11DepthStencilView* prepareMapDepth(ID3D11DeviceContext* ctx, int eye, uint64_t seq) {
-    if (eye < 0 || eye > 1) return nullptr;
-    Eye& e = g_eye[eye];
-    ID3D11DepthStencilView* dsv = nullptr;
-    guarded("uiLayer.mapDepth", [&] {
-        if (!ensureMapDepth(ctx, e, eye)) return;
-        if (e.mapDepthSeq != seq) {
-            ctx->ClearDepthStencilView(e.mapDepthDsv.Get(), D3D11_CLEAR_DEPTH, 0.0f, 0);
-            e.mapDepthSeq = seq;
-        }
-        dsv = e.mapDepthDsv.Get();
-    });
-    return dsv;
-}
-
-// The depth-stencil states of the colour issue ([0], test only) and the depth issue ([1], test and write), and the depth issue's rasterizer (the game's, cloned with the bias; one entry,
-// kept with the game's state it was cloned from).
-Ptr<ID3D11DepthStencilState> g_mapDss[2];
-bool g_mapDssTried[2] = {};
-ID3D11DepthStencilState* mapDepthState(ID3D11DeviceContext* ctx, bool write) {
-    const int i = write ? 1 : 0;
-    if (g_mapDss[i]) return g_mapDss[i].Get();
-    if (g_mapDssTried[i]) return nullptr;
-    g_mapDssTried[i] = true;
-    Ptr<ID3D11Device> dev;
-    ctx->GetDevice(&dev);
-    const D3D11_DEPTH_STENCIL_DESC d = mapui::depthStateDesc(write);
-    if (!dev || FAILED(dev->CreateDepthStencilState(&d, &g_mapDss[i]))) {
-        g_mapDss[i].Reset();
-        mapui::g_depth.unavailable.fetch_add(1, std::memory_order_relaxed);
-        Log::get().note("galaxy map: the sprites' %s depth state could not be made: the sprites are drawn in the game's order", write ? "writing" : "testing");
-    }
-    return g_mapDss[i].Get();
-}
-Ptr<ID3D11RasterizerState> g_mapRsGame, g_mapRsBias;
-ID3D11RasterizerState* mapDepthRaster(ID3D11DeviceContext* ctx, ID3D11RasterizerState* game) {
-    if (g_mapRsBias && g_mapRsGame.Get() == game) return g_mapRsBias.Get();
-    Ptr<ID3D11Device> dev;
-    ctx->GetDevice(&dev);
-    D3D11_RASTERIZER_DESC gd{};
-    if (game) {
-        game->GetDesc(&gd);
-    } else {
-        gd.FillMode = D3D11_FILL_SOLID;   // the default state
-        gd.CullMode = D3D11_CULL_BACK;
-        gd.DepthClipEnable = TRUE;
-    }
-    const D3D11_RASTERIZER_DESC d = mapui::depthRasterDesc(gd);
-    g_mapRsBias.Reset();
-    g_mapRsGame = game;
-    if (!dev || FAILED(dev->CreateRasterizerState(&d, &g_mapRsBias))) {
-        g_mapRsBias.Reset();
-        g_mapRsGame.Reset();
-        mapui::g_depth.unavailable.fetch_add(1, std::memory_order_relaxed);
-        Log::get().note("galaxy map: the sprites' depth rasterizer state could not be made: the depth is not written, the sprites are drawn in the game's order");
-    }
-    return g_mapRsBias.Get();
-}
-// The families whose colour issue tests the depth, and those whose depth issue writes it (the rings and stems are additive and test only).
-inline bool mapDepthTests(UiLayerFamily f) { return f == UiLayerFamily::kMapCanvas || f == UiLayerFamily::kMapSprite || f == UiLayerFamily::kMapMarks; }
-inline bool mapDepthWrites(UiLayerFamily f) { return f == UiLayerFamily::kMapCanvas || f == UiLayerFamily::kMapSprite; }
-
-// The two blend states of the Galaxy Map's issues (galaxy_map_ui.h): [0] the mask's accumulating alpha, [1] the probe's write mask 0, which the depth issue (its target kept) takes too.
-Ptr<ID3D11BlendState> g_mapBlend[2];
-ID3D11BlendState* mapBlend(ID3D11DeviceContext* ctx, int which) {
-    Ptr<ID3D11BlendState>& b = g_mapBlend[which == 2 ? 0 : 1];
-    if (b) return b.Get();
-    Ptr<ID3D11Device> dev;
-    ctx->GetDevice(&dev);
-    const D3D11_BLEND_DESC d = which == 2 ? mapui::maskBlendDesc() : mapui::probeBlendDesc();
-    if (!dev || FAILED(dev->CreateBlendState(&d, &b))) b.Reset();
-    return b.Get();
-}
-
 void releaseLayerDs(LayerDs& l) {
     l.tex.Reset();
     l.dsv.Reset();
@@ -1872,58 +1686,11 @@ void layerIdleTick() {
     }
 }
 
-// THE GALAXY MAP'S RUN OF SPRITES (map_run_core.h). The state machine decides; this holds what it points at: the game's render targets (references, taken from the issue that starts the
-// run), the layer's HDR RTV and the eye's D16 (references, so an address cannot be reused while the context holds them), the owner context and the thread. References are never held
-// across a frame: uiLayerFrameBoundary ends the run.
-struct MapRun {
-    maprun::Core core;
-    ID3D11RenderTargetView* rtv[D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT] = {};
-    ID3D11DepthStencilView* dsv = nullptr;
-    ID3D11RenderTargetView* layerRtv = nullptr;
-    ID3D11DepthStencilView* layerDsv = nullptr;
-    ID3D11DeviceContext* ctx = nullptr;
-    DWORD thread = 0;
-};
-MapRun g_mapRun;
-
-// The core's counters into mapui::g_run (inline atomics: the 30 s line reads them in another translation unit).
-void mapRunCount() {
-    const maprun::Core::Counts c = g_mapRun.core.take();
-    if (c.binds) mapui::g_run.binds.fetch_add(c.binds, std::memory_order_relaxed);
-    if (c.started) mapui::g_run.started.fetch_add(c.started, std::memory_order_relaxed);
-    if (c.ended) mapui::g_run.ended.fetch_add(c.ended, std::memory_order_relaxed);
-    if (c.setsKept) mapui::g_run.setsKept.fetch_add(c.setsKept, std::memory_order_relaxed);
-    if (c.setsDropped) mapui::g_run.setsDropped.fetch_add(c.setsDropped, std::memory_order_relaxed);
-    if (c.setsOwn) mapui::g_run.setsOwn.fetch_add(c.setsOwn, std::memory_order_relaxed);
-}
-
-void mapRunReleaseRefs() {
-    for (auto*& r : g_mapRun.rtv) {
-        if (r) r->Release();
-        r = nullptr;
-    }
-    if (g_mapRun.dsv) g_mapRun.dsv->Release();
-    g_mapRun.dsv = nullptr;
-    if (g_mapRun.layerRtv) g_mapRun.layerRtv->Release();
-    g_mapRun.layerRtv = nullptr;
-    if (g_mapRun.layerDsv) g_mapRun.layerDsv->Release();
-    g_mapRun.layerDsv = nullptr;
-    g_mapRun.ctx = nullptr;
-    g_mapRun.thread = 0;
-    detail::g_uiLayerMapRunHeld = false;
-}
-
 // Every layer, transmittance, depth target and composite output released
 // (the door state kept): the key went off, the pass went away, or the layer
 // stood down. About 380 MB at 1.25 on a 4340x4284 eye is not left resident
 // for a feature that is off.
 bool releaseLayers(bool ownerReset = true) {
-    // The run holds the HDR layer's view and the eye's D16: let it go (the layer is released with no context at hand, so nothing is bound back; the game's next set replaces ours).
-    if (g_mapRun.core.held) {
-        g_mapRun.core.drop();
-        mapRunReleaseRefs();
-        mapRunCount();
-    }
     // H' also feeds visual.star_glow with no UI layer, in either profile.
     // Ordinary layer stand-down uses its idle clock; resize/device reset is unconditional.
     const bool releaseGlow = g_glow.idle.releaseDue(g_rip.frame, ownerReset);
@@ -1931,7 +1698,7 @@ bool releaseLayers(bool ownerReset = true) {
     if (releaseGlow) g_glow = GlowFeedTexture{};
     g_rippleCopy = RippleRegionCopy{};
     for (Eye& e : g_eye) {
-        any = any || e.tex || e.mTex || e.maskTex || e.mapDepthTex || e.ds.tex || e.dsCopy || e.dsDirect[0].depth || e.dsDirect[1].depth || e.out || e.copy || e.frameSrv || e.frameUav ||
+        any = any || e.tex || e.mTex || e.ds.tex || e.dsCopy || e.dsDirect[0].depth || e.dsDirect[1].depth || e.out || e.copy || e.frameSrv || e.frameUav ||
               e.hdrTex || e.hdrDs.tex || e.wTex || e.gTex || e.gDs.tex || e.smaa.ready() || e.fxaa.ready();
         e.smaa.releaseTargets();
         e.fxaa.releaseTargets();
@@ -1946,16 +1713,6 @@ bool releaseLayers(bool ownerReset = true) {
         e.screenTakenSeq = 0;
         e.chainOpen = false;
         releaseMultiply(e);
-        e.maskTex.Reset();
-        e.maskRtv.Reset();
-        e.maskSrv.Reset();
-        e.maskW = e.maskH = 0;
-        e.maskSeq = 0;
-        e.mapDepthTex.Reset();
-        e.mapDepthDsv.Reset();
-        e.mapDepthW = e.mapDepthH = 0;
-        e.mapDepthSeq = 0;
-        e.mapDepthFailW = e.mapDepthFailH = 0;
         releaseLayerDs(e.ds);
         e.hdrTex.Reset();
         e.hdrRtv.Reset();
@@ -1989,8 +1746,6 @@ bool releaseLayers(bool ownerReset = true) {
         for (Eye::DsDirect& d : e.dsDirect) d = Eye::DsDirect{};
         e.dsDirectNext = 0;
         e.dsDirectRefused = nullptr;
-        e.mapPunchTex = nullptr;
-        e.mapPunchSrv.Reset();
         e.out.Reset();
         e.outUav.Reset();
         e.outW = e.outH = 0;
@@ -2201,94 +1956,6 @@ uint32_t dsBytesPerPixel(DXGI_FORMAT f) { return f == DXGI_FORMAT_D32_FLOAT_S8X2
 // says the layer's depth plane is already what a fresh copy would write
 // (uiLayerSeedKeepsDepth), so `needDepth` is false and the depth pass is
 // skipped; the layer still counts as holding depth.
-// The System Map's cut-out behind the bodies (galaxy_map_vs.h, THE CUT-OUT BEHIND THE BODIES), once an eye-frame at the first draw that comes after them: the HDR layer goes back to clear wherever the game's depth holds anything. The grid and the stems,
-// which the game draws before most bodies and lets the bodies cover, are in the layer by then. Recorded on the seed's deferred context and executed with the context's state saved and restored, so the draw being taken is untouched. Small moons write no depth and are not cut out.
-struct MapPunch {
-    Ptr<ID3D11VertexShader> vs;
-    Ptr<ID3D11PixelShader> ps;
-    Ptr<ID3D11Buffer> cb;
-    bool tried = false;
-};
-MapPunch g_mapPunch;
-
-void mapBodiesPunch(ID3D11DeviceContext* ctx, Eye& e) {
-    e.mapPunchSeq = g_draw.seq;
-    if (!g_deferred || !g_draw.dsv || !e.hdrRtv) return;
-    Ptr<ID3D11Device> dev;
-    ctx->GetDevice(&dev);
-    if (!dev) return;
-    if (!g_mapPunch.tried) {
-        g_mapPunch.tried = true;
-        D3D11_BUFFER_DESC bd{};
-        bd.ByteWidth = 32;
-        bd.Usage = D3D11_USAGE_DYNAMIC;
-        bd.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
-        bd.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
-        if (FAILED(dev->CreateVertexShader(kMapPunchVsBytecode, sizeof(kMapPunchVsBytecode), nullptr, &g_mapPunch.vs)) ||
-            FAILED(dev->CreatePixelShader(kMapPunchPsBytecode, sizeof(kMapPunchPsBytecode), nullptr, &g_mapPunch.ps)) ||
-            FAILED(dev->CreateBuffer(&bd, nullptr, &g_mapPunch.cb))) {
-            g_mapPunch.vs.Reset();
-            g_mapPunch.ps.Reset();
-            g_mapPunch.cb.Reset();
-            Log::get().note("ui quality: layer: the System Map's cut-out behind the bodies could not be made: the grid and the stems lie over the bodies.");
-        }
-    }
-    if (!g_mapPunch.vs) return;
-    Ptr<ID3D11Resource> res;
-    g_draw.dsv->GetResource(&res);
-    Ptr<ID3D11Texture2D> tex;
-    if (!res || FAILED(res.As(&tex))) return;
-    D3D11_TEXTURE2D_DESC td{};
-    tex->GetDesc(&td);
-    if (e.mapPunchTex != tex.Get()) {
-        e.mapPunchTex = tex.Get();
-        e.mapPunchSrv.Reset();
-        D3D11_DEPTH_STENCIL_VIEW_DESC vd{};
-        g_draw.dsv->GetDesc(&vd);
-        DXGI_FORMAT tf, df, sf;
-        if (dsFormats(vd.Format, &tf, &df, &sf) && td.Format == tf && td.SampleDesc.Count == 1 && (td.BindFlags & D3D11_BIND_SHADER_RESOURCE) != 0) {
-            D3D11_SHADER_RESOURCE_VIEW_DESC dvd{};
-            dvd.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
-            dvd.Texture2D.MipLevels = 1;
-            dvd.Format = df;
-            if (FAILED(dev->CreateShaderResourceView(tex.Get(), &dvd, &e.mapPunchSrv))) e.mapPunchSrv.Reset();
-        }
-    }
-    if (!e.mapPunchSrv) return;
-    ID3D11DeviceContext* c = g_deferred.Get();
-    const struct { UINT in[2], out[2]; float jitter[2], pad[2]; } constants{{td.Width, td.Height}, {e.hdrW, e.hdrH}, {g_draw.jx, g_draw.jy}, {0.0f, 0.0f}};
-    D3D11_MAPPED_SUBRESOURCE m{};
-    if (FAILED(c->Map(g_mapPunch.cb.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) return;
-    std::memcpy(m.pData, &constants, sizeof(constants));
-    c->Unmap(g_mapPunch.cb.Get(), 0);
-    c->RSSetState(nullptr);
-    c->IASetInputLayout(nullptr);
-    c->GSSetShader(nullptr, nullptr, 0);
-    c->HSSetShader(nullptr, nullptr, 0);
-    c->DSSetShader(nullptr, nullptr, 0);
-    c->SetPredication(nullptr, FALSE);
-    const D3D11_VIEWPORT vp{0.0f, 0.0f, static_cast<float>(e.hdrW), static_cast<float>(e.hdrH), 0.0f, 1.0f};
-    c->RSSetViewports(1, &vp);
-    ID3D11RenderTargetView* target = e.hdrRtv.Get();
-    c->OMSetRenderTargets(1, &target, nullptr);
-    c->OMSetDepthStencilState(nullptr, 0);
-    c->OMSetBlendState(nullptr, nullptr, 0xFFFFFFFFu);
-    c->VSSetShader(g_mapPunch.vs.Get(), nullptr, 0);
-    c->PSSetShader(g_mapPunch.ps.Get(), nullptr, 0);
-    ID3D11Buffer* cb = g_mapPunch.cb.Get();
-    c->PSSetConstantBuffers(0, 1, &cb);
-    ID3D11ShaderResourceView* depth = e.mapPunchSrv.Get();
-    c->PSSetShaderResources(0, 1, &depth);
-    c->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-    c->Draw(3, 0);
-    ID3D11ShaderResourceView* none = nullptr;
-    c->PSSetShaderResources(0, 1, &none);
-    Ptr<ID3D11CommandList> list;
-    if (FAILED(c->FinishCommandList(FALSE, &list)) || !list) return;
-    vScreenExecuteCommandListRaw(ctx, list.Get(), 1);
-    mapui::g_bodyCutouts.fetch_add(1, std::memory_order_relaxed);
-}
-
 bool seedLayerDepth(ID3D11DeviceContext* ctx, Eye& e, LayerDs& l, int eye, uint32_t outW,
                     uint32_t outH, ID3D11DepthStencilView* gameDsv, uint8_t stencilMask,
                     bool needDepth, UiRouteStage stage, const char* who, const UiSeedPlan& seedPlan,
@@ -2539,12 +2206,6 @@ void releaseSaved() {
     g_draw.dsv = nullptr;
     if (g_draw.blend) g_draw.blend->Release();
     g_draw.blend = nullptr;
-    if (g_draw.dsState) g_draw.dsState->Release();
-    g_draw.dsState = nullptr;
-    g_draw.dsStateSaved = false;
-    if (g_draw.rsState) g_draw.rsState->Release();
-    g_draw.rsState = nullptr;
-    g_draw.rsStateSaved = false;
     g_draw.saved = false;
 }
 
@@ -2554,12 +2215,6 @@ UINT boundCount(ID3D11RenderTargetView* const* rtvs) {
         if (rtvs[i]) n = i + 1;
     }
     return n;
-}
-
-// The run is over and the context is given the game's targets back (the core has counted the end). The references go whatever happens to the bind.
-void mapRunRebind(ID3D11DeviceContext* ctx) {
-    guarded("uiLayer.mapRunEnd", [&] { vScreenSetRenderTargetsRaw(ctx, boundCount(g_mapRun.rtv), g_mapRun.rtv, g_mapRun.dsv); });
-    mapRunReleaseRefs();
 }
 
 void restore(ID3D11DeviceContext* ctx) {
@@ -2573,37 +2228,7 @@ void restore(ID3D11DeviceContext* ctx) {
     if (holoRestore.retried)
         standDown(holoRestore.restored ? "a hologram shader/b13 restoration fault recovered on the bounded retry"
                                      : "hologram shader/b13 restoration failed; original state untrusted, owner draw issues suppressed until the frame boundary puts it back");
-    if (g_draw.mapRunBound) {
-        // A map sprite issue left the layer and the eye's D16 bound: they stay bound for the next issue of the run (the viewports, scissor, blend and states below still go back each
-        // issue; they do not flush a depth surface, a render target change does). The game's targets pass to the run, which puts them back at its end.
-        const void* game[maprun::kTargets] = {};
-        for (int i = 0; i < maprun::kTargets; ++i) game[i] = g_draw.rtv[i];
-        if (g_mapRun.core.handOver(g_draw.mapRunEye, g_draw.mapRunRtv, g_draw.mapRunDsv, game, g_draw.dsv)) {
-            for (int i = 0; i < maprun::kTargets; ++i) {
-                g_mapRun.rtv[i] = g_draw.rtv[i];
-                g_draw.rtv[i] = nullptr;
-            }
-            g_mapRun.dsv = g_draw.dsv;
-            g_draw.dsv = nullptr;
-            g_mapRun.layerRtv = g_draw.mapRunRtv;
-            g_mapRun.layerDsv = g_draw.mapRunDsv;
-            g_mapRun.layerRtv->AddRef();
-            g_mapRun.layerDsv->AddRef();
-            g_mapRun.ctx = ctx;
-            g_mapRun.thread = GetCurrentThreadId();
-            detail::g_uiLayerMapRunHeld = true;
-        }
-        mapRunCount();
-    } else {
-        vScreenSetRenderTargetsRaw(ctx, boundCount(g_draw.rtv), g_draw.rtv, g_draw.dsv);
-        // The game's targets are on the context again, so a run held for others is over (a fault between the issue's start and its bind comes here).
-        if (g_mapRun.core.held) {
-            g_mapRun.core.drop();
-            mapRunReleaseRefs();
-            mapRunCount();
-        }
-    }
-    g_draw.mapRunBound = false;
+    vScreenSetRenderTargetsRaw(ctx, boundCount(g_draw.rtv), g_draw.rtv, g_draw.dsv);
     // The legacy canopy's map at b13 goes back to the identity the scene binds read (a no-op for every other draw).
     if (g_draw.glassMapSet) {
         g_draw.glassMapSet = false;
@@ -2612,9 +2237,6 @@ void restore(ID3D11DeviceContext* ctx) {
     vScreenRSSetViewportsRaw(ctx, g_draw.vpCount, g_draw.vp);
     if (g_draw.scissorSet) ctx->RSSetScissorRects(g_draw.scCount, g_draw.sc);
     vScreenOMSetBlendStateRaw(ctx, g_draw.blend, g_draw.factor, g_draw.sampleMask);
-    // A map sprite issue's depth-stencil state and rasterizer state (galaxy_map_ui.h, THE SPRITES' DEPTH): the game's back, a null state included.
-    if (g_draw.dsStateSaved) vScreenOMSetDepthStencilStateRaw(ctx, g_draw.dsState, g_draw.dsRef);
-    if (g_draw.rsStateSaved) ctx->RSSetState(g_draw.rsState);
     if (g_draw.rippleSwapped) {
         // the game's t0 back (also when it was null: the ramp must not stay bound)
         ID3D11ShaderResourceView* game = g_draw.rippleSrv0;
@@ -2792,15 +2414,8 @@ bool beginInner(ID3D11DeviceContext* ctx, int which) {
     // The half-resolution canopy: the draw goes into the eye's glass target G at the DRAW TARGET's size, tested against G's own seeded depth-stencil. It is still a
     // weapons-layer draw (wl): W is cleared, its counts are kept, and the composite finds the glass added into W at the tonemap re-issue (glassHalfAdd).
     const bool gh = wl && g_draw.glassHalf && g_draw.family == UiLayerFamily::kLegacyGlass;
-    // The Galaxy Map's own issues (which 2: into the panel mask, which 3: the arrow's probe into the layer with nothing written) take their own blend and test no depth.
-    const bool mapIssue = which >= 2;
-    // The Galaxy Map's sprite depth (galaxy_map_ui.h, THE SPRITES' DEPTH): a map sprite's colour issue into the HDR layer binds the eye's D16 depth and tests it (which 0), and which 4 is the
-    // depth issue that writes it. The depth issue keeps the HDR layer's render target bound with the probe's write mask 0, so the two issues share one set of targets. Between issues the targets change only if the context's are changed: restore() used to rebind the game's R11G11B10 and D32S8 after every issue, which alternated the private D16 and the game's depth-stencil 2,600 to 3,500 times a frame (11.1 ms of GPU measured at 432 sprites an eye; docs/galaxy-map-vr-2026-11-03.md, "After the fifth flight"), and now keeps them bound as a run (map_run_core.h). The earlier claim that the GPU does
-    // not change them between those two issues was false. Both only while a Galaxy Map is open in VR.
-    const bool mapDepthIssue = which == 4;
-    const bool mapDepthColour = which == 0 && g_draw.hdr && !g_draw.weapons && !g_draw.ripple && mapDepthTests(g_draw.family) && mapui::vrOpen();
     ID3D11RenderTargetView* target =
-        which == 2 ? e.maskRtv.Get() : which == 3 ? e.rtv.Get() : which == 4 ? e.hdrRtv.Get() : which ? e.mRtv.Get() : (rp ? e.dRtv.Get() : (gh ? e.gRtv.Get() : (wl ? e.wRtv.Get() : (g_draw.hdr ? e.hdrRtv.Get() : e.rtv.Get()))));
+        which ? e.mRtv.Get() : (rp ? e.dRtv.Get() : (gh ? e.gRtv.Get() : (wl ? e.wRtv.Get() : (g_draw.hdr ? e.hdrRtv.Get() : e.rtv.Get()))));
     if (!target) return false;
     // G's depth-stencil is its own (e.gDs, at the target's size): the full route's seed of hdrDs and the 8-bit layer's of ds are other sizes, and a seed of one size is never reused by, or clobbered
     // by, a draw of another.
@@ -2817,35 +2432,15 @@ bool beginInner(ID3D11DeviceContext* ctx, int which) {
     UiBlendRt game, conv;
     ID3D11BlendState* layerBlend = nullptr;
     const UiBlendShape shape = shapeOf(bs, &game, g_draw.destAlphaOne);
-    const bool converted = mapIssue || (shape == g_draw.shape &&
+    const bool converted = shape == g_draw.shape &&
                            (which ? uiLayerMultiplyBlend(game, &conv)
-                                  : g_draw.dimOnly ? uiLayerDimBlend(game, &conv) : uiLayerConvertBlend(game, &conv)));
-    if (mapIssue) layerBlend = mapBlend(ctx, which);
-    else if (converted && rp) layerBlend = g_rip.blend.Get();   // D takes the game's own value: an overwrite, every channel, whatever the game's blend was
-    if (!converted || !(layerBlend || (!mapIssue && (layerBlend = cachedBlend(ctx, conv))))) {
+                                  : g_draw.dimOnly ? uiLayerDimBlend(game, &conv) : uiLayerConvertBlend(game, &conv));
+    if (converted && rp) layerBlend = g_rip.blend.Get();   // D takes the game's own value: an overwrite, every channel, whatever the game's blend was
+    if (!converted || !(layerBlend || (layerBlend = cachedBlend(ctx, conv)))) {
         if (bs) bs->Release();
         ++g_win.refusedAtIssue;
         if (g_draw.family == UiLayerFamily::kAfterUi) ++g_win.afterRefused;
         return false;
-    }
-    // The sprite depth's pieces, made before anything is changed: the depth, the depth-stencil state and (for the depth issue) the biased rasterizer. Any one missing and a colour issue is
-    // the sprite as the game draws it (counted and said where it failed), a depth issue is not made.
-    ID3D11DepthStencilView* mapDsv = nullptr;
-    ID3D11DepthStencilState* mapDss = nullptr;
-    ID3D11RasterizerState* mapRs = nullptr;
-    Ptr<ID3D11RasterizerState> gameRs;
-    if (mapDepthColour || mapDepthIssue) {
-        mapDsv = prepareMapDepth(ctx, g_draw.eye, g_draw.seq);
-        if (mapDsv) mapDss = mapDepthState(ctx, mapDepthIssue);
-        if (mapDsv && mapDss && mapDepthIssue) {
-            ctx->RSGetState(&gameRs);
-            mapRs = mapDepthRaster(ctx, gameRs.Get());
-        }
-        if (!mapDss || (mapDepthIssue && !mapRs)) mapDsv = nullptr;
-        if (!mapDsv && mapDepthIssue) {
-            if (bs) bs->Release();
-            return false;
-        }
     }
     // A new frame for this eye's layer: clear it, and count a layer the door
     // never composited (the frame took a path without a door, or a withhold).
@@ -2984,23 +2579,7 @@ bool beginInner(ID3D11DeviceContext* ctx, int which) {
     g_draw.blend = bs;
     std::memcpy(g_draw.factor, factor, sizeof(factor));
     g_draw.sampleMask = sampleMask;
-    // The Galaxy Map's run of sprites (map_run_core.h): an issue of a run kind that finds a run held for its own eye, layer and D16 binds nothing; anything else ends a held run here,
-    // before the game's targets are read, so the context holds the game's again.
-    const bool mapRunIssue = mapDsv && (mapDepthColour || mapDepthIssue);
-    const maprun::Step mapRunStep = g_mapRun.core.begin(mapRunIssue, g_draw.eye, target, mapDsv);
-    if (mapRunStep == maprun::Step::kEndThenBind) mapRunRebind(ctx);
-    if (mapRunStep == maprun::Step::kKeep) {
-        // The context holds the layer's targets; the game's are the run's.
-        for (int i = 0; i < D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT; ++i) {
-            g_draw.rtv[i] = g_mapRun.rtv[i];
-            if (g_draw.rtv[i]) g_draw.rtv[i]->AddRef();
-        }
-        g_draw.dsv = g_mapRun.dsv;
-        if (g_draw.dsv) g_draw.dsv->AddRef();
-    } else {
-        ctx->OMGetRenderTargets(D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT, g_draw.rtv, &g_draw.dsv);
-    }
-    mapRunCount();
+    ctx->OMGetRenderTargets(D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT, g_draw.rtv, &g_draw.dsv);
     g_draw.vpCount = D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE;
     ctx->RSGetViewports(&g_draw.vpCount, g_draw.vp);
     g_draw.scissorSet = false;
@@ -3078,7 +2657,7 @@ bool beginInner(ID3D11DeviceContext* ctx, int which) {
     // would refuse to bind beside it (review P3-5).
     const bool seededNow = lds.dsv && lds.w == layerW && lds.h == layerH &&
                            lds.seq == g_draw.seq && lds.source && lds.source == gameDs;
-    const bool needsDs = !mapIssue && !mapDsv && (g_draw.ds.tests() || (g_draw.ds.writes() && seededNow));
+    const bool needsDs = (g_draw.ds.tests() || (g_draw.ds.writes() && seededNow));
     if (needsDs) {
         const bool stale = !seededNow;
         const uint8_t wantMask = g_draw.ds.stencilTest ? g_draw.stencilRead : 0;
@@ -3128,9 +2707,6 @@ bool beginInner(ID3D11DeviceContext* ctx, int which) {
         if (g_draw.ds.stencilWrite || g_draw.rawStencilWritePotential) lds.stencilZeroedMask = 0;
         if (g_draw.ds.tests() && !g_draw.counted) ++g_win.dsTested;
     }
-    // A map sprite's issue binds the eye's sprite depth in the layer's depth place. The game's own state on these is depth off and a stencil write; that write is not made while the
-    // map is open in VR (uiLayerWriteBackBegin declines it), and the layer's seeded stencil, which no map draw tests, is not written for them.
-    if (mapDsv) layerDsv = mapDsv;
     // The legacy canopy's shader runs at the layer's pixels, and its light-cluster lookup is by the game's: b13 carries the map back (cockpit_glass_core.h LevelBlock). Made before anything of
     // the game's state is changed, so a refusal here is the same as the holo remap's: the draw stays in the scene. The model is ui_holo_remap::params (game = layer * (x, y) + (bx, by)).
     if (g_draw.family == UiLayerFamily::kLegacyGlass) {
@@ -3193,28 +2769,8 @@ bool beginInner(ID3D11DeviceContext* ctx, int which) {
         }
         ctx->RSSetScissorRects(g_draw.scCount, sc);
     }
-    if (which == 0 && g_draw.hdr && mapui::systemOpen() && e.mapPunchSeq != g_draw.seq &&
-        (g_draw.family == UiLayerFamily::kMapPlane || g_draw.family == UiLayerFamily::kMapCanvas || g_draw.family == UiLayerFamily::kMapSprite))
-        mapBodiesPunch(ctx, e);
     vScreenOMSetBlendStateRaw(ctx, layerBlend, factor, sampleMask);
-    if (mapRunStep != maprun::Step::kKeep) vScreenSetRenderTargetsRaw(ctx, 1, &target, layerDsv);
-    if (mapRunIssue) {
-        g_draw.mapRunBound = true;
-        g_draw.mapRunEye = g_draw.eye;
-        g_draw.mapRunRtv = target;
-        g_draw.mapRunDsv = mapDsv;
-    }
-    if (mapDsv) {
-        // The game's depth-stencil state (and, for the depth issue, rasterizer state) is held and put back at restore; the layer's own go in through the raw setters.
-        ctx->OMGetDepthStencilState(&g_draw.dsState, &g_draw.dsRef);
-        g_draw.dsStateSaved = true;
-        vScreenOMSetDepthStencilStateRaw(ctx, mapDss, 0);
-        if (mapDepthIssue) {
-            g_draw.rsState = gameRs.Detach();
-            g_draw.rsStateSaved = true;
-            ctx->RSSetState(mapRs);
-        }
-    }
+    vScreenSetRenderTargetsRaw(ctx, 1, &target, layerDsv);
     // The ripple's t0: the game's HDR copy is held and the UV ramp bound in its place for this issue (raw: the binding shadow keeps describing the game's).
     if (rp) {
         ctx->PSGetShaderResources(0, 1, &g_draw.rippleSrv0);
@@ -3224,22 +2780,19 @@ bool beginInner(ID3D11DeviceContext* ctx, int which) {
     }
     // An original read-only view can mask its effect, while this private view
     // is writable. Preserve the raw state's potential without another query.
-    if (!mapIssue) {
-        g_privateDepthGuard.note(g_draw.seq, g_draw.rawDepthWritePotential);
-        if (g_draw.rawDepthWritePotential && !g_draw.counted) ++g_win.privateDepthPotentialBegins;
-    }
+    g_privateDepthGuard.note(g_draw.seq, g_draw.rawDepthWritePotential);
+    if (g_draw.rawDepthWritePotential && !g_draw.counted) ++g_win.privateDepthPotentialBegins;
     g_draw.active = true;
     if (which == 1) e.mIdle.touch(g_rip.frame);
     if (wl) e.wIdle.touch(g_rip.frame);
     if (gh) e.gIdle.touch(g_rip.frame);
     if (needsDs && g_draw.hdr && !gh) e.hdrDsIdle.touch(g_rip.frame);
-    if (mapDsv && mapDepthColour) mapui::g_depth.tested.fetch_add(1, std::memory_order_relaxed);
     // A multiply's second issue -- the game's draw again, into the
     // transmittance -- is the layer's own work: timed to uiLayerEnd. The
     // first HDR issue is moved game rendering, separately timed only when
     // diagnostics are armed. Both scopes close before state restoration.
     const UiDrawRouteStart timing = g_draw.drawRoute.begin(
-        !mapDepthIssue, g_draw.hdr, which, g_hdrDrawTimingOn, g_draw.eye, g_draw.seq,
+        true, g_draw.hdr, which, g_hdrDrawTimingOn, g_draw.eye, g_draw.seq,
         [&](UiRouteStage stage, int eye, uint64_t seq) { return routeBegin(ctx, stage, eye, seq); },
         [&](int eye, uint64_t seq) { routeMovedMissing(eye, seq); });
     // The canopy's own census span (AlteredLegacyGlass): the game's draw of it only, from here to uiLayerEnd, in either profile and whichever route (the VR "UI draws" scope times the same draw
@@ -5196,19 +4749,8 @@ bool uiLayerDecide(ID3D11DeviceContext* ctx, int familyInt, bool verdictForwards
         ID3D11RenderTargetView* rtvs[D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT] = {};
         ID3D11DepthStencilView* dsv = nullptr;
         ID3D11UnorderedAccessView* uavs[D3D11_PS_CS_UAV_REGISTER_COUNT] = {};
-        if (g_mapRun.core.held) {
-            // A run of map sprites is held: the context has the layer's one target and the eye's D16, and the game's are the run's (map_run_core.h). The decision reads the game's, as it
-            // did before the run existed; no UAV is bound on a held run.
-            for (int i = 0; i < D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT; ++i) {
-                rtvs[i] = g_mapRun.rtv[i];
-                if (rtvs[i]) rtvs[i]->AddRef();
-            }
-            dsv = g_mapRun.dsv;
-            if (dsv) dsv->AddRef();
-        } else {
-            ctx->OMGetRenderTargetsAndUnorderedAccessViews(D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT, rtvs,
-                                                           &dsv, 0, D3D11_PS_CS_UAV_REGISTER_COUNT, uavs);
-        }
+        ctx->OMGetRenderTargetsAndUnorderedAccessViews(D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT, rtvs,
+                                                       &dsv, 0, D3D11_PS_CS_UAV_REGISTER_COUNT, uavs);
         bool anyUav = false;
         for (auto* u : uavs) {
             if (u) {
@@ -5221,8 +4763,6 @@ bool uiLayerDecide(ID3D11DeviceContext* ctx, int familyInt, bool verdictForwards
         DXGI_FORMAT dsFmt = DXGI_FORMAT_UNKNOWN;
         dsState = dsStateOfNoted(ctx, dsv, &ref, &dsFmt);
         f.ds = uiLayerDsEffect(dsState, dsv != nullptr);
-        // The System Map's grid lies at viewport depth 0, drawn before most bodies: it takes no test in the layer, and the bodies are cut out of the layer after it (mapBodiesPunch).
-        if (family == UiLayerFamily::kMapGrid) f.ds.depthTest = f.ds.stencilTest = false;
         const bool markFamily = family == UiLayerFamily::kScopeMark;
         if (f.ds.tests()) {
             // The scope mark alone may test a view bound read-only, and only when the draw writes nothing (uiScopeMarkWritesNothing): its copy is then tested as the game's view was.
@@ -5454,37 +4994,6 @@ void uiLayerEnd(ID3D11DeviceContext* ctx) {
     detail::g_uiLayerRedirecting = false;
 }
 
-void uiLayerMapRunEndSlow(ID3D11DeviceContext* ctx) {
-    if (!g_mapRun.core.held || g_mapRun.thread != GetCurrentThreadId()) return;
-    if (!ctx) ctx = g_mapRun.ctx;
-    if (ctx != g_mapRun.ctx) return;
-    g_mapRun.core.end();
-    mapRunRebind(ctx);
-    mapRunCount();
-}
-
-void uiLayerMapRunDrop() {
-    if (!g_mapRun.core.held) return;
-    g_mapRun.core.drop();
-    mapRunReleaseRefs();
-    mapRunCount();
-}
-
-bool uiLayerMapRunGameSet(ID3D11DeviceContext* ctx, uint32_t n, ID3D11RenderTargetView* const* rtvs, ID3D11DepthStencilView* dsv, bool hasUav) {
-    if (!g_mapRun.core.held || ctx != g_mapRun.ctx || g_mapRun.thread != GetCurrentThreadId()) return false;
-    const maprun::GameSet r = g_mapRun.core.onGameSet(n, reinterpret_cast<const void* const*>(rtvs), dsv, hasUav);
-    if (r == maprun::GameSet::kDrop) mapRunReleaseRefs();   // the game's call replaces the targets; nothing is bound back
-    mapRunCount();
-    return r == maprun::GameSet::kKeep;
-}
-
-bool uiLayerMapRunGameSetsOwn(ID3D11DeviceContext* ctx, uint32_t n, ID3D11RenderTargetView* const* rtvs, ID3D11DepthStencilView* dsv) {
-    if (!g_mapRun.core.held || ctx != g_mapRun.ctx || g_mapRun.thread != GetCurrentThreadId()) return false;
-    if (!g_mapRun.core.onOwnSet(n, reinterpret_cast<const void* const*>(rtvs), dsv)) return false;
-    mapRunCount();
-    return true;
-}
-
 bool uiLayerMultiplyBegin(ID3D11DeviceContext* ctx) {
     if (!g_draw.decided || g_draw.shape != UiBlendShape::kMultiply) return false;
     return beginGuarded(ctx, 1);
@@ -5496,19 +5005,6 @@ bool uiLayerWriteBackBegin(ID3D11DeviceContext* ctx) {
     if (!g_draw.holoRestoreOk) return false;
     if (!g_draw.decided || !g_draw.counted || !g_draw.ds.writes() || g_draw.active || !ctx)
         return false;
-    // The Galaxy Map's sprites and canvases write the stencil's bit 0x04 and nothing reads it: in the census of all three captured frames the only draws that test stencil are
-    // FC1193AFFC596F74 at #1 and #2, and each eye's depth-stencil is cleared with depth and stencil immediately before them. Going back to the game's buffer for a sprite would end the run of sprites (map_run_core.h), whose single bind is what keeps the private D16 and the game's depth-stencil from alternating; the write-backs' own alternation was one of two, the other was restore() (docs/galaxy-map-vr-2026-11-03.md, "After the fifth flight").
-    // Flat keeps its write-backs.
-    if (mapui::vrOpen() && (g_draw.family == UiLayerFamily::kMapCanvas || g_draw.family == UiLayerFamily::kMapSprite)) {
-        static bool said = false;
-        if (!said) {
-            said = true;
-            Log::get().note("galaxy map: the stencil write-backs of the map's sprites and canvases are off while the map is open in VR (nothing reads the bit they write; the 30 s line counts them)");
-        }
-        mapui::g_writeBackDeclined.fetch_add(1, std::memory_order_relaxed);
-        return false;
-    }
-    uiLayerMapRunEnd(ctx);   // the colourless re-issue reads the context's targets as the game's: a held run is over (the sprites' own are declined above)
     bool ok = false;
     guarded("uiLayer.writeBack", [&] {
         ctx->OMGetRenderTargets(D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT, g_draw.wbRtv, &g_draw.wbDsv);
@@ -5550,43 +5046,6 @@ void uiLayerWriteBackEnd(ID3D11DeviceContext* ctx) {
     if (g_draw.wbDsv) g_draw.wbDsv->Release();
     g_draw.wbDsv = nullptr;
     g_draw.wbActive = false;
-}
-
-// The Galaxy Map's second issues (galaxy_map_ui.h): the decided draw is one the layer took, in the layer's bracket for this issue (closed by uiLayerEnd).
-UiMapBegin uiLayerMapMaskBegin(ID3D11DeviceContext* ctx, UiMapIssue* out) {
-    if (!mapui::pointerOpen() || !ctx || !out || !g_draw.decided || g_draw.hdr || !g_draw.counted || g_draw.active || !mapui::isPanelVs(g_draw.vsHash)) return UiMapBegin::kNotMine;
-    if (!prepareMapMask(ctx, g_draw.eye, g_draw.seq)) return UiMapBegin::kNoMask;
-    if (!beginGuarded(ctx, 2)) return UiMapBegin::kNotMine;
-    out->mask = g_eye[g_draw.eye].maskSrv.Get();
-    out->vs = g_draw.vsHash;
-    out->eye = g_draw.eye;
-    out->seq = g_draw.seq;
-    return UiMapBegin::kBound;
-}
-
-UiMapBegin uiLayerMapDepthBegin(ID3D11DeviceContext* ctx, UiMapIssue* out) {
-    if (!mapui::vrOpen() || !ctx || !out || !g_draw.decided || !g_draw.hdr || g_draw.weapons || g_draw.ripple || !g_draw.counted || g_draw.active || !mapDepthWrites(g_draw.family)) return UiMapBegin::kNotMine;
-    const uint64_t ps = bindingShaderHash(BindSlot::Ps);
-    if (ps != mapui::kPsSprite && ps != mapui::kPsCanvas) return UiMapBegin::kNotMine;
-    if (!prepareMapDepth(ctx, g_draw.eye, g_draw.seq)) return UiMapBegin::kNoDepth;
-    if (!beginGuarded(ctx, 4)) return UiMapBegin::kNoDepth;
-    out->vs = g_draw.vsHash;
-    out->ps = ps;
-    out->eye = g_draw.eye;
-    out->seq = g_draw.seq;
-    return UiMapBegin::kBound;
-}
-
-UiMapBegin uiLayerMapProbeBegin(ID3D11DeviceContext* ctx, UiMapIssue* out) {
-    if (!mapui::pointerOpen() || !ctx || !out || !g_draw.decided || g_draw.hdr || !g_draw.counted || g_draw.active || g_draw.vsHash != mapui::kVsArrow) return UiMapBegin::kNotMine;
-    // A frame with no panel draw in this eye has a mask not cleared yet: the probe clears it, so it reads clear rather than last frame's.
-    if (!prepareMapMask(ctx, g_draw.eye, g_draw.seq)) return UiMapBegin::kNoMask;
-    if (!beginGuarded(ctx, 3)) return UiMapBegin::kNotMine;
-    out->mask = g_eye[g_draw.eye].maskSrv.Get();
-    out->vs = g_draw.vsHash;
-    out->eye = g_draw.eye;
-    out->seq = g_draw.seq;
-    return UiMapBegin::kBound;
 }
 
 // ------------------------------------- the crisp-HUD half of fix.ui_quality: the tonemap re-issue
@@ -8351,8 +7810,6 @@ void settleIssueFence(ID3D11DeviceContext* ctx) {
 
 void uiLayerFrameBoundary(ID3D11DeviceContext* ctx) {
     uiBlendShapeCacheEnable(true);
-    // A run of map sprites never outlives a frame: its references are let go and the game's targets are on the context for everything the boundary and the next frame do.
-    uiLayerMapRunEnd(ctx);
     settleIssueFence(ctx);
     // F6's layer dump: written once the frame that copied it is over; re-armed when the census is.
     if (g_dumpWrite) {
@@ -8375,28 +7832,6 @@ void uiLayerFrameBoundary(ID3D11DeviceContext* ctx) {
         }
     }
     if (g_dumpTaken && !drawCensusArmed()) g_dumpTaken = false;
-    // The Galaxy Map's sprite depth (40.6 MB for both eyes at 4508x4510) is let go once the map is shut.
-    if (!mapui::vrOpen() && (g_eye[0].mapDepthTex || g_eye[1].mapDepthTex)) {
-        for (Eye& e : g_eye) {
-            e.mapDepthTex.Reset();
-            e.mapDepthDsv.Reset();
-            e.mapDepthW = e.mapDepthH = 0;
-            e.mapDepthSeq = 0;
-            e.mapDepthFailW = e.mapDepthFailH = 0;
-        }
-        Log::get().note("galaxy map: the sprite depths are let go: the map is shut");
-    }
-    // The Galaxy Map's panel mask (40 MB for both eyes at 4508x4510) is let go once the map is shut.
-    if (!mapui::pointerOpen() && (g_eye[0].maskTex || g_eye[1].maskTex)) {
-        for (Eye& e : g_eye) {
-            e.maskTex.Reset();
-            e.maskRtv.Reset();
-            e.maskSrv.Reset();
-            e.maskW = e.maskH = 0;
-            e.maskSeq = 0;
-        }
-        Log::get().note("galaxy map: the panel masks are let go: the map is shut");
-    }
     // The shield ripple's idle clock (D released after kShieldRippleIdleFrames).
     rippleIdleTick();
     layerIdleTick();
@@ -8648,7 +8083,6 @@ void releaseDeviceObjects() {
     g_rip.filter = 0;
     g_rip.gainZ = g_rip.gainY = 0.0f;
     g_seeder.reset();
-    g_mapPunch = MapPunch{};
     g_deferred.Reset();
     g_seederTried = false;
     g_crispDeferred.Reset();
@@ -8693,14 +8127,7 @@ void releaseDeviceObjects() {
         g_csInPlace = nullptr;
     }
     g_csTried = false;
-    // The Galaxy Map's states and the tone's buffers (the per-eye mask and depth textures went with releaseLayers): states of the old device must not meet the new context.
-    for (int i = 0; i < 2; ++i) {
-        g_mapDss[i].Reset();
-        g_mapDssTried[i] = false;
-        g_mapBlend[i].Reset();
-    }
-    g_mapRsBias.Reset();
-    g_mapRsGame.Reset();
+    // The map tone's buffers: they belong to the old device.
     g_mapTone.copy.Reset();
     g_mapTone.patch.Reset();
     g_mapTone.width = 0;

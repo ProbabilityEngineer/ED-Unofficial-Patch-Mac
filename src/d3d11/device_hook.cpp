@@ -42,7 +42,6 @@ extern "C" IMAGE_DOS_HEADER __ImageBase;
 #include "journal_watch.h"
 #include "native_on_foot.h"  // nativeOnFootFrameBoundary (the render-mode setter hook, flight F0)
 #include "flat_stationary_camera_capture.h"  // mapCameraFrame (the VR map camera's publisher)
-#include "galaxy_map_pointer.h"                // mapPointerFrame (the VR Galaxy Map's hover and panel depth)
 #include "optimized_station.h"   // fix.optimized_stations: the sealed-hangar station (install, the frame tick, the store and the sun skip)
 #include "concourse_pane.h"   // TEMPORARY (docs\concourse-cull-2026-11-05.md): the concourse panes' frame tick
 #include "store_hook.h"
@@ -1715,8 +1714,7 @@ void presentFrameBoundary() {
     tkJournalWatch.run([] { journalWatchTick(); seatContextPublish(); });
     tkCelestialStatus.run(tickCelestialStatus);
     // The VR map camera (flat_stationary_camera_capture.h): its watch on the renderer hook, installed and read here once a frame, on the render thread that installs the other hooks. Flat only stands it down.
-    // The Galaxy Map's pointer (galaxy_map_pointer.h) follows in the same tick: it reads the open state mapCameraFrame just decided.
-    tkMapCamera.run([] { mapCameraFrame(); mapPointerFrame(); });
+    tkMapCamera.run([] { mapCameraFrame(); });
     // Native on foot, after the journal's tick it reads (on foot, gameplay). The avatar hooks' boundary runs first: it acts on the want and the body
     // the previous frame's nativeOnFootFrameBoundary published (native_on_foot_hooks.h), which keeps their one-frame order.
     tkNativeOnFoot.run([] {
