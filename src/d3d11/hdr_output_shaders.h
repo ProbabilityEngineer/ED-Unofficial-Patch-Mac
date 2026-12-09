@@ -309,23 +309,31 @@ float3 vanillaPlusLate(float3 x) { return vanillaPlusAt(x, 0.450302, 0.6, 0.7341
 #ifdef EDVR_LIVE_NITS
 // advanced.hdr_release = auto: Elite's curve up to the release, then yr (x / xr)^k, which meets it with the same slope and reaches the
 // display's peak at 100 x mid grey.
-// hue (advanced.hdr_highlights, the default): the power is taken on the brightest channel and all three are scaled by it. Above the
-// release the colour is the one Elite's curve gives it at the release (the input scaled so its brightest channel is there), made
-// brighter as a whole, so its channel ratios are kept. Per channel, a power k below 1 would raise the ratios to k too (k = 0.45 at
-// a 2.67 headroom: 4:1 red over green out as 1.9:1), washing bright colours towards white. Continuous at the release: there the
-// scaled input is the input itself and the factor is 1. Wholly below the release: Elite's curve, per channel, as before.
-// channel: per channel, as the curve is (before 2026-12-09, whatever the setting).
+// hue (advanced.hdr_highlights, the default, since 2026-12-09): Vivid's curve -- Elite's to mid grey, then its tangent, per channel --
+// so colours are Vivid's; the fit to the display is the brightest channel's roll-off after the grading (autoHueRolloff). Elite's own
+// curve, per channel, desaturates everything from mid grey to its shoulder (a red lamp drifts to pink and white), which is the SDR
+// look and where most lights sit; the earlier hue form kept that range and only changed what lay above the release.
+// channel: per channel, Elite's curve to the release, then the power (as before 2026-12-09, whatever the setting).
 float3 autoReleaseCurve(float3 x, bool hue) {
     const float xr = max(edvrRelease.x, 1e-6);
     const float3 vanilla = pow(max(eliteCurveNoClip(x), 0.0), 2.2);
-    if (hue) {
-        const float m = max(max(x.r, x.g), x.b);
-        if (!(m > xr)) return vanilla;
-        const float3 atRelease = pow(max(eliteCurveNoClip(x * (xr / m)), 0.0), 2.2);
-        return atRelease * pow(m / xr, edvrRelease.z);
-    }
+    if (hue) return vanillaPlus(x);
     const float3 power = edvrRelease.y * pow(max(x / xr, 1e-6), edvrRelease.z);
     return x > edvrRelease.x ? power : vanilla;
+}
+// Auto, hue: the brightest channel's roll-off. The identity up to K (SDR white, or 80% of the room on a display with less than 1.25
+// whites above it), then rising with slope 1 at K, monotonically, to the peak P exactly where Vivid's curve puts 100 x mid grey (M);
+// above that the clip to the peak follows. The rational form DXMT's EETF uses above a raised knee. Channel ratios are kept: the
+// caller scales all three by roll-off / m.
+#define AUTO_HUE_LEVEL (INFLECTION_SLOPE * 99.0 * INFLECTION_X + INFLECTION_Y)
+float autoHueRolloff(float m, float P) {
+    const float K = min(1.0, 0.8 * P);
+    if (!(m > K)) return m;
+    const float s = (AUTO_HUE_LEVEL - K) / max(P - K, 1e-6);
+    if (s <= 1.0) return m;
+    const float a = 1.0 / (s - 1.0);
+    const float T = (m - K) / (AUTO_HUE_LEVEL - K);
+    return K + (P - K) * T * (1.0 + a) / (T + a);
 }
 #endif
 
@@ -454,12 +462,13 @@ float4 m(float3 v0 : TEXCOORD1) : SV_Target {
 #endif
 #ifdef EDVR_LIVE_NITS
     if (autoRel) {
-        // Auto already fits the display: its curve reaches the peak at the level it keeps. Above that only clipping is left, by the
-        // brightest channel (the hue kept) or per channel, as the highlights setting says. DXMT is told the display's own peak, so
-        // its mapping passes the picture through.
+        // Auto fits the display itself. channel: its curve reaches the peak at the level it keeps, so only the clip is left, per
+        // channel. hue: Vivid's curve came through, and its brightest channel is rolled off here to reach the peak at 100 x mid grey,
+        // all three scaled alike. DXMT is told the display's own peak, so its mapping passes the picture through.
         if (doHue) {
             const float peakChannel = max(max(y.r, y.g), y.b);
-            y *= peakChannel > PEAK_RATIO ? PEAK_RATIO / peakChannel : 1.0;
+            const float rolled = min(autoHueRolloff(peakChannel, PEAK_RATIO), PEAK_RATIO);
+            y *= peakChannel > 0.0 ? rolled / peakChannel : 1.0;
         } else {
             y = min(y, PEAK_RATIO);
         }
