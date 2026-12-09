@@ -60,7 +60,6 @@
 #include "vscreen.h"       // the raw OM/RS entry points, vScreenIsEyeSized, vScreenPanelSize
 #include "vr_world_mips.h"  // the VR world route: the mipped screen and its sampler (the re-issue's inputs)
 #include "vr_world_route.h" // ...and what the route publishes: may the layer take, which eye was taken
-#include "native_on_foot.h" // the F0 gate counters (log only)
 #include "submitted_eye.h"  // F198: the submitted textures' tracker, the marker fix's eye source 'S'
 
 #include "../common/config.h"
@@ -3662,7 +3661,6 @@ void onFootGateTick() {
     const bool byDepth = uiLayerWorldScreenStep(g_world, counted, draws);
     ++g_win.gateReads;
     if (byJournal && byDepth) {
-        edvr::nativeOnFootCountGate(edvr::NativeOnFootGate::UiLayer);   // F0 gate counter (log only)
         ++g_win.heldBoth;
     } else if (byJournal) {
         ++g_win.heldJournal;
@@ -4155,14 +4153,6 @@ void logTotals(double seconds) {
             static_cast<double>(g_win.hdrCoveragePasses) / frames,
             static_cast<unsigned long long>(g_win.hdrLost),
             declines.empty() ? "none" : declines.c_str());
-        {
-            // F26: the on-foot HUD family's redirects this window (the sharp on-foot HUD; its key is fix.native_on_foot_sharp_hud).
-            const uint64_t onFootRedirects = g_win.decided[static_cast<size_t>(UiLayerFamily::kOnFootHud)][static_cast<size_t>(UiLayerDecision::kRedirect)];
-            // F30: the key and the active state separately (the wanted test ANDs them; the line used to print that AND as the key).
-            Log::get().note("native on foot HUD (sharp): %.2f draws a frame redirected into the HDR layer (%llu this window); key %s, native stereo on foot %s",
-                            static_cast<double>(onFootRedirects) / frames, static_cast<unsigned long long>(onFootRedirects),
-                            g_nativeOnFootSharpHudKey.load(std::memory_order_relaxed) ? "on" : "off", nativeOnFootActive() ? "active" : "not active");
-        }
     }
     Log::get().note("ui quality: left in the game's frame: %s.",
                     left.empty() ? "nothing classified" : left.c_str());
@@ -7596,15 +7586,14 @@ const void* uiLayerSubmittedTarget(uint32_t eye) {
 }
 
 // F198: the submitted textures with their sizes, for the eye source 'S' (submitted_eye.h). Plain state: treat (which insists on the render thread) writes it and the
-// draws on that thread read it. The edge token is the render-mode and the on-foot edge counters together.
+// draws on that thread read it.
 namespace {
 submittedeye::Tracker g_submittedEyes;
 }  // namespace
 
 void uiLayerNoteSubmittedSized(uint32_t eye, const void* submitted, uint32_t width, uint32_t height) {
     if (eye > 1) return;
-    const uint64_t edge = (static_cast<uint64_t>(g_nativeModeEdges.load(std::memory_order_relaxed)) << 32) | nativeOnFootEdges();
-    g_submittedEyes.note(static_cast<int>(eye), submitted, width, height, edge);
+    g_submittedEyes.note(static_cast<int>(eye), submitted, width, height, 0);
 }
 
 int uiLayerEyeOfSubmitted(const void* res) {
@@ -7615,12 +7604,8 @@ bool uiLayerDoorFromPass(uint32_t eye) {
     return eye <= 1 && g_eye[eye].doorFromPass;
 }
 
-// F26: the eye check's re-arm on a native on-foot mode change. The eye tables are reset on each change; a mismatch is tolerated for
-// kEyeSwapPersist composites after it (kEyeRearmWindow composites counts the window), and only a mismatch that persists stands down.
-uint32_t g_eyeEdgeSeen = 0;             // nativeOnFootEdges() at the last composite
-uint32_t g_eyeSinceRearm = 1u << 30;    // composites since the last re-arm (huge: none in force)
+uint32_t g_eyeSinceRearm = 1u << 30;    // composites since the last re-arm (huge: none in force; the native on-foot mode edges that re-armed it went with VR)
 uint32_t g_eyeSwapStreak = 0;           // consecutive swapped composites (F30: at every composite, re-arm or not)
-uint32_t g_eyeRearmSeen = 0;            // F30: g_nativeModeEdges at the last frame boundary
 constexpr uint32_t kEyeRearmWindow = 2000, kEyeSwapPersist = 30;
 ID3D11Texture2D* uiLayerComposite(uint64_t sequence, uint32_t eye, ID3D11Texture2D* frame,
                                   const uint32_t region[4], const float layerUv[4], bool ownedFrame, bool resolved) {
@@ -7705,20 +7690,6 @@ ID3D11Texture2D* uiLayerComposite(uint64_t sequence, uint32_t eye, ID3D11Texture
     {
         // The eye check: did the UI this layer holds leave the target the
         // game submitted (or copied into what it submitted) for THIS eye?
-        // F26: a native on-foot enter or leave re-arms it: the submitted tables are reset, and a mismatch is tolerated for
-        // kEyeSwapPersist composites after the change. A mismatch that persists through that window stands down, and the log says which.
-        const uint32_t edges = g_nativeModeEdges.load(std::memory_order_relaxed);   // F27: the setter's render-mode edges
-        if (edges != g_eyeEdgeSeen) {
-            g_eyeEdgeSeen = edges;
-            g_eyeSinceRearm = 0;
-            g_eyeSwapStreak = 0;
-            for (Eye& x : g_eye) {
-                x.submitted = nullptr;
-                x.copiedTo = nullptr;
-            }
-            Log::get().note("ui quality: layer: native on-foot mode change (edge %u): the eye check is re-armed; a mismatch is tolerated for %u "
-                            "composites after it, and one that persists still stands down", static_cast<unsigned>(edges), static_cast<unsigned>(kEyeSwapPersist));
-        }
         ++g_eyeSinceRearm;
         const void* mine = e.submittedSeq == sequence ? e.submitted : nullptr;
         const void* theirs = g_eye[1 - eye].submitted;  // this frame's or last: stable textures
@@ -7886,22 +7857,8 @@ void uiLayerFrameBoundary(ID3D11DeviceContext* ctx) {
                             "again from the next frame.", g_rippleBackOffNo);
         }
     }
-    // F30: the eye check's stand-down is re-armed on the next native render-mode edge (the setter's count), logged. A stand-down by
-    // anything else is left alone, and a re-arm by fix.ui_quality (g_stoodDown cleared) clears the flag.
-    {
-        const uint32_t edges = g_nativeModeEdges.load(std::memory_order_relaxed);
-        if (edges != g_eyeRearmSeen) {
-            g_eyeRearmSeen = edges;
-            if (g_eyeStoodDown && g_stoodDown && !detail::g_uiLayerIssueBlocked) {
-                g_eyeStoodDown = false;
-                g_stoodDown = false;
-                refreshLive();
-                Log::get().note("ui quality: layer: re-armed at native render-mode edge %u: the eye check had stood it down; the eye tables are reset "
-                                "and a swap is skipped again (30 in a row stand it down)", static_cast<unsigned>(edges));
-            }
-        }
-        if (!g_stoodDown) g_eyeStoodDown = false;
-    }
+    // A re-arm by fix.ui_quality (g_stoodDown cleared) clears the eye check's stand-down flag.
+    if (!g_stoodDown) g_eyeStoodDown = false;
     detail::g_uiLayerWatching = false;
     g_watchBudget = kWatchPerFrame;
     // A tonemap admission whose draw never issued (swallowed) does not

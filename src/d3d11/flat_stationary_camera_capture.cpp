@@ -21,7 +21,6 @@
 #include "flat_camera_inject.h"
 #include "eye_camera_capture_core.h"
 #include "vr_camera_census_core.h"
-#include "native_on_foot.h"
 #include "ui_layer.h"
 #include "../common/native_frame.h"
 #include "journal_watch.h"
@@ -270,7 +269,7 @@ void rendererDetour(uintptr_t owner, uintptr_t source, uintptr_t helper) {
             g_eyeSourceEpoch=manual; g_eyeSourceOrdinal=ordinal;
             if (ordinal<eyecamera::kSources) {
                 row=&e.source[ordinal]; row->epoch=manual; row->ledgerFrame=e.ledgerFrame;
-                row->nativeFrame=nativeOnFootRenderFrame(); row->thread=GetCurrentThreadId();
+                row->nativeFrame=0; row->thread=GetCurrentThreadId();
                 LARGE_INTEGER q; QueryPerformanceCounter(&q); row->beginQpc=q.QuadPart;
             }
         }
@@ -278,7 +277,7 @@ void rendererDetour(uintptr_t owner, uintptr_t source, uintptr_t helper) {
     original(owner, source, helper);
     if (row) {
         fillSource(s,row->snapshot,owner,source,helper,caller,before,beforeRead);
-        row->endNativeFrame=nativeOnFootRenderFrame();
+        row->endNativeFrame=0;
         if(row->nativeFrame!=row->endNativeFrame || e.live.load(std::memory_order_acquire)!=manual) {
             row->snapshot.consistent=false;stationcam::fail(row->snapshot,"manual-frame-overlap");
         }
@@ -783,8 +782,9 @@ void flatStationaryCameraEyeBoundary(uint32_t ledgerFrame,uint32_t nativeRenderF
     if(!e.window.boundary(ledgerFrame))return;
     if(!install(*s)) {e.status=s->waitReason;return;}
     e.ledgerFrame=ledgerFrame;e.nativeFrame=nativeRenderFrame;e.ownerThread=GetCurrentThreadId();e.beginQpc=eyeQpc();
-    e.guiKnown=journalGuiFocus(&e.gui);e.onFoot=nativeOnFootActive();
-    e.suite=g_nativeOnFootCamMode.load(std::memory_order_relaxed);e.effective=g_nativeLastEffective.load(std::memory_order_relaxed);
+    e.guiKnown=journalGuiFocus(&e.gui);e.onFoot=false;
+    e.suite=0;e.effective=0;   // the VR on-foot camera mode and render mode: none in flat
+    
     e.screenHeld=uiLayerWorldScreenHeld();e.screenNamed=uiLayerLastFrameNamed();e.poseAvailable=nativeFrameNowPose(e.pose);
     e.status="sampling";e.live.store(e.epoch,std::memory_order_release);s->gate.store(1,std::memory_order_release);
 }
@@ -793,7 +793,7 @@ void flatStationaryCameraEyeRefreshPre(uintptr_t returnSlot,uintptr_t camera,uin
     if(!e.live.load(std::memory_order_acquire))return;
     if(offThread || GetCurrentThreadId()!=e.ownerThread) {e.foreignRefresh.fetch_add(1,std::memory_order_relaxed);return;}
     const uint32_t index=e.refreshes++;if(index>=eyecamera::kRefresh)return;
-    auto& r=e.refresh[index];r.camera=camera;r.ctx=ctx;r.view=view;r.call=callNo;r.thread=GetCurrentThreadId();r.preQpc=eyeQpc();r.nativeFrame=nativeOnFootRenderFrame();
+    auto& r=e.refresh[index];r.camera=camera;r.ctx=ctx;r.view=view;r.call=callNo;r.thread=GetCurrentThreadId();r.preQpc=eyeQpc();r.nativeFrame=0;
     r.sourceEpoch=g_eyeSourceEpoch;r.sourceOrdinal=g_eyeSourceOrdinal;
     uintptr_t ret=0;const uintptr_t base=s->gameBase.load(std::memory_order_acquire);
     if(sehCopy(nullptr,returnSlot,&ret,sizeof(ret)))r.observedCallerOffset=stationcam::rva(ret,base,s->imageSize);
@@ -804,7 +804,7 @@ void flatStationaryCameraEyeRefreshPost(uintptr_t camera,uint64_t callNo,bool in
     if(!e.live.load(std::memory_order_acquire) || GetCurrentThreadId()!=e.ownerThread)return;
     const unsigned count=(e.refreshes<eyecamera::kRefresh)?e.refreshes:eyecamera::kRefresh;
     for(unsigned i=count;i>0;--i) {auto& r=e.refresh[i-1];if(r.call!=callNo || r.camera!=camera)continue;
-        r.postSeen=true;r.injected=injected;r.postQpc=eyeQpc();r.postNativeFrame=nativeOnFootRenderFrame();r.postRead=sehCopy(nullptr,camera+kVrCensusSnapFrom,r.post.bytes,sizeof(r.post.bytes));return;}
+        r.postSeen=true;r.injected=injected;r.postQpc=eyeQpc();r.postNativeFrame=0;r.postRead=sehCopy(nullptr,camera+kVrCensusSnapFrom,r.post.bytes,sizeof(r.post.bytes));return;}
 }
 void flatStationaryCameraEyeEnd() noexcept {
     State* s=stateOrNull();if(!s)return;

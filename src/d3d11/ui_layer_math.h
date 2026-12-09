@@ -753,8 +753,6 @@ enum class UiLayerFamily : uint8_t {
                  // into the UI layer. Without mapOpen no VR classifier names it.
     kMapSprite,  // the same gate: a map's icon sprite (vs 9B1195D037242B7A with ps BD0FEB3276C8B2D7, with
                  // ps 539A4858CE3A3477 on the System Map, or with ps 964221955A9E77E7 on the Galaxy Map since game build 334473)
-    kOnFootHud,  // F26 (sharp on-foot HUD): the on-foot HUD's panels and flight HUD, VS 8B44D9063A1E8A39 and C0A4BB02264120C5 with their
-                 // pixel shaders (uiOnFootHudMatch), named only while the facts say native stereo is on foot (UiFamilyFacts.nativeOnFoot)
     kWeaponsFire,  // the weapons fire (weapons_fire.h: beams and bolts, multicannon rounds and the shield strike's additive part, by
                    // their exact vertex/pixel PAIRS): additive world light taken into the eye's OWN additive HDR layer, separate from
                    // the HUD's over-blend one, and added onto the upscaled picture after the tonemap. Governed by the weapons fire's own
@@ -792,7 +790,6 @@ inline const char* uiLayerFamilyName(UiLayerFamily f) {
         case UiLayerFamily::kAfterUi: return "after the UI";
         case UiLayerFamily::kMapCanvas: return "map canvas";
         case UiLayerFamily::kMapSprite: return "map sprite";
-        case UiLayerFamily::kOnFootHud: return "on-foot HUD";
         case UiLayerFamily::kWeaponsFire: return "weapons fire";
         case UiLayerFamily::kShieldRipple: return "shield ripple";
         case UiLayerFamily::kScopeMark: return "scope mark";
@@ -810,7 +807,7 @@ inline bool uiLayerFamilyTakesHdr(UiLayerFamily f) {
     return f == UiLayerFamily::kHolo || f == UiLayerFamily::kFlightHud || f == UiLayerFamily::kSprite ||
            f == UiLayerFamily::kHoloGeneric || f == UiLayerFamily::kOrbitLines ||
            f == UiLayerFamily::kSupercruiseBars || f == UiLayerFamily::kSpaceDust ||
-           f == UiLayerFamily::kMapCanvas || f == UiLayerFamily::kMapSprite || f == UiLayerFamily::kOnFootHud ||
+           f == UiLayerFamily::kMapCanvas || f == UiLayerFamily::kMapSprite ||
            f == UiLayerFamily::kWeaponsFire || f == UiLayerFamily::kShieldRipple || f == UiLayerFamily::kScopeMark ||
            f == UiLayerFamily::kNormalSpaceDust ||
            f == UiLayerFamily::kLegacyGlass;
@@ -1007,17 +1004,6 @@ inline bool uiKnownPs(const uint64_t* list, size_t n, uint64_t ps) {
 // branches ask it, so a panel the HDR take names is named on the post-tonemap target too.
 constexpr bool uiVsIsHoloPanel(uint64_t vs) { return vs == kUiVsHolo || vs == kUiVsHoloGuiFxOff || vs == kUiVsHoloNoShadow; }
 
-// F26 (sharp on-foot HUD): the on-foot HUD's draws, by their full 64-bit shader hashes as the flight logs print them (2026-10-14: VS 8B44D9063A1E8A39
-// with PS B71DF948F4B82D89, C502C634EE9AFDFD or 5302E343D5A66EAD; VS C0A4BB02264120C5 with PS EC45FFADDCCA40E1 or ADF1E5599CBFA24E). 680412EBDED19709
-// (the text) is NOT taken yet. The family is named only with UiFamilyFacts.nativeOnFoot, so the same VS on a menu or in flat is never named.
-constexpr uint64_t kUiVsOnFootHudA = 0x8B44D9063A1E8A39ull, kUiVsOnFootHudB = 0xC0A4BB02264120C5ull;
-inline bool uiOnFootHudVs(uint64_t vs) { return vs == kUiVsOnFootHudA || vs == kUiVsOnFootHudB; }
-inline bool uiOnFootHudMatch(uint64_t vs, uint64_t ps) {
-    if (vs == kUiVsOnFootHudA) return ps == 0xB71DF948F4B82D89ull || ps == 0xC502C634EE9AFDFDull || ps == 0x5302E343D5A66EADull;
-    if (vs == kUiVsOnFootHudB) return ps == 0xEC45FFADDCCA40E1ull || ps == 0xADF1E5599CBFA24Eull;
-    return false;
-}
-
 // A2: the scope's AR gunsight mark. The pair is the weapon and tool material's too (flat_weapon_footprint.h), so the pair is not the key: the mark is that pair drawing kScopeMarkIndices
 // indices in one instance (kind X or I) with the readout atlas bound. The atlas is the texture the weapon readout's composite (vs 40A7736ED56EF38F) samples: a learned interface
 // surface (ui_depth.cpp learns every texture the GUI renderer draws into), 3525x3133 in the dump census of edvr_gfx_20261028_173510, where the material samples BC-compressed
@@ -1108,7 +1094,6 @@ struct UiFamilyFacts {
     bool excluded = false;        // ui_depth's exclude list
     bool panelSized = false;      // srv0IsPanelSized: the 2D screen's composite
     bool learnedSurface = false;  // a learned interface surface in PS slots 0..3
-    bool nativeOnFoot = false;    // F26: fix.native_on_foot_sharp_hud is on, VR, and native stereo on foot (only VR's on-foot path sets it)
     bool scopeMark = false;       // A2: the scope lens is armed for the frame and this draw is 6 indices in 1 instance with a learned surface (the readout atlas) bound
     bool legacyGlass = false;     // visual.cockpit_glass is legacy (cockpitGlassLegacyLive) and the replacement is bound, so the canopy pair is named; with `odyssey` nothing sets it
 };
@@ -1147,14 +1132,14 @@ inline const char* uiFamilyWhyName(UiFamilyWhy w) {
 
 // Can any pixel shader and any runtime fact make uiLayerFamilyFor name a family for this vertex shader on the HDR target (kind 1)? The
 // vertex shaders the kind-1 branch above tests, plus the panel and loader pair (the family probe records them whatever the family) and the
-// two runtime-gated names (the scope mark, the on-foot HUD). False means kNone for every pixel shader. Kind 2 has no such answer: a
+// runtime-gated names (the scope mark, the legacy glass). False means kNone for every pixel shader. Kind 2 has no such answer: a
 // panel-sized draw is the screen for any vertex shader. The sharp_weapons_test rig proves the implication and scans this list against the rule.
 inline bool uiLayerFamilyHdrVsMayWant(uint64_t vs) {
     return vs == kUiVsPanel || vs == kUiVsLoader || uiVsIsHoloPanel(vs) || vs == kUiVsFlightHud || vs == kUiVsSprite ||
            vs == kUiVsOrbitLines || vs == kUiVsSupercruiseBars || vs == kUiVsSpaceDust ||
            vs == kVsNormalSpaceDust || vs == kVsNormalSpaceDustEdhm ||
            weaponsFireVs(vs) || shieldRefractVs(vs) ||
-           uiHoloGenericHash(vs) || vs == kHoloTargetSphere || uiOnFootHudVs(vs) || vs == kUiVsScopeMark ||
+           uiHoloGenericHash(vs) || vs == kHoloTargetSphere || vs == kUiVsScopeMark ||
            vs == kUiVsLegacyGlass;   // runtime-gated like the scope mark (UiFamilyFacts.legacyGlass): the byte holds hashes only, the facts decide per draw
 }
 
@@ -1204,7 +1189,6 @@ inline UiLayerFamily uiLayerFamilyFor(const UiFamilyFacts& f, UiFamilyWhy* why =
                  (f.vs == kHoloTargetSphere &&
                   (f.ps == 0xF98A4172A82672DDull || f.ps == 0xE6E29EE4A860F7BEull)))
                   ? UiLayerFamily::kHoloGeneric
-              : (f.nativeOnFoot && uiOnFootHudMatch(f.vs, f.ps)) ? UiLayerFamily::kOnFootHud
               : (f.scopeMark && f.vs == kUiVsScopeMark && f.ps == kUiPsScopeMark) ? UiLayerFamily::kScopeMark
               : (f.legacyGlass && f.vs == kUiVsLegacyGlass && f.ps == kUiPsLegacyGlass) ? UiLayerFamily::kLegacyGlass
               : UiLayerFamily::kNone;

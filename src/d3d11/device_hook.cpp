@@ -40,14 +40,12 @@ extern "C" IMAGE_DOS_HEADER __ImageBase;
 #include "../common/hotkey.h"
 #include "fss_res.h"
 #include "journal_watch.h"
-#include "native_on_foot.h"  // nativeOnFootFrameBoundary (the render-mode setter hook, flight F0)
 #include "flat_stationary_camera_capture.h"  // mapCameraFrame (the VR map camera's publisher)
 #include "optimized_station.h"   // fix.optimized_stations: the sealed-hangar station (install, the frame tick, the store and the sun skip)
 #include "concourse_pane.h"   // TEMPORARY (docs\concourse-cull-2026-11-05.md): the concourse panes' frame tick
 #include "store_hook.h"
 #include "flat_world_witness.h"
 #include "onfoot_recorder.h"   // F213: onfootrec::mark, the on-foot mark key's job
-#include "native_on_foot_hooks.h"   // nativeOnFootHooksFrameBoundary (the frame tick) and nativeOnFootHooksShutdown (the avatar dither-fade global goes back at an unload)
 #include "ui_surfaces.h"   // the glyph atlas and sizing chain instruments
 #include "ui_panel_scale.h" // uiPanelScaleShutdown: the panel operands put back
 #include "ui_sizing_math.h" // uiDisplaySizeFromXml: DisplaySettings.xml, for the panel budget
@@ -1327,11 +1325,6 @@ EDVR_BOUNDARY_TICK(tkIntroSkipFlat, "intro_skip_flat");   // the flat profile's 
 EDVR_BOUNDARY_TICK(tkEliteBinds, "elite_binds");
 EDVR_BOUNDARY_TICK(tkJournalWatch, "journal_watch");
 EDVR_BOUNDARY_TICK(tkCelestialStatus, "celestial_status");
-// Native on-foot VR, flight F0 (native_on_foot.h): installs the render-mode setter's hook once in VR, reads fix.native_on_foot and writes the setter's log lines.
-// Its avatar hooks (native_on_foot_hooks.h) run first in the same tick. Not vScreen's boundary, which only exists when vScreen installs a State (with
-// fix.black_void off, fix.panel_distance 1, no flash observation, advanced.app_gpu_timing off and advanced.panel_hooks_always off it installs
-// transport-only): here it runs every owned Present.
-EDVR_BOUNDARY_TICK(tkNativeOnFoot, "native_on_foot");
 EDVR_BOUNDARY_TICK(tkMapCamera, "map_camera");
 EDVR_BOUNDARY_TICK(tkFssModeLatch, "fss_mode_latch");
 EDVR_BOUNDARY_TICK(tkMenu, "menu");
@@ -1715,12 +1708,6 @@ void presentFrameBoundary() {
     tkCelestialStatus.run(tickCelestialStatus);
     // The VR map camera (flat_stationary_camera_capture.h): its watch on the renderer hook, installed and read here once a frame, on the render thread that installs the other hooks. Flat only stands it down.
     tkMapCamera.run([] { mapCameraFrame(); });
-    // Native on foot, after the journal's tick it reads (on foot, gameplay). The avatar hooks' boundary runs first: it acts on the want and the body
-    // the previous frame's nativeOnFootFrameBoundary published (native_on_foot_hooks.h), which keeps their one-frame order.
-    tkNativeOnFoot.run([] {
-        nativeOnFootHooksFrameBoundary();
-        nativeOnFootFrameBoundary(static_cast<uint32_t>(g_state->frameCounter));
-    });
     tkFssModeLatch.run(tickFssModeLatch);
     // The settings menu (docs/settings-menu.md): its summon key, its
     // navigation keys and head-aim, its fade, the keyboard gate that
@@ -2357,11 +2344,8 @@ void seatContextPublish() {
         c.published = true;
         c.keep = true;     // the word's "active" bit; always set by this build
         c.gameplay = journalGameplay();
-        // F115: the cockpit's own panels drew with Status.json still on foot (native_on_foot.h): the commander has boarded, a second before Status.json says
-        // so; seated now, so the stored seat goes back at the same edge as every on-foot camera change (a sample that says both is read as seated).
-        const bool boardedEarly = nativeOnFootBoardedEarly();
-        c.seatedKnown = journalSeatedKnown() || boardedEarly;
-        c.seated = (c.seatedKnown && journalSeated()) || boardedEarly;
+        c.seatedKnown = journalSeatedKnown();
+        c.seated = c.seatedKnown && journalSeated();
         c.onFootKnown = journalOnFootKnown();
         c.onFoot = c.onFootKnown && journalOnFoot();
         c.cameraOpen = false;   // the word keeps the bit (seat_context.h); nothing in this build opens a camera session since Explorer Cam's removal
@@ -3456,10 +3440,6 @@ void shutdownDeviceHooks() {
     // keyboard the game never gets back.
     menuShutdown();
     journalWatchShutdown();
-    // Native on foot: the gate byte goes back first, then the avatar dither-fade global goes back to -1 if EDVR still holds it at 0
-    // (native_on_foot_hooks.h). The hooks are CodeHooks and come off with their own destructors.
-    nativeOnFootShutdown();   // F2: the gate byte goes back to 1 if EDVR holds it at 0
-    nativeOnFootHooksShutdown();
     // The probe's reference on the device. Read-only for its whole life, so
     // there is nothing to put back -- only the reference to let go.
     if (g_state && g_state->multithread) {

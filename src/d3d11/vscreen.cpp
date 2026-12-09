@@ -68,7 +68,6 @@
 #include "boundary_tick.h"     // one fault budget per boundary tick
 #include "temporal_pass.h"     // and the temporal pass: warm-up, the camera capture, totals
 #include "glitch_frame.h"
-#include "native_on_foot.h"      // the HUD issuer probe (F3): nativeOnFootHudProbe, one compare per draw
 #include "transition_flash_eye_base.h"
 #include "holo_fix.h"
 #include "target_sharp.h"
@@ -103,7 +102,6 @@
 #include "intro_curve.h"     // the splash's recogniser: which composite draws are the game's own world-space panel
 #include "intro_skip.h"
 #include "intro_upscale.h"
-#include "native_on_foot.h"  // the F0 gate counters (log only)
 #include "journal_watch.h"  // gameplay started, for the low-peak notice
 #include "loader_panel.h"
 #include "splash_dim.h"
@@ -1371,7 +1369,6 @@ bool targetIsEyeSized(void* rtv, int* candOut = nullptr) {
     // Beyond 2560x2560). Reached only when the published size did not claim
     // this target, so a 16:9 headset is no longer caught by it.
     if (isPanelShaped(info.a, info.b)) {
-        edvr::nativeOnFootCountGate(edvr::NativeOnFootGate::PanelShape);   // F0 gate counter (log only)
         ++s->panelExclusions;
         noteUncountedTarget(s, info.a, info.b);
         return false;
@@ -1808,16 +1805,9 @@ __declspec(noinline) bool ensureOurCompositeCb(ID3D11DeviceContext* self, State*
 // rung's own test; the second rung's pre-check, depthProbeEyeDrawNeedsNote(),
 // is that same flag AND a per-view test, so it cannot pass while the flag is
 // false. depthProbeConfigure arms it for any fix.temporal_aa value but off, or
-// for advanced.eye_depth_capture alone, or (F196) for native on-foot VR alone: the
-// VR profile with fix.native_on_foot on and Anti-aliasing off, where it forms the
-// scene pair for the ADS sight lock and F113 and opens this gate (and so shuts the
-// AA-off draw fast path, draw_fast_path.h) -- in the shipped file the gate is open
-// already, remlok_lines = outer and holo_pattern = steady being on. F207 (issue 152):
-// that last arm is wanted only WHILE native on-foot VR is active (the frame boundary tells
-// the probe, depthProbeSetNativeOnFoot, before this gate is re-sampled), so off foot its
-// term here is false. objectProbeWantsDraws()
+// for advanced.eye_depth_capture alone. objectProbeWantsDraws()
 // below covers a recognised temporal mode, which is why this went unnoticed; it does
-// not cover an unrecognised value, the capture on its own or native on-foot VR.
+// not cover an unrecognised value or the capture on its own.
 //
 // Two rungs below the gate are deliberately NOT listed: screenMotionLive() and
 // uiLayerCrispOn(). Each implies temporalModeEnabled(fix.temporal_aa), the same
@@ -1999,20 +1989,14 @@ void pixelProbeAfterEye(State* s, ID3D11DeviceContext* self, uint32_t count,
 // to them.
 // The AA-off fast path's decision for one draw (draw_fast_path.h, 2026-10-13): the verdict the draw got, the three loads
 // the decision reads (relaxed), and the VR world route's flag. Every draw thunk asks this after beginPanelOverride.
-// F201: a draw the marker fix has decided and not yet bound is claimed too (draw_fast_path.h drawClaimed): its bind is in forwardWithVerdict. The flag is read only while the AA is off, so with
-// the AA on the decision is what it was.
 inline bool drawPathFast(DrawVerdict v) {
-    const bool aaOff = g_aaOffDraw.load(std::memory_order_relaxed);
-    return drawFastPathTaken(DrawPathInputs{aaOff, drawGateWanted(), engineVelocityLiveNow(), g_vrWorldWants,
-                                            drawClaimed(v != DrawVerdict::kNone, aaOff && nativeOnFootMarkerFixPending())});
+    return drawFastPathTaken(DrawPathInputs{g_aaOffDraw.load(std::memory_order_relaxed), drawGateWanted(), engineVelocityLiveNow(), g_vrWorldWants,
+                                            v != DrawVerdict::kNone});
 }
 
 DrawVerdict beginPanelOverride(ID3D11DeviceContext* self, char kind, UINT count,
                                UINT instances, const DrawArgs& args, DrawCallFlags& flags) {
     // `flags` is all false on entry (the thunk declares it) and only the eye branch writes it, so every earlier return leaves it false (build 6, item 3).
-    // F3 (native on foot): the on-foot HUD issuers' stacks. Ahead of everything else, so every game draw of the four VR-path thunks is
-    // seen; the EDVR-internal reissues return before this call. One shader-hash load and two compares, the rest only on a match.
-    nativeOnFootHudProbe(bindingShaderHash(BindSlot::Vs));
     State* s = g_state;
     // The roll-free billboard block's pending rebind belongs to ONE draw: forwardWithVerdict consumes it, and a draw that
     // never gets there (the AA-off fast path, a foreign context) must not leave it for the next (particle_fix.h).
@@ -2129,25 +2113,6 @@ DrawVerdict beginPanelOverride(ID3D11DeviceContext* self, char kind, UINT count,
     // because the bindings are the immediate context's.
     // The callee's own first test (g_sunOff, an acquire load) goes first, before its two hash arguments are read; the callee keeps it.
     if (optimizedStationSunOff() && optimizedStationSkipsDraw(bindingShaderHash(BindSlot::Vs), bindingShaderHash(BindSlot::Ps))) return DrawVerdict::kSkip;
-    // F157: the coat outfit's pack, a draw of the local body, is left out of both eyes while the coat outfit is armed (native on foot active, Gear_Back decided as the outer garment).
-    // Not armed, this is the one relaxed load. It asks before the gate below, whose answer says nothing about native on foot, so the eye memo is refreshed here on Rtv0's generation
-    // (the same refresh the eye gate makes further down, and the same answer). The index count and instance count are checked first, from the call's own arguments.
-    // F158 (measure only): while its window is open (a second relaxed load, its own), every indexed draw into an eye-sized target is handed to nativeOnFootSpawnDraw first, so the pack
-    // is counted as the game issues it, before F157 leaves it out. That call never skips a draw.
-    if ((kind == 'X' || kind == 'I') && (nativeOnFootSpawnLive() || (nativeOnFootCoatPackLive() && nofoot::f157::countsMatch(count, instances)))) {
-        const uint32_t bodyRtvGen = bindingGeneration(BindSlot::Rtv0);
-        if (s->rtv0EyeGen != bodyRtvGen) {
-            s->rtv0Cand = -1;
-            s->rtv0Eye = targetIsEyeSized(bindingGet(BindSlot::Rtv0), &s->rtv0Cand);
-            s->rtv0EyeGen = bodyRtvGen;
-        }
-        if (s->rtv0Eye) {
-            const ResourceInfo* bodyRt = rtv0Resolved(s);
-            const void* bodyRes = bodyRt ? bodyRt->resource : nullptr;
-            if (nativeOnFootSpawnLive()) nativeOnFootSpawnDraw(self, count, instances, args.start, args.base, bodyRes);
-            if (nativeOnFootCoatPackLive() && nofoot::f157::countsMatch(count, instances) && nativeOnFootCoatPackSkips(self, count, instances, true, bodyRes)) return DrawVerdict::kSkip;
-        }
-    }
     if (flatTemporalCapturing()) flatTemporalDraw(self, count, instances);
     // Cleared before anything can set it, on every draw, so a substitution
     // can never be attributed to a draw that did not ask for one.
@@ -2526,7 +2491,6 @@ DrawVerdict beginPanelOverride(ID3D11DeviceContext* self, char kind, UINT count,
         return DrawVerdict::kNone;
     }
     ++s->eyeDrawsThisFrame;
-    if (nativeOnFootB3Counting()) nativeOnFootB3NoteEyeDraw();   // B3: the eye this draw is drawn into, counted while a press of the full-detail scope lens is open (one relaxed load otherwise)
     // (The temporal pass's camera latch used to fire at the frame's first
     // eye draw here; since 2026-09-04 the depth probe fires it at the
     // first draw into the scene pair's depth, which is the scene camera's
@@ -3724,8 +3688,6 @@ HRESULT STDMETHODCALLTYPE hookedMap(ID3D11DeviceContext* self, ID3D11Resource* r
     // pointer compares while live, one relaxed load while not.
     if (mapData0 && type != D3D11_MAP_READ) engineVelocityResourceMapped(res, mapped->pData, static_cast<int>(type));
     // F44 (TEMPORARY instrument, fix.native_on_foot_marker_probe): a watched t33 pool's mapped pointer and map type (two loads while off).
-    if (mapData0 && type != D3D11_MAP_READ && nativeOnFootMarkerProbeLive())
-        nativeOnFootMarkerProbeMap(res, mapped->pData, static_cast<int>(type));
     // The billboard loan's target, independent of the chain above on
     // purpose: the buffer the glare train reads may BE the composite's or
     // the camera's, and must not steal either shadow's slot. Pointer compare
@@ -3787,7 +3749,6 @@ void STDMETHODCALLTYPE hookedUnmap(ID3D11DeviceContext* self, ID3D11Resource* re
     // longer ours to look at.
     if (drawCensusArmed()) drawCensusCbNoteUnmap(res);
     // F44 (TEMPORARY instrument): a watched t33 pool's records are searched for the marker sentinel, before the real Unmap (read only).
-    if (nativeOnFootMarkerProbeLive()) nativeOnFootMarkerProbeUnmap(res);
     if (flatRuntimeActive()) {
         auto detail=FlatMutationDetails::named(FlatOverlayMutationOp::Unmap,"Unmap");detail.dstSub=sub;
         detail.known=FlatMutationDetails::DstSub;
@@ -4297,14 +4258,10 @@ __declspec(noinline) UiLayerFamily uiLayerFamilyOf(State* s, char kind, UINT cou
     // (kind 1). The post-tonemap target's interface rules (and their facts, probes and census) belong to fix.ui_quality.
     if (f.targetKind == 2 && !uiLayerQualityLive()) return UiLayerFamily::kNone;
     f.vs = bindingShaderHash(BindSlot::Vs);
-    f.nativeOnFoot = nativeOnFootSharpHudWanted();   // F26: the on-foot HUD family is named only while the sharp on-foot HUD is on, on foot
     // The target sphere needs exact PS admission for its depth-address remap, and the supercruise draws and the normal-space dust
     // are named by their shader PAIR (ui_layer_math.h: the bars' and the supercruise dust's vertex shaders are also seen with another
     // pixel shader). Ordinary HDR draws need no extra hash read.
     if (f.targetKind == 1 && (f.vs == kHoloTargetSphere || f.vs == kUiVsOrbitLines || f.vs == kUiVsSupercruiseBars || f.vs == kUiVsSpaceDust || f.vs == kVsNormalSpaceDust || f.vs == kVsNormalSpaceDustEdhm))
-        f.ps = bindingShaderHash(BindSlot::Ps);
-    // F26: the on-foot HUD's two vertex shaders are named by their pixel shader too (uiOnFootHudMatch), only while native stereo is on foot.
-    else if (f.targetKind == 1 && f.nativeOnFoot && uiOnFootHudVs(f.vs))
         f.ps = bindingShaderHash(BindSlot::Ps);
     else if (f.targetKind == 1 && (weaponsFireVs(f.vs) || shieldRefractVs(f.vs)))  // The weapons fire: the pair is the key too
         f.ps = bindingShaderHash(BindSlot::Ps);
@@ -4736,17 +4693,6 @@ void forwardWithVerdict(ID3D11DeviceContext* self, DrawVerdict v, const DrawCall
     // A Verdict-class draw also carries the fix that wraps it (alteredFixOf): the census names each.
     const AlteredDrawClass alteredClass = classifyAlteredDraw(owner, v == DrawVerdict::kNone,
                                                               engineVelocityDrawSubstituted(), layered);
-    // F47 (TEMPORARY, fix.native_on_foot_marker_fix, default on since F98c): the marker composite's private b0 (rows 4 and 5 moved by the eye's NDC
-    // delta), bound inside the layer's bracket for the game's own issue and the layer's second issues alone; End below, after them, puts the
-    // game's b0 back. Begin binds nothing unless the draw tee decided this very draw. Two loads while off.
-    // F201: the bind used to need `layered`, and with Anti-aliasing off the UI layer is not live, so no marker composite was ever layered and every decision (the markers' lock, the
-    // weapon readout's pin, the labels, the reticle's depth patch) went unbound: F62c "0 of 13449 decisions bound", F85b "decided 35740, bound 0" in the pilot's flight of 2026-10-31.
-    // markerFixBindWanted (draw_fast_path.h): `layered` while a temporal mode runs, exactly as before; with it off there is no layer and no second issue, and the bind covers the game's
-    // own single issue below (the fast path does not skip it: drawPathFast claims a decided draw). Nothing between here and End rebinds b0 without the layer: the strip is an intro
-    // verdict's (a marker composite has none), the bars are layered only, the orbit lines bind a private b13 for their own vertex shader, and the label instrument only reads; and End is
-    // reached on every path (there is no return between this line and it).
-    const bool markerFixed = markerFixBindWanted(layered, temporalPassWantsFssChrome()) && owner && nativeOnFootMarkerFixLive() && nativeOnFootMarkerFixBegin(self);
-    if (owner && nativeOnFootLabelPending() && nativeOnFootMarkerProbeLive()) nativeOnFootLabelIssue(self, layered);   // F87p: the label instrument's issue facts (read only)
     // THE SURFACE STRIP (docs\intro-video.md, 2026-10-01). With fix.panel_curvature above 0 the intro movie's composite (EDVR places its quad;
     // intro_panel.h) and the splash's (the game's own placement; intro_curve.h) are drawn as the bent strip IN THE PLACE of the game's flat quad.
     // Here and not in the on-foot branch above, which returns before the verdict's Begin: kBackdrop's slot swap is in place by now, and the splash
@@ -4796,7 +4742,6 @@ void forwardWithVerdict(ID3D11DeviceContext* self, DrawVerdict v, const DrawCall
         uiLayerEnd(self);
         if (originalIssued) uiLayerSecondIssues(self, kind, count, instances, args);
     }
-    if (markerFixed) nativeOnFootMarkerFixEnd(self);   // F47: the game's b0 back, after every issue of the draw
     // the crisp-HUD half of fix.ui_quality: the game's tonemap draw, admitted in the eye-draw branch
     // while the HDR HUD layer holds this frame's HUD draws, is issued once
     // more with the layer as its HDR source -- tonemapping the HUD into the
@@ -4924,7 +4869,7 @@ void STDMETHODCALLTYPE hookedCopyResource(ID3D11DeviceContext* self,
     uiAtlasNoteWrite(dst, 2);
     if (g_vrWorldWatchWrites && !foreignContext(self)) vrWorldRouteNoteWrite(dst);   // a write into H after the resolve is the latch's
     if(foreignContext(self))engineVelocityResourceUnknown(dst);
-    if (!foreignContext(self)) {motionResourceWritten(dst);if(nativeOnFootMarkerProbeLive())nativeOnFootCb1Copied(dst);if(celestialMotionAnyWatched())celestialMotionConstantsUnknownWrite(dst);if(fssResActive())fssResNoteCopyMaybeMismatched(dst,src);if(uiLayerWatching())uiLayerNoteCopy(dst,src);}
+    if (!foreignContext(self)) {motionResourceWritten(dst);if(celestialMotionAnyWatched())celestialMotionConstantsUnknownWrite(dst);if(fssResActive())fssResNoteCopyMaybeMismatched(dst,src);if(uiLayerWatching())uiLayerNoteCopy(dst,src);}
     if (!foreignContext(self) && flatRuntimeActive()) {
         flatRuntimeSubstitution(self, FlatSubstEvent::kCopy);
         flatRuntimeOverlayResourceMutation(dst, FlatOverlayMutationOp::CopyResource,
@@ -5005,25 +4950,6 @@ void STDMETHODCALLTYPE hookedEnd(ID3D11DeviceContext* self,
     flatRuntimeStartupTimestampFallback(self, async);
 }
 
-// F100: native on foot's marker tee, called by every draw thunk below while the probe's machinery is live (owner context, the game's bindings).
-// The prefilter (nativeOnFootTeeFast) skips the out-of-line call for a draw the tee would only count; on the perf monitor's sample frames one
-// call in 64, fast or slow, is timed whole for the probe's 1 s cost line (the tee runs before each thunk's DrawClock, so "draw hook CPU" leaves
-// it out).
-thread_local uint32_t t_markerTeeClockOrdinal = 0;
-static inline void nativeOnFootMarkerTee(ID3D11DeviceContext* self, uint32_t instances, uint32_t startInstance, char kind, uint32_t count = 0,
-                                         uint32_t start = 0, int32_t base = 0) {
-    const bool clocked = perfMonitorSampleDraws() && (++t_markerTeeClockOrdinal % nofoot::f100::kTeeClockStride) == 0;
-    LARGE_INTEGER t0{};
-    if (clocked) QueryPerformanceCounter(&t0);
-    if (!nativeOnFootTeeFast(bindingShaderHash(BindSlot::Vs))) nativeOnFootMarkerProbeDraw(self, instances, startInstance, kind, count, start, base);
-    if (clocked) {
-        LARGE_INTEGER t1{};
-        QueryPerformanceCounter(&t1);
-        g_nativeOnFootTeeClockTicks += static_cast<uint64_t>(t1.QuadPart - t0.QuadPart);
-        ++g_nativeOnFootTeeClockCalls;
-    }
-}
-
 // The two setters the mask uses are the game's own entry points, past the thunks (no binding shadow, issue epoch or blend generation moves: the state
 // is put back before anything else looks). A slot that was never hooked (realOMSetDepthStencilState stays null on a vtable too short for it) is the
 // context's own method.
@@ -5088,7 +5014,6 @@ void STDMETHODCALLTYPE hookedDrawIndexedInstancedIndirect(
     if (self == g_state->ownerCtx && uiLayerIssueBlocked()) return;
     gpuFrameCommandIfLive(self);
     // F45 (TEMPORARY instrument): an indirect draw's instance range is on the GPU; the marker probe only counts it.
-    if (nativeOnFootMarkerProbeLive() && self == g_state->ownerCtx) nativeOnFootMarkerTee(self, 0, 0, 'Z');
     noteStaleForward(kSlotDrawIndexedInstancedIndirect, reinterpret_cast<const void*>(g_state->realDrawIndexedInstancedIndirect),
                      "DrawIndexedInstancedIndirect");
     if (drawCensusArmed()) {
@@ -5129,7 +5054,6 @@ void STDMETHODCALLTYPE hookedDrawInstancedIndirect(ID3D11DeviceContext* self,
     if (self == g_state->ownerCtx && uiLayerIssueBlocked()) return;
     gpuFrameCommandIfLive(self);
     // F45 (TEMPORARY instrument): an indirect draw's instance range is on the GPU; the marker probe only counts it.
-    if (nativeOnFootMarkerProbeLive() && self == g_state->ownerCtx) nativeOnFootMarkerTee(self, 0, 0, 'Y');
     noteStaleForward(kSlotDrawInstancedIndirect, reinterpret_cast<const void*>(g_state->realDrawInstancedIndirect),
                      "DrawInstancedIndirect");
     if (drawCensusArmed()) {
@@ -5161,7 +5085,7 @@ void STDMETHODCALLTYPE hookedCopyStructureCount(ID3D11DeviceContext* self,
         detail.known=FlatMutationDetails::SourceView|FlatMutationDetails::DstXYZ;
         flatRuntimeOverlayResourceMutation(dst, FlatOverlayMutationOp::CopyStructureCount,detail);
     }
-    if(!foreignContext(self)){motionResourceWritten(dst,off,uint64_t(off)+4);if(nativeOnFootMarkerProbeLive())nativeOnFootCb1Copied(dst);}
+    if(!foreignContext(self)){motionResourceWritten(dst,off,uint64_t(off)+4);}
     else engineVelocityResourceUnknown(dst);
     if (drawCensusArmed()) {
         drawCensusStructCount(dst, off, src, foreignContext(self));
@@ -5189,7 +5113,6 @@ void STDMETHODCALLTYPE hookedCopySubresourceRegion(
         if(box && box->right>=box->left)
             motionResourceWritten(dst,dstX,uint64_t(dstX)+box->right-box->left);
         else motionResourceWritten(dst);
-        if (nativeOnFootMarkerProbeLive()) nativeOnFootCb1Copied(dst);   // F152
         if (celestialMotionAnyWatched()) celestialMotionConstantsUnknownWrite(dst);
         if (fssResActive()) fssResNoteCopyMaybeMismatched(dst, src);
         if (uiLayerWatching()) uiLayerNoteCopy(dst, src);
@@ -5236,8 +5159,6 @@ void STDMETHODCALLTYPE hookedUpdateSubresource(ID3D11DeviceContext* self,
         else motionResourceWritten(dst);
         if (celestialMotionAnyWatched()) celestialMotionConstantsWritten(dst, data, box);
         // F47 (TEMPORARY, the marker probe): a shadowed marker composite b0 written by UpdateSubresource (two loads while off).
-        if (nativeOnFootMarkerProbeLive() && dstSub == 0)
-            nativeOnFootMarkerProbeUpdate(dst, data, box != nullptr, box ? box->left : 0, box ? box->right : 0);
     }
     if (drawCensusArmed()) {
         drawCensusCopy('U', dst, dstSub, box ? box->left : 0, box ? box->top : 0,
@@ -5585,7 +5506,6 @@ void STDMETHODCALLTYPE hookedDraw(ID3D11DeviceContext* self, UINT count, UINT st
     if (g_vrWorldInternal) { g_state->realDraw(self, count, start); return; }   // the world route's own draw (vr_world_route.h)
     gpuFrameCommandIfLive(self);
     // F45 (TEMPORARY instrument): a non-instanced draw reads instance stream entry 0 (the marker probe's record match); staging copies only.
-    if (nativeOnFootMarkerProbeLive() && self == g_state->ownerCtx) nativeOnFootMarkerTee(self, 1, 0, 'D', count, start, 0);
     if (cockpitGlassLegacyLive() && self == g_state->ownerCtx) cockpitGlassBeforeDraw(self); if (cockpitGlassProbeLive() && self == g_state->ownerCtx) cockpitGlassProbeDraw(self, 'D', count, 1);   // TEMPORARY (cockpit_glass_probe.h): before the verdict
     if (self == g_state->ownerCtx) { temporalPassCountDraw(); if (temporalPassWantsDraw()) temporalPassNoteDraw(self); }   // tags the camera write before it / counts a mini-render's draws
     DrawClock clock;
@@ -5708,7 +5628,6 @@ void STDMETHODCALLTYPE hookedDrawIndexed(ID3D11DeviceContext* self, UINT count,
     if (g_vrWorldInternal) { g_state->realDrawIndexed(self, count, startIndex, baseVertex); return; }
     gpuFrameCommandIfLive(self);
     // F45 (TEMPORARY instrument): a non-instanced draw reads instance stream entry 0 (the marker probe's record match); staging copies only.
-    if (nativeOnFootMarkerProbeLive() && self == g_state->ownerCtx) nativeOnFootMarkerTee(self, 1, 0, 'I', count, startIndex, baseVertex);
     if (cockpitGlassLegacyLive() && self == g_state->ownerCtx) cockpitGlassBeforeDraw(self); if (cockpitGlassProbeLive() && self == g_state->ownerCtx) cockpitGlassProbeDraw(self, 'I', count, 1);   // TEMPORARY (cockpit_glass_probe.h): before the verdict
     if (self == g_state->ownerCtx) { temporalPassCountDraw(); if (temporalPassWantsDraw()) temporalPassNoteDraw(self); }
     DrawClock clock;
@@ -5824,7 +5743,6 @@ void STDMETHODCALLTYPE hookedDrawInstanced(ID3D11DeviceContext* self, UINT perIn
     if (g_vrWorldInternal) { g_state->realDrawInstanced(self, perInstance, instances, startVertex, startInstance); return; }
     gpuFrameCommandIfLive(self);
     // F44 (TEMPORARY instrument): before the verdict, so the bindings read are the game's; copies into EDVR's staging only.
-    if (nativeOnFootMarkerProbeLive() && self == g_state->ownerCtx) nativeOnFootMarkerTee(self, instances, startInstance, 'N', perInstance, startVertex, 0);
     if (cockpitGlassLegacyLive() && self == g_state->ownerCtx) cockpitGlassBeforeDraw(self); if (cockpitGlassProbeLive() && self == g_state->ownerCtx) cockpitGlassProbeDraw(self, 'N', perInstance, instances);   // TEMPORARY (cockpit_glass_probe.h): before the verdict
     if (self == g_state->ownerCtx) { temporalPassCountDraw(); if (temporalPassWantsDraw()) temporalPassNoteDraw(self); }
     noteStaleForward(kSlotDrawInstanced, reinterpret_cast<const void*>(g_state->realDrawInstanced),
@@ -5934,7 +5852,6 @@ void STDMETHODCALLTYPE hookedDrawIndexedInstanced(ID3D11DeviceContext* self,
     if (g_vrWorldInternal) { g_state->realDrawIndexedInstanced(self, perInstance, instances, startIndex, baseVertex, startInstance); return; }
     gpuFrameCommandIfLive(self);
     // F44 (TEMPORARY instrument): before the verdict, so the bindings read are the game's; copies into EDVR's staging only.
-    if (nativeOnFootMarkerProbeLive() && self == g_state->ownerCtx) nativeOnFootMarkerTee(self, instances, startInstance, 'X', perInstance, startIndex, baseVertex);
     if (cockpitGlassLegacyLive() && self == g_state->ownerCtx) cockpitGlassBeforeDraw(self); if (cockpitGlassProbeLive() && self == g_state->ownerCtx) cockpitGlassProbeDraw(self, 'X', perInstance, instances);   // TEMPORARY (cockpit_glass_probe.h): before the verdict
     if (self == g_state->ownerCtx) { temporalPassCountDraw(); if (temporalPassWantsDraw()) temporalPassNoteDraw(self); }
     noteStaleForward(kSlotDrawIndexedInstanced, reinterpret_cast<const void*>(g_state->realDrawIndexedInstanced),
@@ -5955,13 +5872,6 @@ void STDMETHODCALLTYPE hookedDrawIndexedInstanced(ID3D11DeviceContext* self,
     args.startInstance = startInstance;
     DrawCallFlags flags;   // this draw's own (draw_call_flags.h)
     const DrawVerdict v = beginPanelOverride(self, 'X', perInstance, instances, args, flags);
-    // F18 (TEMPORARY, fix.native_on_foot_body_cull; native_on_foot.h): the local player's third-person torso drawn with the game's
-    // rasterizer state cloned at another CullMode, and the game's put back after forwardWithVerdict. A wrapper, not a DrawVerdict: a verdict
-    // would take the draw off engine-record velocity's verdict-free path just below and change what this test measures. Matched here, right
-    // after the verdict and before engine velocity can substitute shaders, so the hashes are the game's. With the key at game this is one
-    // relaxed load of a zero.
-    const bool bodyCull = nativeOnFootBodyCullWanted() && self == g_state->ownerCtx &&
-                          nativeOnFootBodyCullBegin(self, perInstance, instances);
     // Engine-record velocity (with fix.temporal_aa): nine compares (the Vs, Ps,
     // Rtv0, Dsv0 and Blend generations, the VsSrv33 and VsCb1 pointers, the eye
     // and the guarded SRV3); the pool families' substituted shaders and MRT6 are
@@ -6073,7 +5983,6 @@ void STDMETHODCALLTYPE hookedDrawIndexedInstanced(ID3D11DeviceContext* self,
         }
         return true;  // preserve the existing VR UI re-issue contract
     });
-    if (bodyCull) nativeOnFootBodyCullEnd(self);   // F18 (TEMPORARY): the game's rasterizer state back
     if (cockpitGlassLegacyLive() && self == g_state->ownerCtx && cockpitGlassOverlayBegin(self, drew)) { g_state->realDrawIndexedInstanced(self, perInstance, instances, startIndex, baseVertex, startInstance); cockpitGlassOverlayEnd(self); }
     if (v == DrawVerdict::kPanel) endPanelOverride(self);
     if (v == DrawVerdict::kIntroPanel) introPanelEndDraw(self);
@@ -7031,12 +6940,7 @@ void vScreenFrameBoundary() {
         // rows becoming last frame's.
         tkTemporalTick.run([&] { temporalPassTick(g_state->ownerCtx); });
         tkTemporalBoundary.run([&] { temporalPassFrameBoundary(); });
-        // F207: the depth probe's native on-foot arm is live while native on-foot VR is (nativeOnFootActive(), the flag the on-foot features gate on); told here, on the render thread,
-        // just before the boundary rolls the counts, and the gate below re-samples depthProbeWanted() for the frame about to start.
-        tkDepthProbe.run([&] {
-            depthProbeSetNativeOnFoot(nativeOnFootActive());
-            depthProbeFrameBoundary(g_state->ownerCtx);
-        });
+        tkDepthProbe.run([&] { depthProbeFrameBoundary(g_state->ownerCtx); });
         // Issue #38's per-feature GPU cost census (gpu_census.h): polls every
         // section's timer, rotates which one is actively timed next frame,
         // and every 30 s logs one summary line. Always on, no ini key.
@@ -8228,8 +8132,6 @@ void shutdownVScreenFixes() {
         g_state->ourCb = nullptr;
     }
     remlokShutdown();
-    nativeOnFootBodyCullShutdown();   // F18 (TEMPORARY): the torso cull's cached rasterizer-state clones
-    nativeOnFootMarkerProbeShutdown();   // F44 (TEMPORARY): the marker probe's staging buffers
     holoShutdown();
     uiDepthShutdown();
     uiLayerShutdown();
