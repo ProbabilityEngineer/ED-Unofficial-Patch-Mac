@@ -46,7 +46,7 @@ struct RegSpan {
     uint16_t first, count;
 };
 // 227-228 are the light clusters' depth mapping and grid; 249-254 the byte offsets of the light records in t2 (docs\cockpit-glass-legacy-port.md, "Station lights").
-constexpr RegSpan kCb1Spans[] = {{55, 2}, {61, 1}, {90, 1}, {227, 2}, {245, 1}, {248, 7}, {257, 1}, {261, 1}, {275, 5}, {290, 37}};
+constexpr RegSpan kCb1Spans[] = {{55, 2}, {61, 1}, {90, 1}, {226, 2}, {244, 1}, {247, 7}, {256, 1}, {260, 1}, {274, 5}, {289, 37}};
 constexpr uint32_t kCb1Regs = 327;   // the copy reads registers 0..326 of the bound range
 constexpr uint32_t kCb2Regs = 18;    // the material block, all of it
 constexpr uint32_t kLightBytes = 192;   // t1: four 48-byte directional lights

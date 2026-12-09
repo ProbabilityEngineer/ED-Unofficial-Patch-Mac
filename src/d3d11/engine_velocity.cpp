@@ -289,7 +289,7 @@ constexpr size_t kBlendCap = 64;
 // Per watch slot (eye0 pool, eye0 scene, eye1 pool, eye1 scene, source pool,
 // source scene): the writes seen since the slot was assigned, and for the
 // scene constants the registers 270..275 the last Unmap left.
-constexpr unsigned kRowsFirst = 270, kRowsBytes = 6 * 16;
+constexpr unsigned kRowsFirst = 269, kRowsBytes = 6 * 16;
 // The freshness stamp (2026-09-25): the engine-motion shaders read
 // EN[276].x (SEN[276].x on foot) as the present-frame clock the emit folded
 // into each marker, uint bits. Our scene-constants copies are sized to hold

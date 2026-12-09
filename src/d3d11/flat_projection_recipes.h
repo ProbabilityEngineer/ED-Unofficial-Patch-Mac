@@ -26,7 +26,7 @@ inline FlatProjectionRecipes flatProjectionDrawRecipes(uint64_t vs, uint64_t ps)
     FlatProjectionRecipes result = kFlatProjectionNoRecipes;
     using S = FlatProjectionStage; using L = FlatProjectionPatchLayout;
     if (engine_velocity_family::supportedPair(vs,ps) || vs == 0x06DFDD62A0DF8791ull || vs == 0x8176C9726939E516ull)
-        result.add(S::Vertex,1,L::ForwardColumns,270);
+        result.add(S::Vertex,1,L::ForwardColumns,269);
     else switch (vs) {
     case 0x29A981F1A8AC3462ull: case 0x0EE43D81E394E70Cull: case 0x0465548F9DE478A3ull:
     case 0x1F3AD1584D7FA3C8ull: case 0x4D516EF05C68FFA5ull: case 0x8BD7C37ABCEE7E45ull:
@@ -50,28 +50,28 @@ inline FlatProjectionRecipes flatProjectionDrawRecipes(uint64_t vs, uint64_t ps)
     // convention; no VS-only fallback admits an unobserved material.
     if (result.count == 0) switch (vs) {
     // b1[270..273]: scalar-weighted rows accumulated into clip position.
-    case 0x1393C4A69E90B3F7ull: if (ps == 0x0082491602416C98ull) result.add(S::Vertex,1,L::ForwardColumns,270); break;
-    case 0x2778CA603B194DB9ull: if (ps == 0xD6EF0CB9E2044EFFull) result.add(S::Vertex,1,L::ForwardColumns,270); break;
-    case 0xB959D660CFF69FDFull: if (ps == 0x634A942BBE49F2BDull) result.add(S::Vertex,1,L::ForwardColumns,270); break;
-    case 0x56D0BD460CE63F9Eull: if (ps == 0xFFBB944B34245482ull) result.add(S::Vertex,1,L::ForwardColumns,270); break;
-    case 0x08833A899C67111Cull: if (ps == 0x944BDEB58BDCDF10ull) result.add(S::Vertex,1,L::ForwardColumns,270); break;
-    case 0x01BC4D64051EFDEFull: if (ps == 0x5DB94CE9F5F9596Full) result.add(S::Vertex,1,L::ForwardColumns,270); break;
+    case 0x1393C4A69E90B3F7ull: if (ps == 0x0082491602416C98ull) result.add(S::Vertex,1,L::ForwardColumns,269); break;
+    case 0x2778CA603B194DB9ull: if (ps == 0xD6EF0CB9E2044EFFull) result.add(S::Vertex,1,L::ForwardColumns,269); break;
+    case 0xB959D660CFF69FDFull: if (ps == 0x634A942BBE49F2BDull) result.add(S::Vertex,1,L::ForwardColumns,269); break;
+    case 0x56D0BD460CE63F9Eull: if (ps == 0xFFBB944B34245482ull) result.add(S::Vertex,1,L::ForwardColumns,269); break;
+    case 0x08833A899C67111Cull: if (ps == 0x944BDEB58BDCDF10ull) result.add(S::Vertex,1,L::ForwardColumns,269); break;
+    case 0x01BC4D64051EFDEFull: if (ps == 0x5DB94CE9F5F9596Full) result.add(S::Vertex,1,L::ForwardColumns,269); break;
     case 0x78851FEC3D9213EDull:
-        if (ps == 0x35CF635E6F1042DDull || ps == 0x518F0A13A60E2818ull) result.add(S::Vertex,1,L::ForwardColumns,270); break;
+        if (ps == 0x35CF635E6F1042DDull || ps == 0x518F0A13A60E2818ull) result.add(S::Vertex,1,L::ForwardColumns,269); break;
     case 0x36BA73EB9B415820ull:
-        if (ps == 0x17CF91951A23D316ull || ps == 0x85924DC8A6074C7Cull) result.add(S::Vertex,1,L::ForwardColumns,270); break;
-    case 0x546890AFBE934D6Full: if (ps == 0xBFD75730622BB17Cull) result.add(S::Vertex,1,L::ForwardColumns,270); break;
-    case 0x31CB1843F539317Aull: if (ps == 0x06332CA168B6DA63ull) result.add(S::Vertex,1,L::ForwardColumns,270); break;
-    case 0xA939F527831BDC9Bull: if (ps == 0x06332CA168B6DA63ull) result.add(S::Vertex,1,L::ForwardColumns,270); break;
-    case 0x0A190932D6A6975Bull: if (ps == 0x5BCB6B95BE7C0700ull) result.add(S::Vertex,1,L::ForwardColumns,270); break;
-    case 0x1F148B1E2B0E3584ull: if (ps == 0x97DBC87FCAA429C4ull) result.add(S::Vertex,1,L::ForwardColumns,270); break;
-    case 0xD82FF0374080640Dull: if (ps == 0xC5A5C7E8216CB9AFull) result.add(S::Vertex,1,L::ForwardColumns,270); break;
-    case 0xFCA0A99B141D833Aull: if (ps == 0xB2DE0A41A4C2B4F5ull) result.add(S::Vertex,1,L::ForwardColumns,270); break;
-    case 0x3D65AFC3F6AB048Aull: if (ps == 0xC5A5C7E8216CB9AFull) result.add(S::Vertex,1,L::ForwardColumns,270); break;
-    case 0x9B5E70DC18A70C28ull: if (ps == 0x17D38FAC3280DC85ull) result.add(S::Vertex,1,L::ForwardColumns,270); break;
+        if (ps == 0x17CF91951A23D316ull || ps == 0x85924DC8A6074C7Cull) result.add(S::Vertex,1,L::ForwardColumns,269); break;
+    case 0x546890AFBE934D6Full: if (ps == 0xBFD75730622BB17Cull) result.add(S::Vertex,1,L::ForwardColumns,269); break;
+    case 0x31CB1843F539317Aull: if (ps == 0x06332CA168B6DA63ull) result.add(S::Vertex,1,L::ForwardColumns,269); break;
+    case 0xA939F527831BDC9Bull: if (ps == 0x06332CA168B6DA63ull) result.add(S::Vertex,1,L::ForwardColumns,269); break;
+    case 0x0A190932D6A6975Bull: if (ps == 0x5BCB6B95BE7C0700ull) result.add(S::Vertex,1,L::ForwardColumns,269); break;
+    case 0x1F148B1E2B0E3584ull: if (ps == 0x97DBC87FCAA429C4ull) result.add(S::Vertex,1,L::ForwardColumns,269); break;
+    case 0xD82FF0374080640Dull: if (ps == 0xC5A5C7E8216CB9AFull) result.add(S::Vertex,1,L::ForwardColumns,269); break;
+    case 0xFCA0A99B141D833Aull: if (ps == 0xB2DE0A41A4C2B4F5ull) result.add(S::Vertex,1,L::ForwardColumns,269); break;
+    case 0x3D65AFC3F6AB048Aull: if (ps == 0xC5A5C7E8216CB9AFull) result.add(S::Vertex,1,L::ForwardColumns,269); break;
+    case 0x9B5E70DC18A70C28ull: if (ps == 0x17D38FAC3280DC85ull) result.add(S::Vertex,1,L::ForwardColumns,269); break;
     case 0x8F0406C30FE7F2DCull:
-        if (ps == 0xF98A4172A82672DDull || ps == 0xE6E29EE4A860F7BEull) result.add(S::Vertex,1,L::ForwardColumns,270); break;
-    case 0x5FE3BC280DFEFE15ull: if (ps == 0x785E3419173BCDBDull) result.add(S::Vertex,1,L::ForwardColumns,270); break;
+        if (ps == 0xF98A4172A82672DDull || ps == 0xE6E29EE4A860F7BEull) result.add(S::Vertex,1,L::ForwardColumns,269); break;
+    case 0x5FE3BC280DFEFE15ull: if (ps == 0x785E3419173BCDBDull) result.add(S::Vertex,1,L::ForwardColumns,269); break;
     // b0[4..7] and b2[10..13]: four dot products form clip xyzw.
     case 0x3424B5F5874AD629ull: if (ps == 0xBD801F2FB02522EBull) result.add(S::Vertex,0,L::ForwardDp4,4); break;
     case 0x69791899DF4B9F7Eull: if (ps == 0x494506A63091DF8Cull) result.add(S::Vertex,0,L::ForwardDp4,4); break;
@@ -103,19 +103,19 @@ inline FlatProjectionRecipes flatProjectionDrawRecipes(uint64_t vs, uint64_t ps)
     // CB1 rows 270..273 are scalar-weighted clip columns, including the
     // depth-only draw with no PS. Local/object transforms before these rows
     // do not require equality with the scene camera.
-    case 0x89DD0A0BC175604Aull: if (ps == 0) result.add(S::Vertex,1,L::ForwardColumns,270); break;
-    case 0x01BC4D64051EFDEFull: if (ps == 0x4C0B48DA485FD229ull) result.add(S::Vertex,1,L::ForwardColumns,270); break;
-    case 0x7A0059C9974D8403ull: if (ps == 0xFA7411BF7E4C4088ull) result.add(S::Vertex,1,L::ForwardColumns,270); break;
-    case 0xCCA13AFCA326AE80ull: if (ps == 0x8085AE8DD1906CDCull) result.add(S::Vertex,1,L::ForwardColumns,270); break;
-    case 0x9088752DCAD14D45ull: if (ps == 0x8F2036A036B24867ull) result.add(S::Vertex,1,L::ForwardColumns,270); break;
-    case 0x479789D0AA4876DFull: if (ps == 0xA80A924286B9BEB2ull) result.add(S::Vertex,1,L::ForwardColumns,270); break;
-    case 0x4F5EDD992B016C8Dull: if (ps == 0x2330ACA259E63141ull) result.add(S::Vertex,1,L::ForwardColumns,270); break;
-    case 0xF9434D535D23F270ull: if (ps == 0x3BC6B5B66B852BB5ull) result.add(S::Vertex,1,L::ForwardColumns,270); break;
-    case 0x655BAD446020636Cull: if (ps == 0x785E3419173BCDBDull) result.add(S::Vertex,1,L::ForwardColumns,270); break;
+    case 0x89DD0A0BC175604Aull: if (ps == 0) result.add(S::Vertex,1,L::ForwardColumns,269); break;
+    case 0x01BC4D64051EFDEFull: if (ps == 0x4C0B48DA485FD229ull) result.add(S::Vertex,1,L::ForwardColumns,269); break;
+    case 0x7A0059C9974D8403ull: if (ps == 0xFA7411BF7E4C4088ull) result.add(S::Vertex,1,L::ForwardColumns,269); break;
+    case 0xCCA13AFCA326AE80ull: if (ps == 0x8085AE8DD1906CDCull) result.add(S::Vertex,1,L::ForwardColumns,269); break;
+    case 0x9088752DCAD14D45ull: if (ps == 0x8F2036A036B24867ull) result.add(S::Vertex,1,L::ForwardColumns,269); break;
+    case 0x479789D0AA4876DFull: if (ps == 0xA80A924286B9BEB2ull) result.add(S::Vertex,1,L::ForwardColumns,269); break;
+    case 0x4F5EDD992B016C8Dull: if (ps == 0x2330ACA259E63141ull) result.add(S::Vertex,1,L::ForwardColumns,269); break;
+    case 0xF9434D535D23F270ull: if (ps == 0x3BC6B5B66B852BB5ull) result.add(S::Vertex,1,L::ForwardColumns,269); break;
+    case 0x655BAD446020636Cull: if (ps == 0x785E3419173BCDBDull) result.add(S::Vertex,1,L::ForwardColumns,269); break;
     // Earlier 0150638a pair: Epic F10 now includes the exact CAB... PS.
     // Its CB1[277..279] terms rotate directions; SV_Position remains the
     // VS CB1[270..273] column sum, with no PS inverse projection.
-    case 0xB38FE3C0DB06E947ull: if (ps == 0x7AB21760DAE294ABull) result.add(S::Vertex,1,L::ForwardColumns,270); break;
+    case 0xB38FE3C0DB06E947ull: if (ps == 0x7AB21760DAE294ABull) result.add(S::Vertex,1,L::ForwardColumns,269); break;
     // This VS selects between CB1[41..44] and CB1[45..48] before o5
     // (SV_Position); jitter both possible clip matrices atomically.
     case 0x1F17BF54DB6EE407ull:
@@ -162,25 +162,25 @@ inline FlatProjectionRecipes flatProjectionDrawRecipes(uint64_t vs, uint64_t ps)
     // read those projection rows or a patchable inverse projection. Several
     // read CB1[277..279] for view direction; those rows are not clip matrices.
     if (result.count == 0) switch (vs) {
-    case 0xA084ED9D2DBAC4CEull: if (ps == 0xB40B0462256E31C2ull) result.add(S::Vertex,1,L::ForwardColumns,270); break;
-    case 0x432C0E037063CB72ull: if (ps == 0x4EBA794D13603735ull) result.add(S::Vertex,1,L::ForwardColumns,270); break;
-    case 0x3A1F9455F5460BC6ull: if (ps == 0xBDEC75BB5FD84820ull) result.add(S::Vertex,1,L::ForwardColumns,270); break;
-    case 0x9431170286419DBAull: if (ps == 0x249A9F129BD0A4E9ull) result.add(S::Vertex,1,L::ForwardColumns,270); break;
-    case 0xBE0937494FCBFB31ull: if (ps == 0x6F6C07795D7C8ACCull) result.add(S::Vertex,1,L::ForwardColumns,270); break;
-    case 0x6E0FF482B7C2FCE6ull: if (ps == 0x85238AB973FAF4F2ull) result.add(S::Vertex,1,L::ForwardColumns,270); break;
-    case 0xF7D1124819FB0569ull: if (ps == 0xBE3EA29C554ABFF3ull) result.add(S::Vertex,1,L::ForwardColumns,270); break;
-    case 0xDB14AF2F2F33D220ull: if (ps == 0x04E1EB5F97868490ull) result.add(S::Vertex,1,L::ForwardColumns,270); break;
-    case 0x4F35E78BB85BEEF8ull: if (ps == 0x955020BEA565271Eull) result.add(S::Vertex,1,L::ForwardColumns,270); break;
-    case 0x2046C2F60892FFB1ull: if (ps == 0x159BB11A8C0FBC9Bull) result.add(S::Vertex,1,L::ForwardColumns,270); break;
-    case 0xF5096E66B0E96BB4ull: if (ps == 0x5A87AD6A0E752E0Aull) result.add(S::Vertex,1,L::ForwardColumns,270); break;
+    case 0xA084ED9D2DBAC4CEull: if (ps == 0xB40B0462256E31C2ull) result.add(S::Vertex,1,L::ForwardColumns,269); break;
+    case 0x432C0E037063CB72ull: if (ps == 0x4EBA794D13603735ull) result.add(S::Vertex,1,L::ForwardColumns,269); break;
+    case 0x3A1F9455F5460BC6ull: if (ps == 0xBDEC75BB5FD84820ull) result.add(S::Vertex,1,L::ForwardColumns,269); break;
+    case 0x9431170286419DBAull: if (ps == 0x249A9F129BD0A4E9ull) result.add(S::Vertex,1,L::ForwardColumns,269); break;
+    case 0xBE0937494FCBFB31ull: if (ps == 0x6F6C07795D7C8ACCull) result.add(S::Vertex,1,L::ForwardColumns,269); break;
+    case 0x6E0FF482B7C2FCE6ull: if (ps == 0x85238AB973FAF4F2ull) result.add(S::Vertex,1,L::ForwardColumns,269); break;
+    case 0xF7D1124819FB0569ull: if (ps == 0xBE3EA29C554ABFF3ull) result.add(S::Vertex,1,L::ForwardColumns,269); break;
+    case 0xDB14AF2F2F33D220ull: if (ps == 0x04E1EB5F97868490ull) result.add(S::Vertex,1,L::ForwardColumns,269); break;
+    case 0x4F35E78BB85BEEF8ull: if (ps == 0x955020BEA565271Eull) result.add(S::Vertex,1,L::ForwardColumns,269); break;
+    case 0x2046C2F60892FFB1ull: if (ps == 0x159BB11A8C0FBC9Bull) result.add(S::Vertex,1,L::ForwardColumns,269); break;
+    case 0xF5096E66B0E96BB4ull: if (ps == 0x5A87AD6A0E752E0Aull) result.add(S::Vertex,1,L::ForwardColumns,269); break;
     case 0x212A6C03B44A14F0ull:
-        if (ps == 0x1B17001A2C27BEBFull || ps == 0x9A664735737E2667ull) result.add(S::Vertex,1,L::ForwardColumns,270); break;
-    case 0x546345D9FD8EFEC5ull: if (ps == 0x5DFD210DE37D3310ull) result.add(S::Vertex,1,L::ForwardColumns,270); break;
-    case 0xD18F501A6F2A6CF1ull: if (ps == 0x92FF8499ED345759ull) result.add(S::Vertex,1,L::ForwardColumns,270); break;
-    case 0x89C7E90B3DD97430ull: if (ps == 0xBCDC9661DBA23078ull) result.add(S::Vertex,1,L::ForwardColumns,270); break;
-    case 0xF082A7D06B1F67DEull: if (ps == 0x130FC0A72CE36CDBull) result.add(S::Vertex,1,L::ForwardColumns,270); break;
-    case 0x6B38CC31B29EB074ull: if (ps == 0xD8C206D4FCE5546Dull) result.add(S::Vertex,1,L::ForwardColumns,270); break;
-    case 0xA0857BBD1D4191AAull: if (ps == 0xB96F0248A2C17B85ull) result.add(S::Vertex,1,L::ForwardColumns,270); break;
+        if (ps == 0x1B17001A2C27BEBFull || ps == 0x9A664735737E2667ull) result.add(S::Vertex,1,L::ForwardColumns,269); break;
+    case 0x546345D9FD8EFEC5ull: if (ps == 0x5DFD210DE37D3310ull) result.add(S::Vertex,1,L::ForwardColumns,269); break;
+    case 0xD18F501A6F2A6CF1ull: if (ps == 0x92FF8499ED345759ull) result.add(S::Vertex,1,L::ForwardColumns,269); break;
+    case 0x89C7E90B3DD97430ull: if (ps == 0xBCDC9661DBA23078ull) result.add(S::Vertex,1,L::ForwardColumns,269); break;
+    case 0xF082A7D06B1F67DEull: if (ps == 0x130FC0A72CE36CDBull) result.add(S::Vertex,1,L::ForwardColumns,269); break;
+    case 0x6B38CC31B29EB074ull: if (ps == 0xD8C206D4FCE5546Dull) result.add(S::Vertex,1,L::ForwardColumns,269); break;
+    case 0xA0857BBD1D4191AAull: if (ps == 0xB96F0248A2C17B85ull) result.add(S::Vertex,1,L::ForwardColumns,269); break;
     // Screen quad o3 is copied from input XY. The PS samples scene depth at
     // that coordinate and reconstructs a ray from VS o2. CB1[144,145] are
     // the screen basis and [147].xyz is the adjustable ray origin; row 146
@@ -195,7 +195,7 @@ inline FlatProjectionRecipes flatProjectionDrawRecipes(uint64_t vs, uint64_t ps)
     // the depth/alpha PS samples UV, and the reflective material reads
     // CB1[287..289] only for cube-map direction.
     if (result.count == 0) switch (vs) {
-    case 0xFABC4C3582ECC7D8ull: if (ps == 0x3EC912B4E2509CC2ull) result.add(S::Vertex,1,L::ForwardColumns,270); break;
+    case 0xFABC4C3582ECC7D8ull: if (ps == 0x3EC912B4E2509CC2ull) result.add(S::Vertex,1,L::ForwardColumns,269); break;
     case 0x0357BBB2DEE43C1Full: if (ps == 0x222188632125D14Bull) result.add(S::Vertex,2,L::ForwardDp4,10); break;
     case 0xE262B84818F23EF6ull: if (ps == 0x098C0764D28FC42Cull) result.add(S::Vertex,0,L::ForwardDp4,4); break;
     case 0x8B44D9063A1E8A39ull: if (ps == 0x5302E343D5A66EADull) result.add(S::Vertex,0,L::ForwardDp4,4); break;
@@ -208,7 +208,7 @@ inline FlatProjectionRecipes flatProjectionDrawRecipes(uint64_t vs, uint64_t ps)
     // The skinned material VS instead writes four CB0[4..7] dot products;
     // its PS consumes only material UVs and orientation CB1[277..279].
     if (result.count == 0) switch (vs) {
-    case 0x0C4E76889907B963ull: if (ps == 0xA90825082F36756Eull) result.add(S::Vertex,1,L::ForwardColumns,270); break;
+    case 0x0C4E76889907B963ull: if (ps == 0xA90825082F36756Eull) result.add(S::Vertex,1,L::ForwardColumns,269); break;
     case 0x73947D5C6720B7D4ull: if (ps == 0xD18C4A0170526CEDull) result.add(S::Vertex,0,L::ForwardDp4,4); break;
     default: break;
     }
@@ -225,9 +225,9 @@ inline FlatProjectionRecipes flatProjectionDrawRecipes(uint64_t vs, uint64_t ps)
     // A52E's inverse CB2[11..14] ray is identical to F8FA's instructions 0..4;
     // only its exposure varying differs, and the PS companion is the same.
     if (result.count == 0) switch (vs) {
-    case 0x753E92EE407A5E9Aull: if (ps == 0xE36CA776858F585Dull) result.add(S::Vertex,1,L::ForwardColumns,270); break;
-    case 0x8EEE713148717129ull: if (ps == 0xEB18B00A332BD15Aull) result.add(S::Vertex,1,L::ForwardColumns,270); break;
-    case 0xE6DB93C0029BF73Bull: if (ps == 0x26A5403C87B54344ull) result.add(S::Vertex,1,L::ForwardColumns,270); break;
+    case 0x753E92EE407A5E9Aull: if (ps == 0xE36CA776858F585Dull) result.add(S::Vertex,1,L::ForwardColumns,269); break;
+    case 0x8EEE713148717129ull: if (ps == 0xEB18B00A332BD15Aull) result.add(S::Vertex,1,L::ForwardColumns,269); break;
+    case 0xE6DB93C0029BF73Bull: if (ps == 0x26A5403C87B54344ull) result.add(S::Vertex,1,L::ForwardColumns,269); break;
     case 0x9FFA5D5E79F04873ull: if (ps == 0x13803C81BC6CFF56ull) result.add(S::Vertex,0,L::ForwardDp4,4); break;
     case 0xA52ECB960783BB35ull: if (ps == 0x84965D3C050FB01Bull) result.add(S::Vertex,2,L::InverseClip,11); break;
     default: break;
@@ -239,38 +239,38 @@ inline FlatProjectionRecipes flatProjectionDrawRecipes(uint64_t vs, uint64_t ps)
     // for the PS depth reconstruction, so only their forward matrix changes.
     // These recipes do not establish target/camera ownership or motion coverage.
     if (result.count == 0) switch (vs) {
-    case 0x2778CA603B194DB9ull: if (ps == 0x03D864AE0E759465ull) result.add(S::Vertex,1,L::ForwardColumns,270); break;
-    case 0x212BB86FC85AB518ull: if (ps == 0xCD4D7209BD2776EDull) result.add(S::Vertex,1,L::ForwardColumns,270); break;
-    case 0x64082DBBD59D476Eull: if (ps == 0x3E93C4A69DE22A8Dull) result.add(S::Vertex,1,L::ForwardColumns,270); break;
-    case 0x6879A569958A0AB7ull: if (ps == 0x598174B6C0A54038ull) result.add(S::Vertex,1,L::ForwardColumns,270); break;
-    case 0xCF53603A63ECE672ull: if (ps == 0xAADD5C4EE282FF70ull) result.add(S::Vertex,1,L::ForwardColumns,270); break;
-    case 0x01BC4D64051EFDEFull: if (ps == 0x57FE400BE913432Bull) result.add(S::Vertex,1,L::ForwardColumns,270); break;
-    case 0xB38FE3C0DB06E947ull: if (ps == 0x4E79695C65405FF5ull || ps == 0x33DFFE4870508698ull) result.add(S::Vertex,1,L::ForwardColumns,270); break;
+    case 0x2778CA603B194DB9ull: if (ps == 0x03D864AE0E759465ull) result.add(S::Vertex,1,L::ForwardColumns,269); break;
+    case 0x212BB86FC85AB518ull: if (ps == 0xCD4D7209BD2776EDull) result.add(S::Vertex,1,L::ForwardColumns,269); break;
+    case 0x64082DBBD59D476Eull: if (ps == 0x3E93C4A69DE22A8Dull) result.add(S::Vertex,1,L::ForwardColumns,269); break;
+    case 0x6879A569958A0AB7ull: if (ps == 0x598174B6C0A54038ull) result.add(S::Vertex,1,L::ForwardColumns,269); break;
+    case 0xCF53603A63ECE672ull: if (ps == 0xAADD5C4EE282FF70ull) result.add(S::Vertex,1,L::ForwardColumns,269); break;
+    case 0x01BC4D64051EFDEFull: if (ps == 0x57FE400BE913432Bull) result.add(S::Vertex,1,L::ForwardColumns,269); break;
+    case 0xB38FE3C0DB06E947ull: if (ps == 0x4E79695C65405FF5ull || ps == 0x33DFFE4870508698ull) result.add(S::Vertex,1,L::ForwardColumns,269); break;
     case 0x680412EBDED19709ull:
         if (ps == 0x302226F2D8C0938Aull || ps == 0x83B49D330B073D9Aull) result.add(S::Vertex,0,L::ForwardDp4,4); break;
-    case 0x35891B1994DFCB4Aull: if (ps == 0xD1D5D30894F7C143ull) result.add(S::Vertex,1,L::ForwardColumns,270); break;
-    case 0x11828D7A3FFACCD2ull: if (ps == 0x2ACC4632020CDEC1ull) result.add(S::Vertex,1,L::ForwardColumns,270); break;
+    case 0x35891B1994DFCB4Aull: if (ps == 0xD1D5D30894F7C143ull) result.add(S::Vertex,1,L::ForwardColumns,269); break;
+    case 0x11828D7A3FFACCD2ull: if (ps == 0x2ACC4632020CDEC1ull) result.add(S::Vertex,1,L::ForwardColumns,269); break;
     case 0x24DE25E496342EB8ull: if (ps == 0x1A53D2791C12CE92ull) result.add(S::Vertex,2,L::ForwardDp4,10); break;
-    case 0x39E6FABB3E793583ull: if (ps == 0xAB7D6E15743E6F8Cull) result.add(S::Vertex,1,L::ForwardColumns,270); break;
-    case 0x97FDA0D073F21306ull: if (ps == 0x3F71C89CA34DF25Bull) result.add(S::Vertex,1,L::ForwardColumns,270); break;
-    case 0x319EF4363FD82C16ull: if (ps == 0xB2DE0A41A4C2B4F5ull) result.add(S::Vertex,1,L::ForwardColumns,270); break;
+    case 0x39E6FABB3E793583ull: if (ps == 0xAB7D6E15743E6F8Cull) result.add(S::Vertex,1,L::ForwardColumns,269); break;
+    case 0x97FDA0D073F21306ull: if (ps == 0x3F71C89CA34DF25Bull) result.add(S::Vertex,1,L::ForwardColumns,269); break;
+    case 0x319EF4363FD82C16ull: if (ps == 0xB2DE0A41A4C2B4F5ull) result.add(S::Vertex,1,L::ForwardColumns,269); break;
     case 0x683FD259D160428Aull: if (ps == 0x0A80DFD89B15A05Bull) result.add(S::Vertex,0,L::ForwardDp4,4); break;
     case 0xB0F72470A44A40D8ull: if (ps == 0x6F3252AB8579C1E3ull) result.add(S::Vertex,0,L::ForwardDp4,4); break;
     // B403 is also used by an inert VS; this skinned VS still projects.
     case 0x96E5335E27592314ull: if (ps == 0xB403F48CB35D9739ull) result.add(S::Vertex,0,L::ForwardDp4,4); break;
-    case 0xF7B16C89F0D913D5ull: if (ps == 0xE41F460D0349AF68ull) result.add(S::Vertex,1,L::ForwardColumns,270); break;
+    case 0xF7B16C89F0D913D5ull: if (ps == 0xE41F460D0349AF68ull) result.add(S::Vertex,1,L::ForwardColumns,269); break;
     case 0xB121A79E457669E8ull: if (ps == 0x777BF099CBAA7C50ull) result.add(S::Vertex,2,L::ForwardDp4,10); break;
     case 0xA7339D1F8A5AC0D0ull: if (ps == 0xD3891373E13BAD40ull) result.add(S::Vertex,2,L::ForwardDp4,10); break;
-    case 0x8C40A543ABE88D40ull: if (ps == 0) result.add(S::Vertex,1,L::ForwardColumns,270); break;
+    case 0x8C40A543ABE88D40ull: if (ps == 0) result.add(S::Vertex,1,L::ForwardColumns,269); break;
     case 0x789A1FF276CBA64Eull:
-        if (ps == 0x3154942271AD5810ull || ps == 0xFD32C5433BD4C015ull) result.add(S::Vertex,1,L::ForwardColumns,270); break;
-    case 0xF824C9CD27C313C0ull: if (ps == 0xB11CD77D729C2AEEull) result.add(S::Vertex,1,L::ForwardColumns,270); break;
-    case 0x98C38D157B844847ull: if (ps == 0xFA7411BF7E4C4088ull) result.add(S::Vertex,1,L::ForwardColumns,270); break;
+        if (ps == 0x3154942271AD5810ull || ps == 0xFD32C5433BD4C015ull) result.add(S::Vertex,1,L::ForwardColumns,269); break;
+    case 0xF824C9CD27C313C0ull: if (ps == 0xB11CD77D729C2AEEull) result.add(S::Vertex,1,L::ForwardColumns,269); break;
+    case 0x98C38D157B844847ull: if (ps == 0xFA7411BF7E4C4088ull) result.add(S::Vertex,1,L::ForwardColumns,269); break;
     // Fullscreen geometry, but its ray is x*row41 + y*row42 + row43 +
     // row44 before view rotation. Compensate row44.xyz; preserve unused W.
     case 0x7835A7781B08D616ull: if (ps == 0xA06033D8A3015744ull) result.add(S::Vertex,2,L::InverseScreenRay,41); break;
     case 0xA1B7CFCD0BE7493Eull: if (ps == 0x992DE24C01E04A27ull) result.add(S::Vertex,2,L::ForwardDp4,10); break;
-    case 0xE2DA11C67C3A1DE1ull: if (ps == 0x97078BEF0BABB4E8ull) result.add(S::Vertex,1,L::ForwardColumns,270); break;
+    case 0xE2DA11C67C3A1DE1ull: if (ps == 0x97078BEF0BABB4E8ull) result.add(S::Vertex,1,L::ForwardColumns,269); break;
     case 0x545C1F5A01ECFA42ull: if (ps == 0x7ECF7C83FD5AD373ull) result.add(S::Vertex,0,L::ForwardDp4,4); break;
     default: break;
     }
@@ -306,22 +306,22 @@ inline FlatProjectionRecipes flatProjectionDrawRecipes(uint64_t vs, uint64_t ps)
     // never its x or y or the target size, plus cb1[61].z, cb1[90].y, cb2[0..1] and t0 at fixed texels: colour only, no depth
     // output, so a layer of another size takes it as VR's does.
     if (result.count == 0) switch (vs) {
-    case 0x922068CF3AB866A7ull: if (ps == 0x6EEF165A350DA30Full) result.add(S::Vertex,1,L::ForwardColumns,270); break;
+    case 0x922068CF3AB866A7ull: if (ps == 0x6EEF165A350DA30Full) result.add(S::Vertex,1,L::ForwardColumns,269); break;
     case 0x72A645B0F8726E57ull:
-        if (ps == 0xCB7AF179DF4E6A60ull || ps == 0xDBF1725726018F52ull) result.add(S::Vertex,1,L::ForwardColumns,270); break;
-    case 0xB4B0617F15AC05C7ull: if (ps == 0xB72DAB5653AB1636ull) result.add(S::Vertex,1,L::ForwardColumns,270); break;
+        if (ps == 0xCB7AF179DF4E6A60ull || ps == 0xDBF1725726018F52ull) result.add(S::Vertex,1,L::ForwardColumns,269); break;
+    case 0xB4B0617F15AC05C7ull: if (ps == 0xB72DAB5653AB1636ull) result.add(S::Vertex,1,L::ForwardColumns,269); break;
     case 0xA47A3315FFF5E2E4ull:
         if (ps == 0xC67370DE72E4422Cull || ps == 0x869FFF43E875906Eull) result.add(S::Vertex,0,L::ForwardDp4,4); break;
     case 0x53B07FFDC5F0794Dull:
         // The decal projective-depth family, exactly as 0A298DE7/D8FCE3CE:
         // the PS divides an exported view-position varying for the depth UV,
         // so the VS projection and the depth pass stay aligned.
-        if (ps == 0xEC3AF8F78AC926EFull) result.add(S::Vertex,1,L::ForwardColumns,270); break;
-    case 0xC57D51F9B5CAC21Full: if (ps == 0) result.add(S::Vertex,1,L::ForwardColumns,270); break;
+        if (ps == 0xEC3AF8F78AC926EFull) result.add(S::Vertex,1,L::ForwardColumns,269); break;
+    case 0xC57D51F9B5CAC21Full: if (ps == 0) result.add(S::Vertex,1,L::ForwardColumns,269); break;
     // F167 consumes only material varyings and static lighting/orientation
     // rows; it has no SV_Position, phased forward rows or inverse camera.
     // The same audited vertex suffix remains B1[270..273] forward columns.
-    case 0xE409CC47AB266661ull: if (ps == 0x88D0953403630544ull || ps == 0x812B39C4590E5C01ull) result.add(S::Vertex,1,L::ForwardColumns,270); break;
+    case 0xE409CC47AB266661ull: if (ps == 0x88D0953403630544ull || ps == 0x812B39C4590E5C01ull) result.add(S::Vertex,1,L::ForwardColumns,269); break;
     default: break;
     }
     // Epic 20260925_122208 on-foot hangar/concourse (d0898e1b flight). A/B
@@ -331,12 +331,12 @@ inline FlatProjectionRecipes flatProjectionDrawRecipes(uint64_t vs, uint64_t ps)
     // projection is the last step on the world position. D's VS is the
     // multi-UV hull family with a new companion; its PS samples by vertex UV.
     if (result.count == 0) switch (vs) {
-    case 0x0A298DE7DF833A46ull: if (ps == 0x6FD4C38BA927C8C7ull) result.add(S::Vertex,1,L::ForwardColumns,270); break;
-    case 0x3217EC31A43D73ACull: if (ps == 0x3E405053C3FF29DDull) result.add(S::Vertex,1,L::ForwardColumns,270); break;
+    case 0x0A298DE7DF833A46ull: if (ps == 0x6FD4C38BA927C8C7ull) result.add(S::Vertex,1,L::ForwardColumns,269); break;
+    case 0x3217EC31A43D73ACull: if (ps == 0x3E405053C3FF29DDull) result.add(S::Vertex,1,L::ForwardColumns,269); break;
     case 0xD25C297596B6A0D6ull: if (ps == 0x33758387B70944A1ull) result.add(S::Vertex,0,L::ForwardDp4,4); break;
     case 0xA89938EF767C26BEull:
         if (ps == 0xA67821C901672FE2ull || ps == 0x235567BE2840B3EDull ||
-            ps == 0x818212B5F404C002ull) result.add(S::Vertex,1,L::ForwardColumns,270); break;
+            ps == 0x818212B5F404C002ull) result.add(S::Vertex,1,L::ForwardColumns,269); break;
     default: break;
     }
     // Epic 20260925_173622/193443 main-menu hangar under the EDHM chain
@@ -348,9 +348,9 @@ inline FlatProjectionRecipes flatProjectionDrawRecipes(uint64_t vs, uint64_t ps)
     // varying formed from CB2[2..4], not the patched CB2[10..13]. The EDHM
     // delta adds its t120 lookup table and scalar config reads only.
     if (result.count == 0) switch (vs) {
-    case 0xB2652AC486875E77ull: if (ps == 0xCAD1F585EDDC5641ull) result.add(S::Vertex,1,L::ForwardColumns,270); break;
-    case 0x2778CA603B194DB9ull: if (ps == 0xAC7319C2ADC03F66ull) result.add(S::Vertex,1,L::ForwardColumns,270); break;
-    case 0x7A0059C9974D8403ull: if (ps == 0xCDDFE2157F5654B8ull) result.add(S::Vertex,1,L::ForwardColumns,270); break;
+    case 0xB2652AC486875E77ull: if (ps == 0xCAD1F585EDDC5641ull) result.add(S::Vertex,1,L::ForwardColumns,269); break;
+    case 0x2778CA603B194DB9ull: if (ps == 0xAC7319C2ADC03F66ull) result.add(S::Vertex,1,L::ForwardColumns,269); break;
+    case 0x7A0059C9974D8403ull: if (ps == 0xCDDFE2157F5654B8ull) result.add(S::Vertex,1,L::ForwardColumns,269); break;
     case 0x0357BBB2DEE43C1Full: if (ps == 0xBE02244365AD810Cull) result.add(S::Vertex,2,L::ForwardDp4,10); break;
     default: break;
     }
@@ -363,8 +363,8 @@ inline FlatProjectionRecipes flatProjectionDrawRecipes(uint64_t vs, uint64_t ps)
     // projective divides are LIGHT-space gobo projections (cb1[165..172]),
     // not camera rows.
     if (result.count == 0) switch (vs) {
-    case 0x546345D9FD8EFEC5ull: if (ps == 0xAFED1D4B087E18A9ull) result.add(S::Vertex,1,L::ForwardColumns,270); break;
-    case 0x4F5EDD992B016C8Dull: if (ps == 0x3B0B38CD96F53BC1ull) result.add(S::Vertex,1,L::ForwardColumns,270); break;
+    case 0x546345D9FD8EFEC5ull: if (ps == 0xAFED1D4B087E18A9ull) result.add(S::Vertex,1,L::ForwardColumns,269); break;
+    case 0x4F5EDD992B016C8Dull: if (ps == 0x3B0B38CD96F53BC1ull) result.add(S::Vertex,1,L::ForwardColumns,269); break;
     case 0x24DE25E496342EB8ull: if (ps == 0x3D8442D2FC1DCADDull) result.add(S::Vertex,2,L::ForwardDp4,10); break;
     case 0x0357BBB2DEE43C1Full: if (ps == 0x70E6FCA6CF692D2Aull) result.add(S::Vertex,2,L::ForwardDp4,10); break;
     default: break;
@@ -384,12 +384,12 @@ inline FlatProjectionRecipes flatProjectionDrawRecipes(uint64_t vs, uint64_t ps)
     // SV_Position remains the cb0[4..7] dp4 idiom (cb0[9..11] only orients
     // the billboard in view space, a local transform, not a clip consumer).
     if (result.count == 0) switch (vs) {
-    case 0xDB14AF2F2F33D220ull: if (ps == 0x7AA0441EE0E88667ull) result.add(S::Vertex,1,L::ForwardColumns,270); break;
-    case 0xF5096E66B0E96BB4ull: if (ps == 0x057F8E2778A5AAEDull) result.add(S::Vertex,1,L::ForwardColumns,270); break;
-    case 0x2046C2F60892FFB1ull: if (ps == 0x1AE6AB9A94C0456Eull) result.add(S::Vertex,1,L::ForwardColumns,270); break;
-    case 0x4F35E78BB85BEEF8ull: if (ps == 0x988711D4745DC5C7ull) result.add(S::Vertex,1,L::ForwardColumns,270); break;
+    case 0xDB14AF2F2F33D220ull: if (ps == 0x7AA0441EE0E88667ull) result.add(S::Vertex,1,L::ForwardColumns,269); break;
+    case 0xF5096E66B0E96BB4ull: if (ps == 0x057F8E2778A5AAEDull) result.add(S::Vertex,1,L::ForwardColumns,269); break;
+    case 0x2046C2F60892FFB1ull: if (ps == 0x1AE6AB9A94C0456Eull) result.add(S::Vertex,1,L::ForwardColumns,269); break;
+    case 0x4F35E78BB85BEEF8ull: if (ps == 0x988711D4745DC5C7ull) result.add(S::Vertex,1,L::ForwardColumns,269); break;
     case 0x8F0406C30FE7F2DCull:
-        if (ps == 0xA8570CC2875ECC7Cull || ps == 0xA8A8C196617726EAull) result.add(S::Vertex,1,L::ForwardColumns,270); break;
+        if (ps == 0xA8570CC2875ECC7Cull || ps == 0xA8A8C196617726EAull) result.add(S::Vertex,1,L::ForwardColumns,269); break;
     case 0x7F894EB5B6BA82A1ull: if (ps == 0x095030F27D2C362Aull) result.add(S::Vertex,0,L::ForwardDp4,4); break;
     case 0x9A80F437CC6C9D3Cull: if (ps == 0x16F88966C091FC55ull) result.add(S::Vertex,0,L::ForwardDp4,4); break;
     case 0xB7790CBFC6554097ull: if (ps == 0xB1CA8D8EEF7C886Dull) result.add(S::Vertex,0,L::ForwardDp4,4); break;

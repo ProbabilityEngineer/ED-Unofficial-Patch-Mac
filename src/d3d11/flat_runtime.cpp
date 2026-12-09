@@ -2213,8 +2213,8 @@ constexpr LocalRows kLocalRowsA[] = {
 };
 constexpr LocalRows kLocalRowsB[] = {
     {false,0,4,8,"vs-b0-local-clip"},
-    {false,1,125,1,"vs-b1-local-origin"}, {false,1,275,1,"vs-b1-scene-origin"},
-    {false,1,277,3,"vs-b1-camera-axes"}, {false,2,0,2,"vs-b2-local-scale"},
+    {false,1,125,1,"vs-b1-local-origin"}, {false,1,274,1,"vs-b1-scene-origin"},
+    {false,1,276,3,"vs-b1-camera-axes"}, {false,2,0,2,"vs-b2-local-scale"},
     {true,1,90,1,"ps-b1-exposure"}, {true,1,126,1,"ps-b1-depth-scale"},
     {true,1,210,1,"ps-b1-viewport-scale"}, {true,2,0,3,"ps-b2-material-scale"}
 };
@@ -2263,7 +2263,7 @@ uint32_t captureCameraConflict(State& s, const FlatRuntimeDraw& draw) {
             attempt,names[i],present?"present":"unavailable",present?hex:"unavailable");
     }
     bool complete=actualMatches && namedPresent && s.projection && s.projectionContext;
-    const UINT slots[]={0,1},rows[]={4,270},counts[]={4,6};
+    const UINT slots[]={0,1},rows[]={4,269},counts[]={4,6};
     for(uint32_t i=0;i<2;++i){
         Ptr<ID3D11Buffer> buffer;UINT first=0,count=0;
         if(s.projectionContext)s.projectionContext->VSGetConstantBuffers1(slots[i],1,&buffer,&first,&count);
@@ -3037,7 +3037,7 @@ void recordProjectionReference(State& s, State::AuditOutcome& outcome,
     FlatProjectionOwnershipInput input{};
     uint32_t bytes=0;
     if(request.stage==FlatProjectionStage::Vertex && request.slot==1 &&
-       patch.byteOffset==270u*16u && patch.layout==FlatProjectionPatchLayout::ForwardColumns) {
+       patch.byteOffset==269u*16u && patch.layout==FlatProjectionPatchLayout::ForwardColumns) {
         input.layout=FlatProjectionOwnershipLayout::CanonicalVsB1;bytes=kFlatCameraBytes;
     } else if(request.stage==FlatProjectionStage::Vertex && patch.layout==FlatProjectionPatchLayout::ForwardDp4) {
         input.layout=FlatProjectionOwnershipLayout::ForwardDp4;bytes=64;

@@ -203,7 +203,7 @@ public:
     static constexpr uint32_t kFileVersion = 2;        // 2: register window + const_first_float
     static constexpr uint32_t kConstFirstRegister = 256;   // VS b1 float4 registers from here...
     static constexpr uint32_t kConstEndRegister = 336;     // ...to here, clamped to the buffer...
-    static constexpr uint32_t kConstNeedRegister = 276;    // ...which must reach register 275
+    static constexpr uint32_t kConstNeedRegister = 275;    // ...which must reach register 275
     static constexpr uint32_t kConstFirstByte = kConstFirstRegister * 16;
     static constexpr uint32_t kConstFirstFloat = kConstFirstByte / 4;   // the header's const_first_float
     static constexpr uint32_t kConstMaxBytes = (kConstEndRegister - kConstFirstRegister) * 16;

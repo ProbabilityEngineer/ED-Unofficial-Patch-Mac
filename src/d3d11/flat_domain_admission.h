@@ -155,7 +155,7 @@ inline bool flatDomainInertNoWrite(const FlatDomainShaderProof& proof,const Flat
 struct FlatDomainPhasePublication {
     uint64_t epoch=0;uint32_t generation=0;bool valid=false;
     static bool canonical(const FlatDomainShaderProof& p) {
-        return p.projection && p.projectionSlot==1 && p.projectionRow==270 &&
+        return p.projection && p.projectionSlot==1 && p.projectionRow==269 &&
             p.projectionLayout==FlatProjectionPatchLayout::ForwardColumns;
     }
     void checked(const FlatDomainShaderProof& p,uint32_t binding,uint64_t publication) {
@@ -363,7 +363,7 @@ public:
             if(found) {
                 const size_t used=std::strlen(out);
                 if(used<size)std::snprintf(out+used,size-used,"; first differing float row=%u col=%u witness=%.9g selected=%.9g",
-                    270+row,col,w.camera[row][col],camera[row][col]);
+                    269+row,col,w.camera[row][col],camera[row][col]);
             }
             return true;
         }

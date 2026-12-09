@@ -83,16 +83,16 @@ inline constexpr uint32_t kProgramType = 0x00010050;  // the SHEX chunk's first 
 // mul [precise(xy)] r0.xy, r0.xyxx, v1.wwww
 inline constexpr uint32_t kLead[] = {0x07180038, 0x00100032, 0, 0x00100046, 0, 0x00101ff6, 1};
 // mul [precise(zw)] r0.zw, cb1[331].zzzw, l(0.000000, 0.000000, 2.000000, 2.000000)
-inline constexpr uint32_t kTarget[] = {0x0b600038, 0x001000c2, 0,          0x00208ea6, 1,         332,
+inline constexpr uint32_t kTarget[] = {0x0b600038, 0x001000c2, 0,          0x00208ea6, 1,         331,
                                        0x00004002, 0,          0,          0x40000000, 0x40000000};
 // mul [precise(zw)] r0.zw, r2.wwww, r0.zzzw ; mul [precise(xy)] r0.xy, r0.zwzz, r0.xyxx
 inline constexpr uint32_t kFollow[] = {0x07600038, 0x001000c2, 0, 0x00100ff6, 2, 0x00100ea6, 0,
                                        0x07180038, 0x00100032, 0, 0x00100ae6, 0, 0x00100046, 0};
 // dcl_constantbuffer CB1[332], immediateIndexed (what must be the one declaration) and the one added after it
-inline constexpr uint32_t kCb1Declaration[] = {0x04000059, 0x00208e46, 1, 333};
+inline constexpr uint32_t kCb1Declaration[] = {0x04000059, 0x00208e46, 1, 332};
 inline constexpr uint32_t kCb13Declaration[] = {0x04000059, 0x00208e46, kSlot, 1};
 // mul [precise(zw)] r0.zw, cb1[331].zzzw, cb13[0].xxxx
-inline constexpr uint32_t kReplacement[] = {0x09600038, 0x001000c2, 0, 0x00208ea6, 1, 332, 0x00208006, kSlot, 0};
+inline constexpr uint32_t kReplacement[] = {0x09600038, 0x001000c2, 0, 0x00208ea6, 1, 331, 0x00208006, kSlot, 0};
 
 inline uint64_t hashOf(const void* data, size_t n) {
     const auto* p = static_cast<const BYTE*>(data);

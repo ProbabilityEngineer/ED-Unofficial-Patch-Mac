@@ -132,7 +132,7 @@ inline RadarAnchorMode radarAnchorModeOf(const char* text) {
 }
 // Signature H's geometry shader reads the draw's vertex constants at GS slot 1: the draw's own VS slot 1, rows 277 to 279 the camera's right, up and forward in world axes.
 inline constexpr uint32_t kGameCbSlot = 1;
-inline constexpr uint32_t kSceneRightRow = 277, kSceneUpRow = 278, kSceneForwardRow = 279, kSceneRows = 280;
+inline constexpr uint32_t kSceneRightRow = 276, kSceneUpRow = 277, kSceneForwardRow = 278, kSceneRows = 279;
 inline constexpr uint32_t kSceneSignature = 7;   // kSignatures[7] = 5559BD94, the Scorpion's hologram
 
 // ---- Part 1: when, and which way ------------------------------------------------------------------------------------------------------------------------------

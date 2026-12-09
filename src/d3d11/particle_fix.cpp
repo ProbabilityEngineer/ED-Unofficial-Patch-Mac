@@ -173,7 +173,7 @@ const char* variantLabel(int v) {
 // 1112..1119 -- and the neighbours are logged with them because "which
 // register is the up" is exactly what this exists to measure rather than
 // assume.
-constexpr uint32_t kFirstReg = 276;
+constexpr uint32_t kFirstReg = 275;
 constexpr uint32_t kRegs = 4;
 
 // The fix. steady replaces the basis's up vector with WORLD UP for the
@@ -364,10 +364,10 @@ void solveCamera() {
     g_camOk = false;
     if (!g_cur || !g_cur->valid || g_cur->size < 274 * 16) return;
     const float* f = reinterpret_cast<const float*>(g_cur->bytes);
-    const float* c0 = f + 270 * 4;   // the x contribution
-    const float* c1 = f + 271 * 4;   // y
-    const float* c2 = f + 272 * 4;   // z
-    const float* t  = f + 273 * 4;   // translation
+    const float* c0 = f + 269 * 4;   // the x contribution
+    const float* c1 = f + 270 * 4;   // y
+    const float* c2 = f + 271 * 4;   // z
+    const float* t  = f + 272 * 4;   // translation
     // Rows of the 3x3, one per clip component that the camera kills.
     const float a[3][3] = {{c0[0], c1[0], c2[0]},
                            {c0[1], c1[1], c2[1]},
@@ -400,8 +400,8 @@ FaultBudget g_subBudget("particle.substitute", 5);
 bool shapeOk(const float* f, uint32_t floats) {
     if (floats < 274 * 4) return false;
     if (floats < (kFirstReg + kRegs) * 4) return false;
-    const float* up = f + 278 * 4;
-    const float* fwd = f + 279 * 4;
+    const float* up = f + 277 * 4;
+    const float* fwd = f + 278 * 4;
     const float lu = sqrtf(up[0] * up[0] + up[1] * up[1] + up[2] * up[2]);
     const float lf = sqrtf(fwd[0] * fwd[0] + fwd[1] * fwd[1] + fwd[2] * fwd[2]);
     if (lu < 0.9f || lu > 1.1f) return false;

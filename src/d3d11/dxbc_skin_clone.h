@@ -259,7 +259,7 @@ inline Plan analyse(const std::vector<uint32_t>& t) {
         const size_t cb = in.operand[2];
         if (typeOf(t[cb]) != kTypeCb || in.operandLen[2] != 3 || t[cb + 1] != 1) continue;
         const uint32_t row = t[cb + 2];
-        if (row < 270 || row > 272 || consumer[row - 270] != ~size_t(0)) continue;
+        if (row < 269 || row > 271 || consumer[row - 269] != ~size_t(0)) continue;
         const size_t src = in.operand[1];
         if (typeOf(t[src]) != kTypeTemp || ((t[src] >> 2) & 3u) != 1) throw std::runtime_error("matrix multiply source shape");
         const uint32_t sw = (t[src] >> 4) & 255u;
@@ -268,8 +268,8 @@ inline Plan analyse(const std::vector<uint32_t>& t) {
         const uint32_t r = t[indexWordAt(t, src)];
         if (reg != ~0u && r != reg) throw std::runtime_error("matrix multiplies read different registers");
         reg = r;
-        plan.comp[row - 270] = c;
-        consumer[row - 270] = i;
+        plan.comp[row - 269] = c;
+        consumer[row - 269] = i;
     }
     if (reg == ~0u || consumer[0] == ~size_t(0) || consumer[1] == ~size_t(0) || consumer[2] == ~size_t(0))
         throw std::runtime_error("matrix multiplies not found");

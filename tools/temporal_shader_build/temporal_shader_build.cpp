@@ -360,11 +360,11 @@ static std::vector<LegacyContract> initialLegacyContracts() {
     return {
         {"UI resolve","main","cs_5_0",nullptr,0x49E58C9F931CD699ull},   // re-pinned 2026-10-14: the corona hold's centre-texel early-out (docs\edvr-gpu-trims-2026-10-14.md)
         {"UI source edits","main","cs_5_0",nullptr,0xF9D4871EB8DD272Cull},
-        {"holo motion","main","cs_5_0",nullptr,0x4304863E8780F02Eull},
-        {"night_vision","main","ps_5_0",night00,0xA810FC6C0DE1C1B7ull},
-        {"night_vision","main","ps_5_0",night10,0xA810FC6C0DE1C1B7ull},
-        {"night_vision","main","ps_5_0",night01,0xA810FC6C0DE1C1B7ull},
-        {"night_vision","main","ps_5_0",night11,0xA810FC6C0DE1C1B7ull},
+        {"holo motion","main","cs_5_0",nullptr,0xEAA10D60D05BC86Bull},   // re-pinned 2026-12-09: game build 337337 removed a b1 row; its camera rows moved down one
+        {"night_vision","main","ps_5_0",night00,0x05D92B1568E99488ull},   // re-pinned 2026-12-09: game build 337337 removed a b1 row; the rows it reads moved down one
+        {"night_vision","main","ps_5_0",night10,0x05D92B1568E99488ull},   // re-pinned 2026-12-09: game build 337337 removed a b1 row; the rows it reads moved down one
+        {"night_vision","main","ps_5_0",night01,0x05D92B1568E99488ull},   // re-pinned 2026-12-09: game build 337337 removed a b1 row; the rows it reads moved down one
+        {"night_vision","main","ps_5_0",night11,0x05D92B1568E99488ull},   // re-pinned 2026-12-09: game build 337337 removed a b1 row; the rows it reads moved down one
     };
 }
 

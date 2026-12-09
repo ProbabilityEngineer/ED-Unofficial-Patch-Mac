@@ -90,11 +90,11 @@ inline constexpr Recipe kRecipes[]={
       0x8900002d,0x800000c2,0x00155543,0x00100012,1,0x00100e46,1,0x00107e46,1},17,
      0x00100046,2,"one SV_Position ftoi","exact t1 load"},
     // mul r0.zw, v2.xxxy, cb1[331].zzzw  then  sample_indexable r1.xyz, r0.zwzz, t0.xyzw, s1
-    {{0x08000038,0x001000c2,0,0x00101406,2,0x00208ea6,1,332},8,
+    {{0x08000038,0x001000c2,0,0x00101406,2,0x00208ea6,1,331},8,
      {0x8b000045,0x800000c2,0x00155543,0x00100072,1,0x00100ae6,0,0x00107e46,0,0x00106000,1},11,
      0x00100406,2,"one SV_Position mul","exact t0 lookup"},
     // mul r0.xy, v1.xyxx, cb1[331].zwzz  then  mad r0.xy, r0.xyxx, l(2,2,0,0), l(-1,-1,0,0)  (to NDC, then the panel's rectangle)
-    {{0x08000038,0x00100032,0,0x00101046,1,0x00208ae6,1,332},8,
+    {{0x08000038,0x00100032,0,0x00101046,1,0x00208ae6,1,331},8,
      {0x0f000032,0x00100032,0,0x00100046,0,0x00004002,0x40000000,0x40000000,0,0,
       0x00004002,0xbf800000,0xbf800000,0,0},15,
      0x00100046,1,"one SV_Position mul","exact NDC mad"},

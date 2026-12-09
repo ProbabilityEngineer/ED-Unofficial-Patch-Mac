@@ -441,7 +441,7 @@ constexpr uint64_t kHazeRibbonVs = 0xB12F7A618E1BDE98ull, kHazeRibbonPs = 0x42AC
 // Its second pass, the same vertex shader with ps 87EF79B19297B8C4, draws a fine layer over it (crazing, grey against the tinted dust until
 // it was tinted too): found the same way, hidden together with the volume and then by its PS b1 row 293 made red.
 constexpr uint64_t kHazeFieldVs = 0x4AEC439CEC7FFDCEull, kHazeFieldPs = 0x94106BE6A6ADBF21ull, kHazeFieldLayerPs = 0x87EF79B19297B8C4ull;
-constexpr unsigned kHazeRow = 293;
+constexpr unsigned kHazeRow = 292;
 bool g_inFlight = false;
 uint64_t g_hazeBound = 0, g_hazeSkipped = 0, g_hazeRefused = 0;
 ComPtr<ID3D11Buffer> g_hazeB1, g_hazeCopy;          // the game's b1 (watched), and the copy bound for the dust

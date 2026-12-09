@@ -429,7 +429,7 @@ void flatComputeFinish(uint64_t present,const FlatMonoFrame& mono) {
     if(mono.selected()){
         Log::get().note("flat compute camera sample=%u frame=%llu b1=%p hash=%016llX near=%.9g render=%ux%u output=%ux%u source-q=%u..%u HDR-q=%u..%u tone=%u copy=%u later-output=%u",
             s->id,static_cast<unsigned long long>(present),mono.sceneConstants,static_cast<unsigned long long>(mono.cameraHash),mono.nearPlane,mono.renderWidth,mono.renderHeight,mono.outputWidth,mono.outputHeight,mono.sourceFirst,mono.sourceLast,mono.hdrFirst,mono.hdrLast,mono.toneSequence,mono.copySequence,mono.firstLaterOutput);
-        printRows(*s,0,"selected-VSb1",270,reinterpret_cast<const uint8_t*>(mono.camera),6);
+        printRows(*s,0,"selected-VSb1",269,reinterpret_cast<const uint8_t*>(mono.camera),6);
     }
     for(uint32_t i=0;i<s->used;++i){const auto& r=s->records[i];
         Log::get().note("flat compute dispatch sample=%u frame=%llu record=%u CS=%016llX q=%u groups=%u,%u,%u indirect-buffer=%p offset=%u dimensions=%s",s->id,static_cast<unsigned long long>(present),i,static_cast<unsigned long long>(r.shader),r.sequence,r.xyz[0],r.xyz[1],r.xyz[2],r.arguments,r.argumentOffset,r.arguments?"GPU-arguments-unread":"direct");
@@ -615,8 +615,8 @@ void flatComputeDraw(ID3D11DeviceContext* ctx,uint64_t epoch,uint32_t sequence,u
     const uint32_t drawIndex=role*4+s->drawsByRole[role]++;++s->draws;
     auto& d=s->graphics[drawIndex];d.vs=vs;d.ps=ps;d.sequence=sequence;d.depth=depth;d.color=color;d.pixel=role==0;
     ComPtr<ID3D11Buffer> cb;ID3D11ShaderResourceView* views[3]{};
-    if(d.pixel){ctx->PSGetConstantBuffers(1,1,&cb);ctx->PSGetShaderResources(0,3,views);d.rowIndex[0]=227;d.rowIndex[1]=228;d.rowIndex[2]=253;}
-    else{ctx->VSGetConstantBuffers(1,1,&cb);ctx->VSGetShaderResources(0,1,views);d.rowIndex[0]=281;d.rowIndex[1]=332;}
+    if(d.pixel){ctx->PSGetConstantBuffers(1,1,&cb);ctx->PSGetShaderResources(0,3,views);d.rowIndex[0]=226;d.rowIndex[1]=227;d.rowIndex[2]=252;}
+    else{ctx->VSGetConstantBuffers(1,1,&cb);ctx->VSGetShaderResources(0,1,views);d.rowIndex[0]=280;d.rowIndex[1]=331;}
     d.constants=cb.Get();if(cb){D3D11_BUFFER_DESC desc{};cb->GetDesc(&desc);d.width=desc.ByteWidth;for(uint32_t i=0;i<(d.pixel?3u:2u);++i)if(flatTemporalCopyConstants(cb.Get(),d.rowIndex[i]*16,16,d.rows[i],d.width,d.writeEpoch[i],d.writeSequence[i]))d.valid|=1u<<i;}
     const uint32_t allRows=d.pixel?7u:3u;
     if(cb&&d.valid!=allRows&&flatComputeClaimCbFallback(s->cbFallback,8+role)){

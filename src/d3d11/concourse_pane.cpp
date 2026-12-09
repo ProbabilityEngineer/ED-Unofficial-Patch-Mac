@@ -195,7 +195,7 @@ constexpr UINT kBdUavCount = 2;
 constexpr UINT kBdSceneSlot = 8;     // t8 t9 t10: the capture shader's scene colour, scene depth and origin; the display shader's colour cube, distance cube and origin
 constexpr UINT kBdSrvCount = 3;
 constexpr UINT kBdSamplerSlot = 7;   // s7 of the display shader
-constexpr UINT kBdCb1Row = 275;      // the camera's row of the glass shaders' constant buffer 1 (INFERRED: the vertex shader subtracts cb1[274], the pixel shader rotates v2 without it)
+constexpr UINT kBdCb1Row = 274;      // the camera's row of the glass shaders' constant buffer 1 (INFERRED: the vertex shader subtracts cb1[274], the pixel shader rotates v2 without it)
 std::atomic<bool> g_bdArmed{false};                 // a capture frame is open: pane draws copy the scene and issue capture passes
 std::atomic<uint32_t> g_bdSceneFrame{0xFFFFFFFFu};  // the frame whose first pane draw tried the scene copy
 std::atomic<uint32_t> g_bdSceneOkFrame{0xFFFFFFFFu};   // the frame whose scene, depth and origin copies were all taken
@@ -3848,7 +3848,7 @@ namespace {
 namespace cv = edvr::concourse_vr;
 constexpr uint32_t kVrSlots = 8;          // frames whose counts and rows are on their way back
 constexpr UINT kVrRows = 10;              // b1 rows 270..279
-constexpr UINT kVrRowFirst = 270;
+constexpr UINT kVrRowFirst = 269;
 constexpr uint32_t kVrOutCap = 32;
 constexpr uint32_t kVrCountWords = 32;                    // TEMPORARY (H58-H61 instrument, Flight 53): words an eye's counts take (the shader's comment lists them)
 constexpr uint32_t kVrCountBytes = 2u * kVrCountWords * 4u;

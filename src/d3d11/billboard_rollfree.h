@@ -35,7 +35,7 @@ namespace edvr {
 namespace rollfree {
 
 constexpr uint32_t kBlockBytes = 5376;
-constexpr uint32_t kPatchRow = 277;
+constexpr uint32_t kPatchRow = 276;
 constexpr uint32_t kPatchOffset = kPatchRow * 16;   // rows 277 and 278
 constexpr uint32_t kPatchBytes = 32;
 constexpr uint32_t kMaxBlocks = 4;
@@ -240,7 +240,7 @@ private:
         }
         const float* rows = reinterpret_cast<const float*>(b.shadow.bytes);
         float out[8];
-        b.basisOk = basis(rows + 277 * 4, rows + 278 * 4, rows + 279 * 4, out);
+        b.basisOk = basis(rows + 276 * 4, rows + 277 * 4, rows + 278 * 4, out);
         b.copiedSeq = b.writeSeq;
         if (!b.basisOk) return true;   // nothing to rebind; the copy is not needed this write
         ++counters.copies;
