@@ -196,7 +196,10 @@ cbuffer edvrHdrNits : register(b13) { float4 edvrNits; float4 edvrRelease; };
 // The scene-light measurement (advanced.hdr_scene_log, 2026-12-02): bound beside the tone target only while it is on (live flag 64).
 // [0] the brightest channel seen, x mid grey, as float bits (positive floats order as uints); [1..6] pixels above 10, 30, 100,
 // 300, 1000 and 3000 x mid grey. Only pixels above 10 x mid grey touch it.
-RWByteAddressBuffer edvrSceneMax : register(u1);   // raw: a plain Metal buffer under DXMT, null-safe when unbound
+RWStructuredBuffer<uint> edvrSceneMax : register(u1);   // a plain Metal buffer under DXMT, null-safe when unbound. Not
+// RWByteAddressBuffer: Wine's HLSL compiler (vkd3d-shader) has no Interlocked* methods on it (E5005), and since Elite build 337337
+// took its own d3dcompiler_47.dll out of the game folder, Wine's is the compiler these shaders meet. The intrinsics on an element
+// compile on both.
 #endif
 
 // --- Working-oracle values from ED_RENO's installed ReShade preset ---
@@ -406,13 +409,13 @@ float4 m(float3 v0 : TEXCOORD1) : SV_Target {
         const float hot = max(max(sceneLin.r, sceneLin.g), sceneLin.b) / INFLECTION_X;   // x mid grey
         if (hot > 10.0) {
             uint prev;
-            edvrSceneMax.InterlockedMax(0, asuint(hot), prev);
-            edvrSceneMax.InterlockedAdd(4, 1u, prev);
-            if (hot > 30.0) edvrSceneMax.InterlockedAdd(8, 1u, prev);
-            if (hot > 100.0) edvrSceneMax.InterlockedAdd(12, 1u, prev);
-            if (hot > 300.0) edvrSceneMax.InterlockedAdd(16, 1u, prev);
-            if (hot > 1000.0) edvrSceneMax.InterlockedAdd(20, 1u, prev);
-            if (hot > 3000.0) edvrSceneMax.InterlockedAdd(24, 1u, prev);
+            InterlockedMax(edvrSceneMax[0], asuint(hot), prev);
+            InterlockedAdd(edvrSceneMax[1], 1u, prev);
+            if (hot > 30.0) InterlockedAdd(edvrSceneMax[2], 1u, prev);
+            if (hot > 100.0) InterlockedAdd(edvrSceneMax[3], 1u, prev);
+            if (hot > 300.0) InterlockedAdd(edvrSceneMax[4], 1u, prev);
+            if (hot > 1000.0) InterlockedAdd(edvrSceneMax[5], 1u, prev);
+            if (hot > 3000.0) InterlockedAdd(edvrSceneMax[6], 1u, prev);
         }
     }
     const bool sceneLight = (liveFlags & 32) != 0;
