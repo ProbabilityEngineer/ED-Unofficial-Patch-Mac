@@ -128,7 +128,9 @@ A release is two zips on the GitHub release `macos-vX.Y.Z`:
 
 1. `d3d11.dll`, `release/mac/edup-flat.ini` (the defaults), the licence
    notices (`LICENSE`, `FIDELITYFX-SDK-DX11-LICENSE.txt`,
-   `DXBC-HASH-LICENSE.txt`, `MINIZ-LICENSE.txt`);
+   `DXBC-HASH-LICENSE.txt`, `MINIZ-LICENSE.txt`, and `SMAA-LICENSE.txt` from
+   `src/d3d11/smaa/LICENSE.txt`: the map anti-aliasing compiles SMAA in;
+   upstream's packaging and releases up to v0.23.4 left it out);
 2. `dxmt-<version>.zip`: the DXMT build's `aarch64-*` and `x86_64-*` folders,
    with DXMT's licence and the source commit. Package the stripped files
    that `meson install` writes (`build/<name>-install-<arch>`, `strip = true`),
