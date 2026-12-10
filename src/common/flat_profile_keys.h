@@ -67,7 +67,7 @@ inline bool flatProfileReadsKey(const char* key) {
         std::strcmp(key, "fix.character_motion") == 0 ||
         // The hidden cursor kept off the display's edge (input_gate.cpp inputGateMouseRecentreTick), to-do 10.
         std::strcmp(key, "fix.mouse_recentre") == 0 ||
-        // Normal-space dust appearance (vscreen.cpp): gain adds additive copies, offset copy adds one small viewport-offset copy. Live, ini only here.
+        // Normal-space dust appearance (vscreen.cpp): gain adds additive copies, offset copy adds one small viewport-offset copy. Live, F8 Visuals rows.
         // Unlisted, getFloat returns 0.0f here and the game never sees the setting.
         std::strcmp(key, "fix.normal_space_dust_gain") == 0 ||
         std::strcmp(key, "fix.normal_space_dust_offset_copy") == 0 ||
