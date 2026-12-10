@@ -50,9 +50,9 @@
 // THE SHADERS, by signature (the first family's vertex shader names it):
 //   A  vs 1989E6D3B405FDE0 + ps EAB8A1C95A13FFBE    hologram panels        TEXCOORD0 xyzw, TEXCOORD6 xyz, SV_POSITION
 //   B  vs 0465548F9DE478A3 + ps 59A23EE4E4F29063    hologram panels        TEXCOORD0 xyzw, TEXCOORD7 xy, SV_POSITION
-//   C  vs DF3503CD07F9B10C + ps 8C08EB252B0F6095                           M_TEXCOORD xy, SV_POSITION
-//   D  vs 44DDCDEBAEA137D8 + ps 141A5F60EE329B01                           RADAR_LOCALKEY_COLOUR xyzw, RADAR_LOCALKEY_POSITIONOFFSET xyzw, M_TEXCOORD x, SV_POSITION
-//   E  vs 9B34C331902DC1ED + ps 3B3433E4FEBBC37B                           RADAR_LOCALKEY_COLOUR xyzw, RADAR_LOCALKEY_POSITIONOFFSET xyz, SV_POSITION
+//   C  vs 2A6B42C61152A2B2 + ps 109EC520C264F17A                           RADAR_LOCALKEY_COLOUR xyz, M_TEXCOORD xy, SV_POSITION (334925: vs DF3503CD + ps 8C08EB25, without the colour)
+//   D  vs 363A5DBB96D238A9 + ps 1DDFB30B70E72A50                           RADAR_LOCALKEY_COLOUR xyzw, RADAR_LOCALKEY_POSITIONOFFSET xyzw, M_TEXCOORD x, SV_POSITION
+//   E  vs 8D82BA2B60F10B95 + ps 3B3433E4FEBBC37B                           RADAR_LOCALKEY_COLOUR xyzw, RADAR_LOCALKEY_POSITIONOFFSET xyz, SV_POSITION
 //   F  vs 9611A454527F7FEB + ps 1E1C49DC51C0E509                           RADAR_LOCALKEY_COLOUR xyz, RADAR_LOCALKEY_POSITIONOFFSET xy, SV_POSITION
 //   G  vs B932058F26B76691 + ps 65861AC394D51526                           RADAR_LOCALKEY_COLOUR xyz, SV_POSITION
 //   H  vs 8F0406C30FE7F2DC + ps F98A4172A82672DD or E6E29EE4A860F7BE        M_LIGHTINGPOSITION xyz, M_TEXCOORD xy, SV_POSITION (the Scorpion's hologram: the near quad of ps EA02FAC2, and the target hologram sphere)
@@ -157,6 +157,7 @@ constexpr char kSrvTurretHudGsB[] = EDVR_SRV_TURRET_GS_HEAD
     EDVR_SRV_TURRET_GS_TAIL;
 
 constexpr char kSrvTurretHudGsC[] = EDVR_SRV_TURRET_GS_HEAD
+    "    float3 c : __USER_RADAR_LOCALKEY_COLOUR;\n"
     "    float2 m : __USER_VERTEX_M_TEXCOORD;\n"
     "    float4 pos : SV_Position;"
     EDVR_SRV_TURRET_GS_TAIL;

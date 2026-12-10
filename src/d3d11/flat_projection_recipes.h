@@ -39,9 +39,9 @@ inline FlatProjectionRecipes flatProjectionDrawRecipes(uint64_t vs, uint64_t ps)
     case 0xF8FA801F2CB1E27Cull: result.add(S::Vertex,2,L::InverseClip,11); break;
     case 0x5453D19B6D362364ull:
         if (ps == 0x93834CF07473437Cull) result.add(S::Vertex,2,L::ForwardColumns,6); break;
-    case 0xA2C2D5510BF1926Dull:
-        if (ps == 0x3AD8AABF289A1D8Eull) result.add(S::Vertex,2,L::ForwardColumns,7); break;
-    case 0x9B34C331902DC1EDull:
+    case 0xBF08C0104A38A843ull:
+        if (ps == 0x58EB965B872A735Bull) result.add(S::Vertex,2,L::ForwardColumns,7); break;
+    case 0x8D82BA2B60F10B95ull:
         if (ps == 0x1DDF92CA04191F82ull) result.add(S::Vertex,2,L::ForwardColumns,8); break;
     default: break;
     }
@@ -88,8 +88,8 @@ inline FlatProjectionRecipes flatProjectionDrawRecipes(uint64_t vs, uint64_t ps)
     case 0x8289669D93A18C1Dull: if (ps == 0xC6E6E419DA9F6FADull) result.add(S::Vertex,2,L::ForwardDp4,10); break;
     case 0x963B52C73B4143ACull: if (ps == 0x50364C9D994141D5ull) result.add(S::Vertex,2,L::ForwardDp4,10); break;
     // b2[6..9] and [7..10]: clip is a scalar-weighted row sum.
-    case 0xDF3503CD07F9B10Cull:
-        if (ps == 0x8C08EB252B0F6095ull || ps == 0x76BF170A625F18E3ull ||
+    case 0x2A6B42C61152A2B2ull:   // 337337 (was DF3503CD, ps 8C08EB25): a colour output added; still cb2[6..9]. ps 109EC520 in the SRV, 476BFE07 the ship radar star icon stalk (census 2026-12-10 13:01:39)
+        if (ps == 0x109EC520C264F17Aull || ps == 0x476BFE0758D13373ull || ps == 0x76BF170A625F18E3ull ||
             ps == 0x02CC981DF36257C3ull) result.add(S::Vertex,2,L::ForwardColumns,6); break;
     case 0xB932058F26B76691ull: if (ps == 0xC35DCD932351F64Full) result.add(S::Vertex,2,L::ForwardColumns,6); break;
     case 0x9611A454527F7FEBull: if (ps == 0x17CAE5374E4920D6ull) result.add(S::Vertex,2,L::ForwardColumns,7); break;
@@ -150,9 +150,9 @@ inline FlatProjectionRecipes flatProjectionDrawRecipes(uint64_t vs, uint64_t ps)
     // EC998602 (Epic 20260927_132414, EDHM chain) is the same radar
     // local-key marker recoloured through EDHM's t120 config tree --
     // colour-only, identical cb row profile, no projection consumer.
-    case 0x24214E7C45496BE0ull:
-        if (ps == 0x0C8FCDB6A3BECCE6ull || ps == 0xEC998602427115F3ull)
-            result.add(S::Vertex,2,L::ForwardColumns,8); break;
+    case 0x1EEA0A40E001BB7Aull:   // 337337 (was 24214E7C): one cb2 row fewer before the clip matrix, now cb2[7..10]
+        if (ps == 0x49BD3C06FF10CF20ull || ps == 0xEC998602427115F3ull)
+            result.add(S::Vertex,2,L::ForwardColumns,7); break;
     case 0xA1B7CFCD0BE7493Eull: if (ps == 0x2DB678B6B558B604ull) result.add(S::Vertex,2,L::ForwardDp4,10); break;
     case 0xCE24A73943632F55ull: if (ps == 0x1F64463B15189104ull) result.add(S::Vertex,2,L::ForwardDp4,10); break;
     default: break;
@@ -396,10 +396,10 @@ inline FlatProjectionRecipes flatProjectionDrawRecipes(uint64_t vs, uint64_t ps)
     case 0x1A6EE8FA9FE4F7B6ull: if (ps == 0x62FB9466E5F672F3ull) result.add(S::Vertex,0,L::ForwardDp4,4); break;
     case 0x5453D19B6D362364ull: if (ps == 0x289C3EA6EA3EFAF9ull) result.add(S::Vertex,2,L::ForwardColumns,6); break;
     case 0xB932058F26B76691ull: if (ps == 0x0FAE3495E01DE787ull) result.add(S::Vertex,2,L::ForwardColumns,6); break;
-    case 0xDF3503CD07F9B10Cull: if (ps == 0x76BF170A625F18E3ull) result.add(S::Vertex,2,L::ForwardColumns,6); break;
+    case 0x2A6B42C61152A2B2ull: if (ps == 0x76BF170A625F18E3ull) result.add(S::Vertex,2,L::ForwardColumns,6); break;
     case 0x9611A454527F7FEBull: if (ps == 0x5270C41523EAF95Aull) result.add(S::Vertex,2,L::ForwardColumns,7); break;
-    case 0xA2C2D5510BF1926Dull: if (ps == 0x4F39912FEED610E2ull) result.add(S::Vertex,2,L::ForwardColumns,7); break;
-    case 0x9B34C331902DC1EDull: if (ps == 0x9FDA9FAB05B654BDull) result.add(S::Vertex,2,L::ForwardColumns,8); break;
+    case 0xBF08C0104A38A843ull: if (ps == 0x4F39912FEED610E2ull) result.add(S::Vertex,2,L::ForwardColumns,7); break;
+    case 0x8D82BA2B60F10B95ull: if (ps == 0x9FDA9FAB05B654BDull) result.add(S::Vertex,2,L::ForwardColumns,8); break;
     default: break;
     }
     if (ps == 0x7EAC71963E66C5FEull) result.add(S::Pixel,2,L::InverseScreenRay,1);
