@@ -35,12 +35,19 @@ std::string readFile(const std::string& path) {
 void decideCases() {
     const Awareness all[] = {Awareness::Unknown, Awareness::Unaware, Awareness::System, Awareness::PerMonitor};
     for (Awareness a : all) {
-        check(decide(false, a) == Action::NotFlat, "not the flat profile: nothing, whatever the awareness");
+        check(decide(false, true, a) == Action::NotFlat, "not the flat profile: nothing, whatever the awareness");
     }
-    check(decide(true, Awareness::System) == Action::AlreadyAware, "flat, system-aware: already aware");
-    check(decide(true, Awareness::PerMonitor) == Action::AlreadyAware, "flat, per-monitor: already aware");
-    check(decide(true, Awareness::Unaware) == Action::Set, "flat, unaware: set");
-    check(decide(true, Awareness::Unknown) == Action::Set, "flat, unknown: set (the setter reports itself)");
+    check(decide(true, true, Awareness::System) == Action::AlreadyAware, "flat, system-aware: already aware");
+    check(decide(true, true, Awareness::PerMonitor) == Action::AlreadyAware, "flat, per-monitor: already aware");
+    check(decide(true, true, Awareness::Unaware) == Action::Set, "flat, unaware: set");
+    check(decide(true, true, Awareness::Unknown) == Action::Set, "flat, unknown: set (the setter reports itself)");
+    for (Awareness a : {Awareness::Unknown, Awareness::Unaware, Awareness::System, Awareness::PerMonitor})
+        check(decide(true, false, a) == Action::Off, "flat, setting off: nothing, whatever the awareness");
+    check(decide(false, false, Awareness::Unaware) == Action::NotFlat, "not flat, setting off: not flat first");
+    check(settingOn("on") && settingOn(" ON") && settingOn("true") && settingOn("yes") && settingOn("1") &&
+              settingOn("on   # comment"), "settingOn: on, true, yes, 1, any case, comment after");
+    check(!settingOn("") && !settingOn(nullptr) && !settingOn("off") && !settingOn("0") && !settingOn("onx") &&
+              !settingOn("# on"), "settingOn: empty, off, 0, a longer word and a comment are off");
 }
 
 void mappingCases() {
@@ -53,9 +60,9 @@ void mappingCases() {
 void sourceCases(const std::string& root) {
     const std::string proxy = readFile(root + "/src/d3d11/d3d11_proxy.cpp");
     const std::string impl = readFile(root + "/src/d3d11/native_resolution.cpp");
-    const std::string observer = readFile(root + "/src/d3d11/vr_display_observer.cpp");
+    const std::string observer = readFile(root + "/src/d3d11/flat_runtime.cpp");
     check(!proxy.empty() && !impl.empty() && !observer.empty(),
-          "wiring: d3d11_proxy.cpp, native_resolution.cpp and vr_display_observer.cpp are readable");
+          "wiring: d3d11_proxy.cpp, native_resolution.cpp and flat_runtime.cpp are readable");
     if (proxy.empty() || impl.empty() || observer.empty()) return;
 
     const size_t attachAt = proxy.find("case DLL_PROCESS_ATTACH:");
@@ -74,7 +81,7 @@ void sourceCases(const std::string& root) {
     check(initBody.find("edvr::nativeResolutionStartup();") != std::string::npos,
           "wiring: initOnceCallback calls nativeResolutionStartup()");
     check(observer.find("nativeResolutionNoteWindow(") != std::string::npos,
-          "wiring: vr_display_observer.cpp logs the first frame's game window awareness");
+          "wiring: flat_runtime.cpp logs the first frame's game window awareness");
 
     check(impl.find("if (!processIsGame()) return;") != std::string::npos,
           "wiring: nativeResolutionInstallEarly gates IAT patching on processIsGame()");

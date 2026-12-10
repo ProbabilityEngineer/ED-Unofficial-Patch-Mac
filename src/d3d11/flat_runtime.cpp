@@ -1,3 +1,4 @@
+#include "native_resolution.h"   // nativeResolutionNoteWindow: the game window at its first frame
 #include "concourse_pane.h"   // TEMPORARY: the bake's frames (docs\concourse-cull-2026-11-05.md)
 #include "flat_light_payload_capture.h"
 #include "draw_census.h"   // the census's slot probe: drawCensusArmed, drawCensusNumber
@@ -335,6 +336,7 @@ struct ProducerContinuation {
     FlatReduceMemo reduceMemo{};
 };
 struct State {
+    bool dpiWindowNoted = false;   // flatRuntimePresent: the game window's DPI line, said once
     ForwardRuntime forwardLight;
     FlatDrawCapture drawCapture;
     FlatDrawPacketCapture drawPackets;
@@ -4692,6 +4694,12 @@ void flatRuntimeWeaponFootprintBeforePresent(IDXGISwapChain* swap,UINT flags) {
 void flatRuntimePresent(IDXGISwapChain* swap, uint64_t frame, HRESULT hr, UINT flags) {
     if (!runtimeFlatProfile() || !swap || (flags & DXGI_PRESENT_TEST)) return;
     auto& s = state(); if (s.thread && !owner()) return;
+    // The game window's own DPI awareness, once, at its first frame (native_resolution.h); later calls return at once.
+    if (!s.dpiWindowNoted) {
+        s.dpiWindowNoted = true;
+        DXGI_SWAP_CHAIN_DESC d{};
+        if (SUCCEEDED(swap->GetDesc(&d))) nativeResolutionNoteWindow(d.OutputWindow);
+    }
     // visual.star_glow: the setting (live), the new frame's state and the 5 s line, before any early return below -- a setting above 100 whose scope
     // never ran still prints its line, with every count zero.
     flatStarGlowFrame(frame + 1, s.frameLive);

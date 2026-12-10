@@ -651,6 +651,7 @@ python tools\compile_cache.py --prune --keep thunks.obj cl.exe %CFLAGS% %NGXFLAG
     "src\d3d11\depth_probe.cpp" ^
     "src\d3d11\luma_probe.cpp" ^
     "src\d3d11\carrier_door_occlusion_hook.cpp" ^
+    "src\d3d11\native_resolution.cpp" ^
     "src\d3d11\fsr3_engine.cpp" ^
     "src\d3d11\metal_fx_engine.cpp" ^
     "src\d3d11\sharpen_pass.cpp" ^
