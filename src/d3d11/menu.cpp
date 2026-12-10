@@ -110,8 +110,9 @@ constexpr int kRowDefCount = static_cast<int>(sizeof(kMenuRows) / sizeof(kMenuRo
 constexpr int kVisibleRows = 9;
 // ed-metalfx: the flat card asks for more; menuPanelEntryRows keeps only what fits the card at this output, so a short screen still scrolls.
 // At 9 the Visual tab's two HDR white rows (its 10th and 11th) were below the window with nothing saying so. 16 from 2026-12-02 to
-// 2026-12-04, while HDR HUD highlights was the Visual tab's 15th row; 14 again since that row went.
-constexpr int kFlatVisibleRows = 14;
+// 2026-12-04, while HDR HUD highlights was the Visual tab's 15th row; 14 again since that row went. 16 since 2026-12-10, when the
+// Visual tab gained the two dust rows.
+constexpr int kFlatVisibleRows = 16;
 // The fade, in and out.
 constexpr uint64_t kFadeMs = 150;
 // (Hold-to-repeat's timings and the tracker live in menu_keys.h now, so
@@ -459,6 +460,12 @@ std::string rowValue(const MenuRowDef& d) {
     if (runtimeFlatProfile() && strcmp(d.section, "fix") == 0 &&
         strcmp(d.key, "temporal_aa") == 0)
         return Config::get().requestedTemporalMode();
+    // Intro movie (2026-12-10): the flat row offers stock and skip. screen, the VR profile's spelling and the old default,
+    // plays the same movie as stock in flat (intro_mode.h introVideoParseFor), so the row shows it as stock.
+    if (strcmp(d.section, "visual") == 0 && strcmp(d.key, "intro_video") == 0) {
+        const std::string v = Config::get().getString(dottedOf(d).c_str(), d.shipped);
+        return _stricmp(v.c_str(), "screen") == 0 ? std::string("stock") : v;
+    }
     return Config::get().getString(dottedOf(d).c_str(), d.shipped);
 }
 

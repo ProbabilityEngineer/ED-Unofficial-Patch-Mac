@@ -401,7 +401,7 @@ void releaseSlot(Slot& s) {
 void introPanelConfigure(Config& cfg) {
     const float wasSize = g_size;
     const bool  wasMatch = g_matchSplash;
-    const std::string raw = cfg.getString("visual.intro_video", "screen");
+    const std::string raw = cfg.getString("visual.intro_video", "stock");
     const IntroVideoMode mode = introVideoParseFor(raw, runtimeFlatProfile());
     if (!mode.recognised) {
         Log::get().note("intro_video \"%s\" is not screen, stock or skip; running "
