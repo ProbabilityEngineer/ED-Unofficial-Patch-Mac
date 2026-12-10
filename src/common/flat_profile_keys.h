@@ -166,7 +166,7 @@ inline bool flatProfileReadsKey(const char* key) {
         std::strcmp(key, "advanced.hdr_release") == 0 ||
         // The cockpit HUD's own HDR cap (hdr_output.cpp hudPeakOf, 2026-12-02): off | a multiple of scene white, 1 by default; no F8 row since 2026-12-04 (an ini override).
         std::strcmp(key, "advanced.hdr_hud_peak") == 0 ||
-        // The flat game's DPI awareness before it measures the display (native_resolution.cpp, 2026-12-10): off | on, off by default.
+        // The flat game's DPI awareness before it measures the display (native_resolution.cpp, 2026-12-10): on | off, on by default.
         // Read early from the ini itself; this read is the start-up log's check that it still agrees.
         std::strcmp(key, "advanced.native_resolution") == 0 ||
         // fix.hdr's calibration patterns (hdr_output.cpp, 2026-11-29): off | peak | white | black, off by default.

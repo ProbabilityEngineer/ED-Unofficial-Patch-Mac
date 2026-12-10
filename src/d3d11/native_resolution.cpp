@@ -104,19 +104,19 @@ WindowCount gameWindows() {
 
 // advanced.native_resolution, read before Config opens (the game measures the display before ED-UP starts): the flat
 // profile's settings file beside the DLL, edup-flat.ini or else the legacy edvr-flat.ini, as Config chooses it.
-// GetPrivateProfileStringW needs no ED-UP state. Off when neither file holds the key.
+// GetPrivateProfileStringW needs no ED-UP state. On (the default, 2026-12-10) when neither file holds the key.
 bool earlySettingOn(const std::wstring& dir) {
-    if (dir.empty()) return false;
+    if (dir.empty()) return true;
     for (const wchar_t* name : {L"edup-flat.ini", L"edvr-flat.ini"}) {
         const std::wstring path = dir + L"\\" + name;
         if (GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES) continue;
         wchar_t wide[32] = {};
-        GetPrivateProfileStringW(L"advanced", L"native_resolution", L"", wide, 32, path.c_str());
+        GetPrivateProfileStringW(L"advanced", L"native_resolution", L"on", wide, 32, path.c_str());
         char text[32] = {};
         for (int i = 0; i < 31 && wide[i]; ++i) text[i] = wide[i] < 128 ? static_cast<char>(wide[i]) : '?';
         return nativeres::settingOn(text);
     }
-    return false;
+    return true;
 }
 
 struct EarlyDpiResult {
@@ -254,14 +254,14 @@ void nativeResolutionStartup() {
                         g_patchesApplied);
     }
     // The same key through Config, now that it is open: a change after the early read applies at the next start.
-    const bool configOn = nativeres::settingOn(Config::get().getString("advanced.native_resolution", "off").c_str());
+    const bool configOn = nativeres::settingOn(Config::get().getString("advanced.native_resolution", "on").c_str());
     if (configOn != r.settingOn)
         Log::get().note("native resolution: advanced.native_resolution now reads %s, but it was %s when the game first "
                         "measured the display; the change applies at the next start.", configOn ? "on" : "off",
                         r.settingOn ? "on" : "off");
     switch (r.action) {
     case nativeres::Action::Off:
-        Log::get().note("native resolution: off (advanced.native_resolution); the game stays %s, as Wine starts it.",
+        Log::get().note("native resolution: off (advanced.native_resolution = off); the game stays %s, as Wine starts it.",
                         nativeres::awarenessName(r.before));
         return;
     case nativeres::Action::NotFlat:

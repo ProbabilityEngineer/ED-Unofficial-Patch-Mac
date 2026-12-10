@@ -36,7 +36,7 @@ inline const char* awarenessName(Awareness a) {
 
 enum class Action {
     NotFlat,        // not the flat profile: the VR mirror window and passthrough are left as Windows makes them
-    Off,            // advanced.native_resolution is off (the Mac default): the game stays as Windows (Wine) starts it
+    Off,            // advanced.native_resolution = off: the game stays as Windows (Wine) starts it
     AlreadyAware,   // a Compatibility tab setting (or a manifest) already made the process aware: nothing to change
     Set,            // ask Windows for per-monitor awareness
 };
@@ -50,7 +50,8 @@ inline Action decide(bool flat, bool on, Awareness current) {
     return Action::Set;
 }
 
-// advanced.native_resolution's text, as the ini holds it: on, true, yes or 1 turn it on; anything else, or no key, is off.
+// advanced.native_resolution's text, as the ini holds it: on, true, yes or 1 turn it on; anything else is off. A missing key is
+// on: the caller passes "on" as the default.
 // Leading spaces and anything from a space or '#' onwards are ignored.
 inline bool settingOn(const char* text) {
     if (!text) return false;

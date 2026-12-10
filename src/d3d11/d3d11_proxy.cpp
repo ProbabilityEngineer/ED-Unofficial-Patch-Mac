@@ -922,7 +922,7 @@ BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID reserved) {
             edvr::codeHookReserveNear(GetModuleHandleW(nullptr));
             loaderPhase();
             edvr::inputGateInstallEarly();
-            // The flat game's native resolution (advanced.native_resolution, off by default): the executable's screen-query
+            // The flat game's native resolution (advanced.native_resolution, on by default): the executable's screen-query
             // imports, so flat DPI awareness is set before Elite measures the monitor without pulling full ED-UP start-up
             // earlier. Pointer swaps only, game process only.
             edvr::nativeResolutionInstallEarly(g_moduleDir ? g_moduleDir->c_str() : nullptr);
