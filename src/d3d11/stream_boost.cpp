@@ -297,36 +297,11 @@ StorageClass probeExeStorage(StorageProbeDetails* details) noexcept {
                            d.hasBusType ? d.busType : 0u);
 }
 
+// The relay comes from CodeHook's near pool, reserved within rel32 reach of the game image at DLL load. A scan of its
+// own for free memory near the target found none on some starts under Wine (stream_boost(pump) stood down with "no relay
+// memory within 2 GB of target"), depending on how the address space was laid out by then.
 uint8_t* allocateRelay(uintptr_t target) noexcept {
-    SYSTEM_INFO info{};
-    GetSystemInfo(&info);
-    const uintptr_t granularity = info.dwAllocationGranularity;
-    const uintptr_t floor = reinterpret_cast<uintptr_t>(info.lpMinimumApplicationAddress);
-    const uintptr_t ceiling = reinterpret_cast<uintptr_t>(info.lpMaximumApplicationAddress);
-    const uintptr_t distance = uintptr_t(INT32_MAX) - 0x10000u;
-    uintptr_t at = target > distance ? target - distance : floor;
-    if (at < floor) at = floor;
-    const uintptr_t limit = target > ceiling - distance ? ceiling : target + distance;
-    while (at < limit) {
-        MEMORY_BASIC_INFORMATION region{};
-        if (!VirtualQuery(reinterpret_cast<void*>(at), &region, sizeof(region))) break;
-        const uintptr_t start = reinterpret_cast<uintptr_t>(region.BaseAddress);
-        if (region.RegionSize > UINTPTR_MAX - start) break;
-        const uintptr_t end = start + region.RegionSize;
-        if (region.State == MEM_FREE) {
-            uintptr_t candidate = at > start ? at : start;
-            if (candidate > UINTPTR_MAX - (granularity - 1)) break;
-            candidate = (candidate + granularity - 1) & ~(granularity - 1);
-            if (candidate < limit && candidate < end && end - candidate >= 4096) {
-                auto* p = static_cast<uint8_t*>(
-                    VirtualAlloc(reinterpret_cast<void*>(candidate), 4096, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE));
-                if (p) return p;
-            }
-        }
-        if (end <= at) break;
-        at = end;
-    }
-    return nullptr;
+    return codeHookNearPage(reinterpret_cast<const void*>(target));
 }
 
 void buildRelay(uint8_t* code, const void* gate, void* callback) noexcept {
@@ -698,7 +673,7 @@ bool armSlot(HookSlot& slot, uintptr_t target, const uint8_t expected[kPrologueB
     slot.relay = relay;
     buildRelay(relay, &slot.gate, detourFn);
     if (!slot.hook.install(reinterpret_cast<void*>(target), relay, nullptr, hookTag, &prepareRelay, &slot)) {
-        VirtualFree(relay, 0, MEM_RELEASE);
+        codeHookFreeNearPage(relay);
         slot.relay = nullptr;
         const char* why = slot.hook.refusal();
         Log::get().note("%s: inert (%s)", label, (why && why[0]) ? why : "CodeHook refused target");
