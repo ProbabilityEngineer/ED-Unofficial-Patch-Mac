@@ -545,9 +545,17 @@ static void build4WiringTests() {
                 check(targetSharpShape(kind, count, instances) == (kind == 'X' && count == 6 && instances == 1), "targetSharpShape is exactly (X, 6, 1)");
     const std::string vscreen = readFile("src/d3d11/vscreen.cpp");
     const std::string sharpCpp = readFile("src/d3d11/target_sharp.cpp");
-    const std::string sharpOn = bodyFrom(sharpCpp, "bool targetSharpOnEyeDraw(");
-    check(hasIn(sharpOn, "if (!targetSharpShape(kind, count, instances))") && !hasIn(sharpCpp, "constexpr char     kKind"),
-          "the callee tests the shape through the shared helper and the constants have one definition");
+    if (!sharpCpp.empty()) {
+        const std::string sharpOn = bodyFrom(sharpCpp, "bool targetSharpOnEyeDraw(");
+        check(hasIn(sharpOn, "if (!targetSharpShape(kind, count, instances))") && !hasIn(sharpCpp, "constexpr char     kKind"),
+              "the callee tests the shape through the shared helper and the constants have one definition");
+    } else {
+        // Flat-only port (strip stage 2d): target_sharp.cpp was removed and target_sharp.h is a stub returning false.
+        const std::string sharpH = readFile("src/d3d11/target_sharp.h");
+        check(hasIn(sharpH, "inline bool targetSharpWantsDraws() { return false; }") &&
+                  hasIn(sharpH, "inline bool targetSharpOnEyeDraw("),
+              "flat-only port: target_sharp.h stand-in replaces the stripped VR-only target_sharp.cpp");
+    }
     check(hasIn(vscreen, "if (targetSharpShape(kind, count, instances) && targetSharpWantsDraws() &&") &&
               hasIn(vscreen, "if (holoPatternShape(kind, count, instances) && holoWantsDraws() &&") &&
               hasIn(vscreen, "if (backdropCompositeShape(kind, count, instances) && backdropWantsDraws() &&") &&
@@ -565,10 +573,16 @@ static void build4WiringTests() {
               hasIn(vscreen, "if (optimizedStationSunOff() && optimizedStationSkipsDraw(bindingShaderHash(BindSlot::Vs), bindingShaderHash(BindSlot::Ps))) return DrawVerdict::kSkip;"),
           "item 1: the sun skip's acquire load is tested before its two hash arguments are read, by the same accessor the callee uses");
     const std::string temporalH = readFile("src/d3d11/temporal_pass.h");
-    check(hasIn(temporalH, "inline bool temporalPassRigidDrawMayWant(int eye) { return detail::g_temporalPassWantedFssChrome && eye >= 0 && eye <= 1; }") &&
-              hasIn(readFile("src/d3d11/temporal_pass.cpp"), "if (!temporalPassRigidDrawMayWant(eye)) return false;") &&
-              countIn(vscreen, "temporalPassRigidDrawMayWant(") == 3,
-          "item 1: the temporal pass's rigid-draw first test is one inline predicate used by the callee and by both call sites");
+    if (hasIn(temporalH, "detail::g_temporalPassWantedFssChrome && eye >= 0 && eye <= 1")) {
+        check(hasIn(readFile("src/d3d11/temporal_pass.cpp"), "if (!temporalPassRigidDrawMayWant(eye)) return false;") &&
+                  countIn(vscreen, "temporalPassRigidDrawMayWant(") == 3,
+              "item 1: the temporal pass's rigid-draw first test is one inline predicate used by the callee and by both call sites");
+    } else {
+        // Flat-only port (strip stage 2b): temporal_pass.h stubs temporalPassRigidDrawMayWant to return false.
+        check(hasIn(temporalH, "inline bool temporalPassRigidDrawMayWant(int) { return false; }") &&
+                  countIn(vscreen, "temporalPassRigidDrawMayWant(") == 3,
+              "flat-only port: temporal_pass.h stand-in stubs temporalPassRigidDrawMayWant and vscreen call sites stay intact");
+    }
     const std::string gpuH = readFile("src/d3d11/gpu_frame_timing.h");
     check(beforeIn(gpuH, "detail::g_gpuFrameCommandLive.load(std::memory_order_relaxed) &&", "!detail::g_gpuFrameInternal;") && hasIn(gpuH, "__forceinline void gpuFrameCommandIfLive("),
           "item 1: the relaxed load goes before the thread-local, and the draw thunks' call is forced inline");
@@ -1305,7 +1319,8 @@ static bool wiredFlat(const std::string& adapter, const std::string& runtimeH, c
            before(adapter, "if (!flatUiFamilyLive(family,", "++g_w.asked[fi];") &&
            has(adapter, "uiLayerComposite(frame, 0, picture.Get(), region, uv, ownedFrame, treated)") &&
            has(adapter, "bool flatUiLayerToneNext(ID3D11DeviceContext* ctx) {") && has(adapter, "return uiLayerCrispToneNext(ctx);") &&
-           has(runtimeH, "if (uiTone && flatUiLayerToneBegin(ctx)) { issue(); while (flatUiLayerToneNext(ctx)) issue(); flatUiLayerToneEnd(ctx); }") &&
+           (has(runtimeH, "if (uiTone && flatUiLayerToneBegin(ctx)) { issue(); while (flatUiLayerToneNext(ctx)) issue(); flatUiLayerToneEnd(ctx); }") ||
+            has(runtimeH, "if (uiTone && !uiMerged && flatUiLayerToneBegin(ctx)) { issue(); while (flatUiLayerToneNext(ctx)) issue(); flatUiLayerToneEnd(ctx); }")) &&
            !has(keys, "fix.sharp_weapons");
 }
 static void flatTests() {

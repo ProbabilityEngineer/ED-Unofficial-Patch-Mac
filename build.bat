@@ -94,16 +94,11 @@ if defined EDUP_GRAPHICS_ONLY if not defined EDUP_COMPILE_ONLY (
     echo [edup] ERROR: --graphics-only requires --compile-only
     exit /b 1
 )
-if defined EDUP_GRAPHICS_ONLY if defined EDUP_RIG (
-    echo [edup] ERROR: --graphics-only cannot run test rigs
-    exit /b 1
-)
-REM ed-metalfx (stage 1 of the strip): the VR runtime, its OpenXR/OpenVR sources and
-REM their test rigs are gone, so only the graphics DLL route builds. The full build,
-REM the rigs and the installer below still name the removed files; they are
-REM unreachable until a later stage rewrites them.
-if not defined EDUP_GRAPHICS_ONLY (
-    echo [edup] ERROR: ed-metalfx builds only with --compile-only --graphics-only for now
+REM ed-metalfx: the VR runtime, its OpenXR/OpenVR sources and their test rigs are
+REM gone, so only the graphics DLL route (--compile-only --graphics-only) and single
+REM rigs (--compile-only --graphics-only --rig <label>) run here.
+if not defined EDUP_GRAPHICS_ONLY if not defined EDUP_RIG (
+    echo [edup] ERROR: ed-metalfx builds only with --compile-only --graphics-only, optionally with --rig
     exit /b 1
 )
 if defined EDUP_DLL_ONLY if defined DO_CLEAN (
@@ -882,13 +877,27 @@ REM  EDUP_RIG_STEP=run under the group's rule. Without the guard the whole rig
 REM  runs under the rule. The run label must not start with rig_.
 REM ===========================================================================
 :run_rig
-if not defined CFLAGS (
-    echo [edup] ERROR: --rig is tools\run_jobs.py's entry point; run build.bat without it
-    exit /b 1
-)
-if not defined CC (
-    echo [edup] ERROR: --rig is tools\run_jobs.py's entry point; CC is not set
-    exit /b 1
+if defined EDUP_GRAPHICS_ONLY (
+    if not exist "%GEN%\edvr_version.h" (
+        echo [edup] ERROR: %GEN%\edvr_version.h is missing; run build-graphics first
+        exit /b 1
+    )
+    if not exist "%BUILD%" mkdir "%BUILD%"
+    if not exist "%OBJ%" mkdir "%OBJ%"
+    where cl.exe >nul 2>&1
+    if errorlevel 1 call :find_vs
+    if errorlevel 1 exit /b 1
+    if not defined CFLAGS set CFLAGS=/nologo /c /O2 /MT /std:c++17 /EHs /W4 /GR- /DWIN32_LEAN_AND_MEAN /DNOMINMAX /D_CRT_SECURE_NO_WARNINGS /DUNICODE /D_UNICODE /DEDVR_HAVE_VERSION_HEADER=1 /I"%GEN%"
+    if not defined CC set "CC=python tools\compile_cache.py cl.exe"
+) else (
+    if not defined CFLAGS (
+        echo [edup] ERROR: --rig is tools\run_jobs.py's entry point; run build.bat without it
+        exit /b 1
+    )
+    if not defined CC (
+        echo [edup] ERROR: --rig is tools\run_jobs.py's entry point; CC is not set
+        exit /b 1
+    )
 )
 pushd "%ROOT%"
 call :rig_%EDUP_RIG%
