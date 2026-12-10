@@ -71,7 +71,7 @@ constexpr Family kFamilies[] = {
     // draws. (AACFDCF2/CAD1F585, EDHM's build, was keyed 2026-11-16, above.)
     {0xA89938EF767C26BEull, "vs_A89938EF767C26BE", {0x4C6ECE5D2FCDA820ull, 0xA67821C901672FE2ull, 0, 0}, false, 0x61A9C0A713B726A2ull},
     {0xFABC4C3582ECC7D8ull, "vs_FABC4C3582ECC7D8", {0x4351BB298DD54DB0ull, 0x46B412B3CF0A542Bull, 0x3EC912B4E2509CC2ull, 0}, false, 0, false, true},
-    {0x6879A569958A0AB7ull, "vs_6879A569958A0AB7", {0xCE275087FB9FAA53ull, 0x51EE1F922FD220B0ull, 0, 0}},
+    {0x6879A569958A0AB7ull, "vs_6879A569958A0AB7", {0xCE275087FB9FAA53ull, 0x598174B6C0A54038ull, 0, 0}},
     {0xE2DA11C67C3A1DE1ull, "vs_E2DA11C67C3A1DE1", {0x867C016BF07CFF5Full, 0x47AB9706D0F817FAull, 0xD058BF44A4CAFD22ull, 0}},
     // Epic flat cockpit shell: the real shader corpus proves the exported
     // t33 slot and byte-identical G-buffer/depth after the MRT6 patch.

@@ -227,7 +227,7 @@ inline constexpr Family kFamilies[kFamilyCount] = {
     makeFamily(0xB932058F26B76691ull, 0x65861AC394D51526ull, "B932058F", 6, Group::kRadar),
     makeFamily(0x8F0406C30FE7F2DCull, 0xF98A4172A82672DDull, "5559BD94.EA02FAC2", 7, Group::kRadar),
     makeFamily(0x8F0406C30FE7F2DCull, 0xE6E29EE4A860F7BEull, "5559BD94.E95634B0", 7, Group::kRadar),
-    makeFamily(0x9A80F437CC6C9D3Cull, 0xA2965EC2931A39C8ull, "81216C77.A2965EC2", 9, Group::kPanels),
+    makeFamily(0x9A80F437CC6C9D3Cull, 0x2A24AB58F7A95816ull, "81216C77.A2965EC2", 9, Group::kPanels),
     makeFamily(0x9A80F437CC6C9D3Cull, 0xB4786E0A0B199285ull, "81216C77.B4786E0A", 9, Group::kPanels),
 };
 // The geometry stage's limits the signatures must stay inside: 32 input registers, and 1024 scalars of output a draw (maxvertexcount 3 times a vertex's floats).

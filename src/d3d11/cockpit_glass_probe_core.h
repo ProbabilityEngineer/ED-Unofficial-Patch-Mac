@@ -23,7 +23,7 @@ constexpr CanopyShader kCanopyPs[9] = {
     {0x3B4EDBBAF1BA87BFull, "condensation q0-1"}, {0x2A4B54153FBF97EEull, "condensation q2"}, {0x8BF3105E514BC612ull, "condensation q3"},
 };
 constexpr CanopyShader kCanopyVs[3] = {
-    {0x9B5E70DC18A70C28ull, "intact"}, {0x63C6E375A08C78AAull, "ice"}, {0x3245BAA85513D01Bull, "condensation"},
+    {0x9B5E70DC18A70C28ull, "intact"}, {0x63C6E375A08C78AAull, "ice"}, {0x471CBAD0CA230874ull, "condensation"},
 };
 constexpr int kCanopyPsCount = 9;
 constexpr int kCanopyVsCount = 3;
