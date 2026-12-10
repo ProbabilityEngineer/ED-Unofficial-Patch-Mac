@@ -31,35 +31,11 @@ constexpr size_t kRelayBytes = 44;
 constexpr size_t kOriginalLiteral = 36;
 constexpr uintptr_t kMinValidPtr = 0x10000u;
 
+// The relay page comes from CodeHook's pool of regions reserved near the image at DLL load (codeHookNearPage). A scan of its own
+// for free space within 2 GB found none under Wine on macOS (2026-12-10, log 052524: "could not place TestBox hook"), where the
+// space near the image is gone by the time the game runs; the pool was reserved before that.
 uint8_t* allocateRelay(uintptr_t target) noexcept {
-    SYSTEM_INFO info{};
-    GetSystemInfo(&info);
-    const uintptr_t granularity = info.dwAllocationGranularity ? info.dwAllocationGranularity : 0x10000u;
-    const uintptr_t floor = reinterpret_cast<uintptr_t>(info.lpMinimumApplicationAddress);
-    const uintptr_t ceiling = reinterpret_cast<uintptr_t>(info.lpMaximumApplicationAddress);
-    const uintptr_t distance = uintptr_t(INT32_MAX) - 0x10000u;
-    uintptr_t at = target > distance ? target - distance : floor;
-    if (at < floor) at = floor;
-    const uintptr_t limit = target > ceiling - distance ? ceiling : target + distance;
-    while (at < limit) {
-        MEMORY_BASIC_INFORMATION region{};
-        if (!VirtualQuery(reinterpret_cast<void*>(at), &region, sizeof(region))) break;
-        const uintptr_t start = reinterpret_cast<uintptr_t>(region.BaseAddress);
-        if (region.RegionSize > UINTPTR_MAX - start) break;
-        const uintptr_t end = start + region.RegionSize;
-        if (region.State == MEM_FREE) {
-            uintptr_t candidate = at > start ? at : start;
-            if (candidate > UINTPTR_MAX - (granularity - 1u)) break;
-            candidate = (candidate + granularity - 1u) & ~(granularity - 1u);
-            if (candidate < limit && candidate < end && end - candidate >= 4096u) {
-                auto* p = static_cast<uint8_t*>(VirtualAlloc(reinterpret_cast<void*>(candidate), 4096, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE));
-                if (p) return p;
-            }
-        }
-        if (end <= at) break;
-        at = end;
-    }
-    return nullptr;
+    return codeHookNearPage(reinterpret_cast<const void*>(target));
 }
 
 void buildRelay(uint8_t* code, const void* gate, void* callback) noexcept {
@@ -261,7 +237,7 @@ bool installOne(RelaySlot& rslot, uintptr_t target, void* callback, const char* 
     if (!rslot.relay) return false;
     buildRelay(rslot.relay, &g_relayGate, callback);
     if (!rslot.hook.install(reinterpret_cast<void*>(target), rslot.relay, nullptr, tag, &prepareRelay, &rslot)) {
-        VirtualFree(rslot.relay, 0, MEM_RELEASE);
+        codeHookFreeNearPage(rslot.relay);
         rslot.relay = nullptr;
         rslot.forward.store(0, std::memory_order_relaxed);
         return false;
@@ -327,7 +303,7 @@ void carrierDoorOcclusionInstall() {
         g_boxSlot.forward.store(0, std::memory_order_relaxed);
 #ifdef EDVR_CARRIER_DOOR_OCCLUSION_TEST
         if (g_boxSlot.relay) {
-            VirtualFree(g_boxSlot.relay, 0, MEM_RELEASE);
+            codeHookFreeNearPage(g_boxSlot.relay);
             g_boxSlot.relay = nullptr;
         }
 #endif
@@ -384,8 +360,8 @@ void carrierDoorOcclusionTestReset() {
     g_active.store(false, std::memory_order_release);
     g_boxSlot.hook.uninstall();
     g_sphereSlot.hook.uninstall();
-    if (g_boxSlot.relay) { VirtualFree(g_boxSlot.relay, 0, MEM_RELEASE); g_boxSlot.relay = nullptr; }
-    if (g_sphereSlot.relay) { VirtualFree(g_sphereSlot.relay, 0, MEM_RELEASE); g_sphereSlot.relay = nullptr; }
+    if (g_boxSlot.relay) { codeHookFreeNearPage(g_boxSlot.relay); g_boxSlot.relay = nullptr; }
+    if (g_sphereSlot.relay) { codeHookFreeNearPage(g_sphereSlot.relay); g_sphereSlot.relay = nullptr; }
     g_boxSlot.forward.store(0);
     g_sphereSlot.forward.store(0);
     g_installed.store(false);

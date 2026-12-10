@@ -156,38 +156,12 @@ void standDown(const char* why) {
     Log::get().note("connection reuse: standing down: %s; nothing is hooked", why);
 }
 
-// A page within rel32 of `target`. The same search the other engine hooks
-// carry (vertex_resync_hook.cpp's allocateRelay): copied rather than shared,
-// so none of those files is touched.
+// A page within rel32 of `target`, from CodeHook's near pool: reserved within
+// reach of the game image at DLL load. A search of its own for free memory near
+// the function, as this file used to carry, can find none under Wine on some
+// starts, depending on how the address space was laid out by then.
 std::uint8_t* allocateRelay(std::uintptr_t target) noexcept {
-    SYSTEM_INFO info{};
-    GetSystemInfo(&info);
-    const std::uintptr_t granularity = info.dwAllocationGranularity;
-    const std::uintptr_t floor = reinterpret_cast<std::uintptr_t>(info.lpMinimumApplicationAddress);
-    const std::uintptr_t ceiling = reinterpret_cast<std::uintptr_t>(info.lpMaximumApplicationAddress);
-    const std::uintptr_t distance = static_cast<std::uintptr_t>(INT32_MAX) - 0x10000u;
-    std::uintptr_t at = target > distance ? target - distance : floor;
-    if (at < floor) at = floor;
-    const std::uintptr_t limit = target > ceiling - distance ? ceiling : target + distance;
-    while (at < limit) {
-        MEMORY_BASIC_INFORMATION region{};
-        if (!VirtualQuery(reinterpret_cast<void*>(at), &region, sizeof(region))) break;
-        const std::uintptr_t start = reinterpret_cast<std::uintptr_t>(region.BaseAddress);
-        if (region.RegionSize > UINTPTR_MAX - start) break;
-        const std::uintptr_t end = start + region.RegionSize;
-        if (region.State == MEM_FREE) {
-            std::uintptr_t candidate = at > start ? at : start;
-            if (candidate > UINTPTR_MAX - (granularity - 1)) break;
-            candidate = (candidate + granularity - 1) & ~(granularity - 1);
-            if (candidate < limit && candidate < end && end - candidate >= 4096) {
-                auto* page = static_cast<std::uint8_t*>(VirtualAlloc(reinterpret_cast<void*>(candidate), 4096, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE));
-                if (page) return page;
-            }
-        }
-        if (end <= at) break;
-        at = end;
-    }
-    return nullptr;
+    return codeHookNearPage(reinterpret_cast<const void*>(target));
 }
 
 // Null when the page is executable and holds the tail jump. On failure the
@@ -201,7 +175,7 @@ const char* placeRelay(std::uint8_t*& relay, std::uintptr_t site, void* wrap) no
     DWORD oldProtect = 0;
     if (!VirtualProtect(relay, 4096, PAGE_EXECUTE_READ, &oldProtect) ||
         !FlushInstructionCache(GetCurrentProcess(), relay, kKeepRelayBytes)) {
-        VirtualFree(relay, 0, MEM_RELEASE);
+        codeHookFreeNearPage(relay);
         relay = nullptr;
         return "the relay page could not be made executable";
     }
@@ -224,7 +198,7 @@ void armAt(std::uintptr_t base, const KeepSites& sites, const char* how) noexcep
         return;
     }
     if (!g_initHook.install(reinterpret_cast<void*>(initSite), g_initRelay, nullptr, "connection-reuse-init", &prepareInit, nullptr)) {
-        VirtualFree(g_initRelay, 0, MEM_RELEASE);
+        codeHookFreeNearPage(g_initRelay);
         g_initRelay = nullptr;
         standDown(g_initHook.refusal()[0] ? g_initHook.refusal() : "curl_multi_init could not be hooked");
         return;
@@ -235,7 +209,7 @@ void armAt(std::uintptr_t base, const KeepSites& sites, const char* how) noexcep
         return;
     }
     if (!g_cleanupHook.install(reinterpret_cast<void*>(cleanupSite), g_cleanupRelay, nullptr, "connection-reuse-cleanup", &prepareCleanup, nullptr)) {
-        VirtualFree(g_cleanupRelay, 0, MEM_RELEASE);
+        codeHookFreeNearPage(g_cleanupRelay);
         g_cleanupRelay = nullptr;
         g_initHook.uninstall();
         standDown(g_cleanupHook.refusal()[0] ? g_cleanupHook.refusal() : "curl_multi_cleanup could not be hooked");
