@@ -166,7 +166,7 @@ struct SelfMarking {
     uint64_t vs, ps;
 };
 constexpr SelfMarking kSelfMarking[] = {
-    {0x6879A569958A0AB7ull, 0xBCF75CEA37060EAEull},
+    {0x6879A569958A0AB7ull, 0xD04BB7D212805D01ull},
     {0xE2DA11C67C3A1DE1ull, 0x27FAD72AF3E0A191ull},
     // The 15:46 session's marker-bearing draws: these are also EDVR's
     // generated shaders, as the exact lineage above proves.

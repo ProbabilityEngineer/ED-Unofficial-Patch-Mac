@@ -83,7 +83,7 @@ inline FlatProjectionRecipes flatProjectionDrawRecipes(uint64_t vs, uint64_t ps)
     // 98..101 (the stock VS: o5 at 118..121; both declare CB0[12]), and the view-space TEXCOORD6 from cb0[9..11]. The PS reads
     // TEXCOORD0 and TEXCOORD6 only: no SV_Position, no depth, no clip row (its CB1 reads are the shadow cascades, 298..326). The
     // companion is exact: log 135211 draws this VS 127 times, each with this PS, and this PS with no other VS.
-    case 0x1989E6D3B405FDE0ull: if (ps == 0xEAB8A1C95A13FFBEull) result.add(S::Vertex,0,L::ForwardDp4,4); break;
+    case 0x85CA0AD783DA26B9ull: if (ps == 0x4BFF67D4B566EE0Cull) result.add(S::Vertex,0,L::ForwardDp4,4); break;
     case 0x0357BBB2DEE43C1Full: if (ps == 0x81812EF97FB4A361ull) result.add(S::Vertex,2,L::ForwardDp4,10); break;
     case 0x8289669D93A18C1Dull: if (ps == 0xC6E6E419DA9F6FADull) result.add(S::Vertex,2,L::ForwardDp4,10); break;
     case 0x963B52C73B4143ACull: if (ps == 0x50364C9D994141D5ull) result.add(S::Vertex,2,L::ForwardDp4,10); break;
@@ -144,7 +144,7 @@ inline FlatProjectionRecipes flatProjectionDrawRecipes(uint64_t vs, uint64_t ps)
     // Billboard VS reads CB0 only at instructions 5-7 for anchor xyw.
     // Its subsequent divide and depth occlusion samples must see the same
     // jittered camera anchor; the final screen quad is intentionally nonlinear.
-    case 0xB75A6FF2CA9FA5D6ull: if (ps == 0xCFABD28247E7DA9Eull) result.add(S::Vertex,0,L::ForwardDp4,4); break;
+    case 0xDBF16A9F9B1E37C7ull: if (ps == 0xCFABD28247E7DA9Eull) result.add(S::Vertex,0,L::ForwardDp4,4); break;
     // The direct depthless effect emits o2 = sum(coord * CB2[8..10])
     // + CB2[11], the same column convention at a different offset.
     // EC998602 (Epic 20260927_132414, EDHM chain) is the same radar
@@ -174,7 +174,7 @@ inline FlatProjectionRecipes flatProjectionDrawRecipes(uint64_t vs, uint64_t ps)
     case 0x2046C2F60892FFB1ull: if (ps == 0x159BB11A8C0FBC9Bull) result.add(S::Vertex,1,L::ForwardColumns,269); break;
     case 0xF5096E66B0E96BB4ull: if (ps == 0x5A87AD6A0E752E0Aull) result.add(S::Vertex,1,L::ForwardColumns,269); break;
     case 0x212A6C03B44A14F0ull:
-        if (ps == 0x1B17001A2C27BEBFull || ps == 0x9A664735737E2667ull) result.add(S::Vertex,1,L::ForwardColumns,269); break;
+        if (ps == 0x1B17001A2C27BEBFull || ps == 0x8C6E6AD86810F715ull) result.add(S::Vertex,1,L::ForwardColumns,269); break;
     case 0x546345D9FD8EFEC5ull: if (ps == 0x5DFD210DE37D3310ull) result.add(S::Vertex,1,L::ForwardColumns,269); break;
     case 0xD18F501A6F2A6CF1ull: if (ps == 0x92FF8499ED345759ull) result.add(S::Vertex,1,L::ForwardColumns,269); break;
     case 0x89C7E90B3DD97430ull: if (ps == 0xBCDC9661DBA23078ull) result.add(S::Vertex,1,L::ForwardColumns,269); break;
@@ -336,7 +336,7 @@ inline FlatProjectionRecipes flatProjectionDrawRecipes(uint64_t vs, uint64_t ps)
     case 0xD25C297596B6A0D6ull: if (ps == 0x33758387B70944A1ull) result.add(S::Vertex,0,L::ForwardDp4,4); break;
     case 0xA89938EF767C26BEull:
         if (ps == 0xA67821C901672FE2ull || ps == 0x61A9C0A713B726A2ull ||
-            ps == 0x818212B5F404C002ull) result.add(S::Vertex,1,L::ForwardColumns,269); break;
+            ps == 0x56DFF5FD25277EA9ull) result.add(S::Vertex,1,L::ForwardColumns,269); break;
     default: break;
     }
     // Epic 20260925_173622/193443 main-menu hangar under the EDHM chain
@@ -363,7 +363,7 @@ inline FlatProjectionRecipes flatProjectionDrawRecipes(uint64_t vs, uint64_t ps)
     // projective divides are LIGHT-space gobo projections (cb1[165..172]),
     // not camera rows.
     if (result.count == 0) switch (vs) {
-    case 0x546345D9FD8EFEC5ull: if (ps == 0xAFED1D4B087E18A9ull) result.add(S::Vertex,1,L::ForwardColumns,269); break;
+    case 0x546345D9FD8EFEC5ull: if (ps == 0x5D76F1D90E099318ull) result.add(S::Vertex,1,L::ForwardColumns,269); break;
     case 0x4F5EDD992B016C8Dull: if (ps == 0xA51D9F0C69EEEBCFull) result.add(S::Vertex,1,L::ForwardColumns,269); break;
     case 0x24DE25E496342EB8ull: if (ps == 0x3D8442D2FC1DCADDull) result.add(S::Vertex,2,L::ForwardDp4,10); break;
     case 0x0357BBB2DEE43C1Full: if (ps == 0x70E6FCA6CF692D2Aull) result.add(S::Vertex,2,L::ForwardDp4,10); break;

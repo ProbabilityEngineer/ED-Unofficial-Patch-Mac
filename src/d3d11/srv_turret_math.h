@@ -218,7 +218,7 @@ constexpr Family makeFamily(uint64_t vs, uint64_t ps, const char* name, uint32_t
 }
 inline constexpr uint32_t kFamilyCount = 11;
 inline constexpr Family kFamilies[kFamilyCount] = {
-    makeFamily(0x1989E6D3B405FDE0ull, 0xEAB8A1C95A13FFBEull, "1989E6D3", 0, Group::kPanels),
+    makeFamily(0x85CA0AD783DA26B9ull, 0x4BFF67D4B566EE0Cull, "1989E6D3", 0, Group::kPanels),
     makeFamily(0x0465548F9DE478A3ull, 0x59A23EE4E4F29063ull, "2CECEC30", 1, Group::kPanels),
     makeFamily(0xDF3503CD07F9B10Cull, 0x8C08EB252B0F6095ull, "DF3503CD", 2, Group::kRadar),
     makeFamily(0x44DDCDEBAEA137D8ull, 0x141A5F60EE329B01ull, "44DDCDEB", 3, Group::kRadar),
@@ -674,7 +674,7 @@ inline bool paramsForGroup(const EyeFrame& e, Group group, int pushCm, int gapCm
 // With Elite's "Disable GUI effects" OFF the same 2016-index sheet is drawn by vs F8B8F9BD03EE64A5 (ps 9107E72CB016CC02), the menu panel's vertex shader (issue 179). The dumps (vs_F8B8F9BD03EE64A5.dxbc
 // and vs_5DAD41AA66757CE3.dxbc) show the same unpack of the packed vertex, the same instance record and the same clip rows (cb0[4..7] against the position minus cb1[274]; cb1[275] on 334925), so the sheet's
 // geometry shader inverts them alike; the 2016-index count and the turret gates are what tell it from the menu panel's other draws (6 indices in the dump).
-inline constexpr uint64_t kGunnerSheetVs = 0x5DAD41AA66757CE3ull;
+inline constexpr uint64_t kGunnerSheetVs = 0xD3C1A35B5A0136EAull;
 inline constexpr uint64_t kGunnerSheetAltVs = 0xF8B8F9BD03EE64A5ull;
 inline constexpr uint64_t kGunnerCardsVs = 0xB232077D472397FDull;
 inline constexpr uint32_t kGunnerSheetIndices = 2016;
