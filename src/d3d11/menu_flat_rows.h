@@ -80,6 +80,10 @@ inline constexpr FlatPageRow kFlatVisualRows[] = {
     // Haze and Light cones (2026-12-02): the game's scatter and lamp cones, each left out everywhere when off (haze_toggle.h). Live.
     {"visual", "haze", FlatRowRead::Allowlist},
     {"visual", "light_cones", FlatRowRead::Allowlist},
+    // Normal-space dust appearance (2026-12-02): gain adds additive copies, offset copy adds one small viewport-offset copy.
+    // Beside the other scene effects, not after the HDR rows where a scroll hid them. Both live, menu visual, and affect flat/vscreen dust draws.
+    {"fix", "normal_space_dust_gain", FlatRowRead::Allowlist},
+    {"fix", "normal_space_dust_offset_copy", FlatRowRead::Allowlist},
     // Character motion (2026-11-14): on-foot characters' own motion for the temporal AA (the second skin, engine_velocity.cpp). Live.
     {"fix", "character_motion", FlatRowRead::Allowlist},
     // HDR output (2026-11-15): fix.hdr, takes a restart (the swapchain's format is settled when it is created); the menu marks a change pending.
@@ -99,10 +103,6 @@ inline constexpr FlatPageRow kFlatVisualRows[] = {
     // (menu.cpp addFlatVisualRows, read as F8 opens: the flat pages are rebuilt at every open). Not dimmed: the probe reads the SDR picture too.
     {"advanced", "hdr_probe", FlatRowRead::Allowlist},
     // HDR HUD highlights: a row 2026-12-02 to 2026-12-04; advanced.hdr_hud_peak is 1.0 by default and an ini override now.
-    // Normal-space dust appearance (2026-12-02): gain adds additive copies, offset copy adds one small viewport-offset copy.
-    // Both live, menu visual, and affect flat/vscreen dust draws.
-    {"fix", "normal_space_dust_gain", FlatRowRead::Allowlist},
-    {"fix", "normal_space_dust_offset_copy", FlatRowRead::Allowlist},
 };
 inline constexpr size_t kFlatVisualRowCount = sizeof(kFlatVisualRows) / sizeof(kFlatVisualRows[0]);
 
