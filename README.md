@@ -132,6 +132,22 @@ The game folder gets an `edup_logs` folder (`edvr_logs` before the ED-UP
 rename), and each session writes an `edvr_gfx_*.log` there. Its first line
 names the version.
 
+## Display problems on macOS
+
+These come from macOS or CrossOver, not from the patch, but they show up in
+the game:
+
+- **Fullscreen blanks an external display, or Alt+Tab gets stuck or leaves
+  the desktop at the panel's full resolution.** On a MacBook with ProMotion,
+  set the built-in display's refresh rate to 120 Hz in System Settings >
+  Displays (not ProMotion). Fullscreen then behaves. Borderless is not
+  affected either way.
+- **HDR highlights look flat or clipped** (a lamp grille or a bright edge
+  merging into one patch), though HDR screenshots look right. Since a
+  macOS 27.3 update (December 2026) the built-in display can start in a
+  state that clips highlights. Change the display's resolution in System
+  Settings > Displays and change it back; this lasts until the next restart.
+
 ## Settings
 
 Settings are in `edup-flat.ini` next to the game; F8 changes them in the game.
