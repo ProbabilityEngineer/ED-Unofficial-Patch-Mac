@@ -91,11 +91,11 @@ inline int flatPairFactsTests() {
     }
     // ---- the cockpit holograms (2026-11-21): flat takes the family, the target sphere's verified pairs with it ----
     expect(flatUiLayerTakesFamily(UiLayerFamily::kHoloGeneric), "flat takes the cockpit hologram family");
-    expect(flatUiFamilyOf(0x94D5C556DFD6D705ull, 0x912477AEF6958379ull) == UiLayerFamily::kNone &&
-               flatUiFamilyFor(0x94D5C556DFD6D705ull, 0x912477AEF6958379ull, false, true) == UiLayerFamily::kNone,
+    expect(flatUiFamilyOf(0x65A104DD004F56B8ull, 0x912477AEF6958379ull) == UiLayerFamily::kNone &&
+               flatUiFamilyFor(0x65A104DD004F56B8ull, 0x912477AEF6958379ull, false, true) == UiLayerFamily::kNone,
            "flat leaves the star glare pair (94D5C556 / 912477AE) in the scene");
-    expect(flatUiFamilyOf(0x5559BD94B6852E83ull, 0xEA02FAC2BD6C643Cull) == UiLayerFamily::kHoloGeneric &&
-               flatUiFamilyOf(0x9611A454527F7FEBull, 0x1E1C49DC51C0E509ull) == UiLayerFamily::kHoloGeneric,
+    expect(flatUiFamilyOf(0x8F0406C30FE7F2DCull, 0xF98A4172A82672DDull) == UiLayerFamily::kHoloGeneric &&
+               flatUiFamilyOf(0x9611A454527F7FEBull, 0x17CAE5374E4920D6ull) == UiLayerFamily::kHoloGeneric,
            "...the target sphere and a radar contact are named in it");
     // ---- the backing's darken-only issue (2026-11-21): the layer's light times (1 - alpha), its transmittance untouched; over shapes only ----
     {

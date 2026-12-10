@@ -222,7 +222,7 @@ inline void wiring() {
     check(text.find("== ui_holo_remap::kVs")==std::string::npos,"no hologram-only gate is left in front of the remap");
     check(text.substr(need,prep-need).find("f.crispHdr")!=std::string::npos,"needsRemap is told whether the draw is an HDR take");
 }
-// The cockpit comms panel's glass (PS 4981B99A0B30E9E2, 2604 bytes; not a fixture: the repository ships no game bytecode
+// The cockpit comms panel's glass (PS 0DF415FBB70AF12F, 2604 bytes; not a fixture: the repository ships no game bytecode
 // beyond upstream's). Its recipe is checked on a hand-built program with the glass's own declarations and its first two
 // instructions token for token (read from the game's program by D3DDisassemble, 2026-11-21): SV_Position in v1, the
 // position scaled by cb1[332].zw, then taken to NDC. The edit must insert the same remap the frosted base gets, read v1
