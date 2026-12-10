@@ -38,11 +38,11 @@ inline FlatProjectionRecipes flatProjectionDrawRecipes(uint64_t vs, uint64_t ps)
         result.requests[0].patches[1] = {L::InverseUvRay,kFlatDeferredInverseFirstRow*16,{}}; break;
     case 0xF8FA801F2CB1E27Cull: result.add(S::Vertex,2,L::InverseClip,11); break;
     case 0x5453D19B6D362364ull:
-        if (ps == 0xF321711CF47EB970ull) result.add(S::Vertex,2,L::ForwardColumns,6); break;
+        if (ps == 0x93834CF07473437Cull) result.add(S::Vertex,2,L::ForwardColumns,6); break;
     case 0xA2C2D5510BF1926Dull:
         if (ps == 0x3AD8AABF289A1D8Eull) result.add(S::Vertex,2,L::ForwardColumns,7); break;
     case 0x9B34C331902DC1EDull:
-        if (ps == 0x3B3433E4FEBBC37Bull) result.add(S::Vertex,2,L::ForwardColumns,8); break;
+        if (ps == 0x1DDF92CA04191F82ull) result.add(S::Vertex,2,L::ForwardColumns,8); break;
     default: break;
     }
     // Additional exact companions observed in the Epic f1ea02fe flight.
@@ -91,8 +91,8 @@ inline FlatProjectionRecipes flatProjectionDrawRecipes(uint64_t vs, uint64_t ps)
     case 0xDF3503CD07F9B10Cull:
         if (ps == 0x8C08EB252B0F6095ull || ps == 0x76BF170A625F18E3ull ||
             ps == 0x02CC981DF36257C3ull) result.add(S::Vertex,2,L::ForwardColumns,6); break;
-    case 0xB932058F26B76691ull: if (ps == 0x65861AC394D51526ull) result.add(S::Vertex,2,L::ForwardColumns,6); break;
-    case 0x9611A454527F7FEBull: if (ps == 0x1E1C49DC51C0E509ull) result.add(S::Vertex,2,L::ForwardColumns,7); break;
+    case 0xB932058F26B76691ull: if (ps == 0xC35DCD932351F64Full) result.add(S::Vertex,2,L::ForwardColumns,6); break;
+    case 0x9611A454527F7FEBull: if (ps == 0x17CAE5374E4920D6ull) result.add(S::Vertex,2,L::ForwardColumns,7); break;
     default: break;
     }
     // Epic ce715126, 2026-09-24: exact companions in the scene draw audit.
