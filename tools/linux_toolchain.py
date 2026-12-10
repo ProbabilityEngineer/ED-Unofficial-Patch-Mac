@@ -502,6 +502,48 @@ def list_graphics(root):
     return 0
 
 
+def _rig_labels(build_bat):
+    labels = set()
+    for line in Path(build_bat).read_text(encoding="utf-8", errors="replace").splitlines():
+        s = line.strip()
+        if s.startswith(":rig_"):
+            labels.add(s[len(":rig_"):])
+    return labels
+
+
+def run_rig(layout, root, rigs):
+    """Run one or more build.bat :rig_<label> targets against build/graphics-compile (requires a prior build-graphics)."""
+    root = Path(root).resolve()
+    bat = root / "build.bat"
+    known = _rig_labels(bat)
+    unknown = [r for r in rigs if r not in known]
+    if unknown:
+        print("linux_toolchain: unknown rig label(s) in %s: %s" % (bat, ", ".join(unknown)))
+        return 1
+    gen_hdr = root / "build" / "graphics-compile" / "gen" / "edvr_version.h"
+    if not gen_hdr.is_file():
+        print("linux_toolchain: %s is missing; run build-graphics first" % gen_hdr)
+        return 1
+    missing = [label for label, ok, required, _d in checks(layout, root) if required and not ok]
+    if missing:
+        print("linux_toolchain: not ready (%s); run python3 tools/linux_toolchain.py setup" % ", ".join(missing))
+        return 1
+    deps = [row[0] for row in deps_for(root) if (layout.deps / row[0] / row[4]).is_file()]
+    passed, failed = [], []
+    with _tree_lock(root):
+        describe = compile_only.describe(root)
+        env = wine_env(layout, describe, deps)
+        env["EDUP_BUILD_GUARDED"] = "1"
+        _start_pdb_server(layout, env)
+        for rig in rigs:
+            argv = ["wine", "cmd", "/c", to_wine(bat), "--compile-only", "--graphics-only", "--rig", rig]
+            rc = _run(argv, cwd=root, env=env)
+            (failed if rc else passed).append(rig)
+    print("linux_toolchain: rigs: %d passed, %d failed%s" % (
+        len(passed), len(failed), (" (" + ", ".join(failed) + ")") if failed else ""))
+    return 1 if failed else 0
+
+
 def dxmt_record(layout):
     """The file holding the DXMT checkout's path: .toolchains/dxmt-checkout, beside the Windows toolchain."""
     return layout.home.parent / "dxmt-checkout"
@@ -761,18 +803,43 @@ def self_test():
             expect(build_dlls(layout, root) == 1, "a build.bat without --compile-only was run")
         expect(not calls, "build-dlls ran a step it should not have: %r" % calls)
 
-        # --dry-run belongs to setup: build-dlls refuses it before it removes or builds anything.
+        # --dry-run belongs to setup: build-dlls, doctor and run-rig refuse it before acting.
         ran = []
         globals()["_run_build"] = lambda *a, **k: ran.append(a) or 0
         receipt.write_bytes(b"{}")
-        for command in ("build-dlls", "doctor"):
+        for command in ("build-dlls", "doctor", "run-rig"):
             try:
                 with contextlib.redirect_stderr(io.StringIO()):
-                    main([command, "--root", str(root), "--clean", "--dry-run"])
+                    extra = ["optimized_station_test"] if command == "run-rig" else ["--clean"]
+                    main([command, "--root", str(root), *extra, "--dry-run"])
                 refused = False
             except SystemExit as stop:
                 refused = stop.code == 2
             expect(refused and not ran and receipt.is_file(), "%s --dry-run was not refused before it acted" % command)
+
+        # run-rig: validates labels and generated headers before calling Wine, and returns non-zero if any rig fails.
+        rig_root = temporary / "rig-repo"
+        rig_root.mkdir(parents=True)
+        (rig_root / "build.bat").write_bytes(b"@echo off\r\n:rig_alpha\r\nexit /b 0\r\n:rig_beta\r\nexit /b 0\r\n")
+        rig_calls = []
+        globals()["_run"] = lambda argv, cwd=None, env=None: (rig_calls.append(argv), 1 if argv[-1] == "beta" else 0)[1]
+        saved_pdb = globals()["_start_pdb_server"]
+        globals()["_start_pdb_server"] = lambda layout_, env_: None
+        try:
+            with contextlib.redirect_stdout(io.StringIO()):
+                expect(run_rig(layout, rig_root, ["nope"]) == 1 and not rig_calls, "unknown rig label was not refused")
+                expect(run_rig(layout, rig_root, ["alpha"]) == 1 and not rig_calls, "missing edvr_version.h was not refused")
+                gen_hdr = rig_root / "build" / "graphics-compile" / "gen" / "edvr_version.h"
+                gen_hdr.parent.mkdir(parents=True)
+                gen_hdr.write_text("#define EDVR_VERSION \"test\"\n", encoding="utf-8")
+                expect(run_rig(layout, rig_root, ["alpha"]) == 0 and len(rig_calls) == 1, "passing rig failed")
+                expect(rig_calls[0][-4:] == ["--compile-only", "--graphics-only", "--rig", "alpha"],
+                       "run-rig argv wrong: %r" % rig_calls[0])
+                expect(run_rig(layout, rig_root, ["alpha", "beta"]) == 1 and len(rig_calls) == 3,
+                       "failing rig did not return non-zero")
+        finally:
+            globals()["_start_pdb_server"] = saved_pdb
+            globals()["_run"] = lambda argv, cwd=None, env=None: calls.append(argv) or 0
 
         # build-graphics keeps each build; pruning keeps the newest and touches only its own folders.
         arch = temporary / "arch"
@@ -844,7 +911,8 @@ def self_test():
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("command", nargs="?", choices=("setup", "doctor", "build-dlls", "build-graphics", "list-graphics"))
+    parser.add_argument("command", nargs="?", choices=("setup", "doctor", "build-dlls", "build-graphics", "list-graphics", "run-rig"))
+    parser.add_argument("rigs", nargs="*", help="run-rig: one or more build.bat :rig_<name> labels")
     parser.add_argument("--root", type=Path, default=REPO, help="the tree build-dlls compiles (default: this checkout)")
     parser.add_argument("--clean", action="store_true", help="build-dlls, build-graphics: build from clean")
     parser.add_argument("--keep", type=int, default=GRAPHICS_KEEP,
@@ -863,6 +931,10 @@ def main(argv=None):
         parser.error("a command or --self-test is required")
     if args.dry_run and args.command != "setup":
         parser.error("--dry-run is for setup only; %s has no dry run" % args.command)
+    if args.command == "run-rig" and not args.rigs:
+        parser.error("run-rig requires at least one rig label (e.g. optimized_station_test)")
+    if args.command != "run-rig" and args.rigs:
+        parser.error("unexpected arguments for %s: %s" % (args.command, " ".join(args.rigs)))
     if os.name == "nt":
         print("linux_toolchain: on Windows, run build.bat itself")
         return 2
@@ -878,6 +950,8 @@ def main(argv=None):
                               dxmt=str(args.dxmt) if args.dxmt else None)
     if args.command == "list-graphics":
         return list_graphics(args.root)
+    if args.command == "run-rig":
+        return run_rig(layout, args.root, args.rigs)
     return build_dlls(layout, args.root, clean=args.clean)
 
 

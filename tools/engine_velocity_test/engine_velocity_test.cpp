@@ -74,9 +74,12 @@
 
 using Microsoft::WRL::ComPtr;
 
-// The linked draw half uses the same internal binding guard as production;
-// the rig does not link the flat readback module that normally defines it.
-namespace edvr { thread_local bool g_flatComputeInternal = false; }
+// The linked draw half uses the same internal binding guard and DXMT capability
+// query as production; this rig does not link flat_compute_readback or metal_fx_engine.
+namespace edvr {
+thread_local bool g_flatComputeInternal = false;
+bool dxmtFixesPartialWriteMaskDiscard(ID3D11DeviceContext*) { return true; }
+}
 
 namespace {
 unsigned g_checks = 0;
@@ -445,19 +448,6 @@ int wmain(int argc, wchar_t** argv) {
         {0x2046C2F60892FFB1ull, 0x4757660E153ACDE9ull},   // 2026-11-01: the NPC hair's forward pass
         {0xBE0937494FCBFB31ull, 0x6F6C07795D7C8ACCull},   // 2026-11-05: the commander's suit and helmet
         {0xDB14AF2F2F33D220ull, 0x98B178C1002F5CBCull},   // 2026-11-05: an NPC's eyes
-    };
-    constexpr NpcPair flatNpcPairs[] = {
-        {0xB959D660CFF69FDFull, 0x634A942BBE49F2BDull},
-        {0x9431170286419DBAull, 0x249A9F129BD0A4E9ull}, {0x3A1F9455F5460BC6ull, 0xBDEC75BB5FD84820ull},
-        {0x2046C2F60892FFB1ull, 0x4757660E153ACDE9ull},
-        {0xBE0937494FCBFB31ull, 0x6F6C07795D7C8ACCull},
-    };
-    constexpr NpcPair flatOnlyNpcPairs[] = {
-        {0x2046C2F60892FFB1ull, 0x159BB11A8C0FBC9Bull},
-    };
-    constexpr NpcPair vrOnlyNpcPairs[] = {
-        {0x67AE6A496923EFE7ull, 0xA63F538442BEB4F0ull},
-        {0xDB14AF2F2F33D220ull, 0x98B178C1002F5CBCull},
     };
     constexpr NpcPair flatNpcPairs[] = {
         {0xB959D660CFF69FDFull, 0x634A942BBE49F2BDull},
