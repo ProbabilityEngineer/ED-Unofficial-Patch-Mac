@@ -718,9 +718,15 @@ void applyAutoRelease(hdrrules::HdrNits* n, const hdrrules::EdrReading& r) {
     const hdrrules::AutoRelease prev = g.autoRel;
     g.autoRel = (peak > 0.0f && n->scene > 0.0f) ? hdrrules::autoRelease(peak / n->scene) : hdrrules::AutoRelease{};
     if (g.autoRel.fitted != prev.fitted || std::fabs(g.autoRel.yr - prev.yr) >= 0.01f) {
-        if (g.autoRel.fitted)
-            Log::get().note("hdr: highlights from auto: the display's headroom %.2f (peak %.0f / scene white %.0f nits): Elite's curve up to "
-                            "%.0f%% of white, then a power %.3f that reaches the peak at %.0f x mid grey",
+        if (g.autoRel.fitted && g.huePreserve) {
+            // hdr_highlights = hue (the default): the shader's autoHueRolloff, not the fitted power (only channel uses that).
+            const float headroom = peak / n->scene;
+            Log::get().note("hdr: highlights from auto (hue): the display's headroom %.2f (peak %.0f / scene white %.0f nits): Vivid's "
+                            "curve up to %.0f%% of white, then the brightest channel rolls off, colour kept, to the peak at %.0f x mid grey",
+                            headroom, peak, n->scene, 100.0f * std::min(1.0f, 0.8f * headroom), hdrrules::kAutoLevelMidGreys);
+        } else if (g.autoRel.fitted)
+            Log::get().note("hdr: highlights from auto (channel): the display's headroom %.2f (peak %.0f / scene white %.0f nits): Elite's "
+                            "curve up to %.0f%% of white, then a power %.3f per channel that reaches the peak at %.0f x mid grey",
                             peak / n->scene, peak, n->scene, 100.0f * g.autoRel.yr, g.autoRel.k, hdrrules::kAutoLevelMidGreys);
         else
             Log::get().note("hdr: highlights from auto: no usable display headroom (peak %.0f, scene white %.0f nits): 60%% white is used",
