@@ -313,6 +313,12 @@ DWORD WINAPI locateThread(void*) {
     return 0;
 }
 
+void startLocate() {
+    HANDLE thread = CreateThread(nullptr, 0, &locateThread, nullptr, 0, nullptr);
+    if (thread) CloseHandle(thread);
+    else standDown("the thread that finds the pump's calls did not start");
+}
+
 }  // namespace
 
 void netKeepaliveInstall() noexcept {
@@ -329,9 +335,7 @@ void netKeepaliveInstall() noexcept {
             standDown(gameBuildText());
             return;
         }
-        HANDLE thread = CreateThread(nullptr, 0, &locateThread, nullptr, 0, nullptr);
-        if (thread) CloseHandle(thread);
-        else standDown("the thread that finds the pump's calls did not start");
+        startLocate();
         return;
     }
     const auto base = reinterpret_cast<std::uintptr_t>(GetModuleHandleW(nullptr));
@@ -356,8 +360,12 @@ void netKeepaliveInstall() noexcept {
     const bool prologuePins = sameBytes(initPrologue, kKeepInitPrologue, sizeof(kKeepInitPrologue)) &&
                               sameBytes(cleanupPrologue, kKeepCleanupPrologue, sizeof(kKeepCleanupPrologue));
     if (!keepArming(true, true, callPins, prologuePins)) {
-        standDown(callPins ? "curl_multi_init or curl_multi_cleanup does not begin with build 334925's bytes"
-                           : "the pump's call to curl_multi_init or curl_multi_cleanup is not build 334925's bytes");
+        // A build the game-build table knows that is not 334925 (337337 since the upstream 0.24 merge): find the calls by
+        // their bytes, as on an unknown build. The search stands down by itself if it does not find each exactly once.
+        Log::get().note("connection reuse: %s; finding the pump's calls by their bytes instead",
+                        callPins ? "curl_multi_init or curl_multi_cleanup does not begin with build 334925's bytes"
+                                 : "the pump's call to curl_multi_init or curl_multi_cleanup is not build 334925's bytes");
+        startLocate();
         return;
     }
 
