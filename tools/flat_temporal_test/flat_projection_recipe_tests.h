@@ -103,8 +103,8 @@ inline int flatProjectionRecipeTests() {
         {0xADDFAD4A6ABE2A97ull,0xC49F999F7D3C801Dull,0,FlatProjectionPatchLayout::ForwardDp4,4},
         {0xBA25E5C3C5001497ull,0x6EAA86EFE135B2D4ull,0,FlatProjectionPatchLayout::ForwardDp4,4},
         {0xDBF16A9F9B1E37C7ull,0xCFABD28247E7DA9Eull,0,FlatProjectionPatchLayout::ForwardDp4,4},
-        {0x24214E7C45496BE0ull,0x0C8FCDB6A3BECCE6ull,2,FlatProjectionPatchLayout::ForwardColumns,8},
-        {0x24214E7C45496BE0ull,0xEC998602427115F3ull,2,FlatProjectionPatchLayout::ForwardColumns,8},
+        {0x1EEA0A40E001BB7Aull,0x49BD3C06FF10CF20ull,2,FlatProjectionPatchLayout::ForwardColumns,7},
+        {0x1EEA0A40E001BB7Aull,0xEC998602427115F3ull,2,FlatProjectionPatchLayout::ForwardColumns,7},
         {0xA1B7CFCD0BE7493Eull,0x2DB678B6B558B604ull,2,FlatProjectionPatchLayout::ForwardDp4,10},
         {0xCE24A73943632F55ull,0x1F64463B15189104ull,2,FlatProjectionPatchLayout::ForwardDp4,10},
         // Complete menu VS/PS blobs from the Epic 5c78c34d flight.
@@ -483,7 +483,7 @@ inline int flatProjectionRecipeTests() {
         {0xB932058F26B76691ull,0x0FAE3495E01DE787ull,2,FlatProjectionPatchLayout::ForwardColumns,6},
         {0xDF3503CD07F9B10Cull,0x76BF170A625F18E3ull,2,FlatProjectionPatchLayout::ForwardColumns,6},
         {0x9611A454527F7FEBull,0x5270C41523EAF95Aull,2,FlatProjectionPatchLayout::ForwardColumns,7},
-        {0xA2C2D5510BF1926Dull,0x4F39912FEED610E2ull,2,FlatProjectionPatchLayout::ForwardColumns,7},
+        {0xBF08C0104A38A843ull,0x4F39912FEED610E2ull,2,FlatProjectionPatchLayout::ForwardColumns,7},
         {0x8D82BA2B60F10B95ull,0x9FDA9FAB05B654BDull,2,FlatProjectionPatchLayout::ForwardColumns,8},
     };
     expect(sizeof(epicFlight)/sizeof(epicFlight[0])==16,

@@ -39,8 +39,8 @@ inline FlatProjectionRecipes flatProjectionDrawRecipes(uint64_t vs, uint64_t ps)
     case 0xF8FA801F2CB1E27Cull: result.add(S::Vertex,2,L::InverseClip,11); break;
     case 0x5453D19B6D362364ull:
         if (ps == 0x93834CF07473437Cull) result.add(S::Vertex,2,L::ForwardColumns,6); break;
-    case 0xA2C2D5510BF1926Dull:
-        if (ps == 0x3AD8AABF289A1D8Eull) result.add(S::Vertex,2,L::ForwardColumns,7); break;
+    case 0xBF08C0104A38A843ull:
+        if (ps == 0x58EB965B872A735Bull) result.add(S::Vertex,2,L::ForwardColumns,7); break;
     case 0x8D82BA2B60F10B95ull:
         if (ps == 0x1DDF92CA04191F82ull) result.add(S::Vertex,2,L::ForwardColumns,8); break;
     default: break;
@@ -150,9 +150,9 @@ inline FlatProjectionRecipes flatProjectionDrawRecipes(uint64_t vs, uint64_t ps)
     // EC998602 (Epic 20260927_132414, EDHM chain) is the same radar
     // local-key marker recoloured through EDHM's t120 config tree --
     // colour-only, identical cb row profile, no projection consumer.
-    case 0x24214E7C45496BE0ull:
-        if (ps == 0x0C8FCDB6A3BECCE6ull || ps == 0xEC998602427115F3ull)
-            result.add(S::Vertex,2,L::ForwardColumns,8); break;
+    case 0x1EEA0A40E001BB7Aull:   // 337337 (was 24214E7C): one cb2 row fewer before the clip matrix, now cb2[7..10]
+        if (ps == 0x49BD3C06FF10CF20ull || ps == 0xEC998602427115F3ull)
+            result.add(S::Vertex,2,L::ForwardColumns,7); break;
     case 0xA1B7CFCD0BE7493Eull: if (ps == 0x2DB678B6B558B604ull) result.add(S::Vertex,2,L::ForwardDp4,10); break;
     case 0xCE24A73943632F55ull: if (ps == 0x1F64463B15189104ull) result.add(S::Vertex,2,L::ForwardDp4,10); break;
     default: break;
@@ -398,7 +398,7 @@ inline FlatProjectionRecipes flatProjectionDrawRecipes(uint64_t vs, uint64_t ps)
     case 0xB932058F26B76691ull: if (ps == 0x0FAE3495E01DE787ull) result.add(S::Vertex,2,L::ForwardColumns,6); break;
     case 0xDF3503CD07F9B10Cull: if (ps == 0x76BF170A625F18E3ull) result.add(S::Vertex,2,L::ForwardColumns,6); break;
     case 0x9611A454527F7FEBull: if (ps == 0x5270C41523EAF95Aull) result.add(S::Vertex,2,L::ForwardColumns,7); break;
-    case 0xA2C2D5510BF1926Dull: if (ps == 0x4F39912FEED610E2ull) result.add(S::Vertex,2,L::ForwardColumns,7); break;
+    case 0xBF08C0104A38A843ull: if (ps == 0x4F39912FEED610E2ull) result.add(S::Vertex,2,L::ForwardColumns,7); break;
     case 0x8D82BA2B60F10B95ull: if (ps == 0x9FDA9FAB05B654BDull) result.add(S::Vertex,2,L::ForwardColumns,8); break;
     default: break;
     }
