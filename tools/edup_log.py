@@ -7248,11 +7248,11 @@ FZ_GFX_COUNTS_RE = re.compile(r"monitor: long frame counts reason=(?P<reason>\w+
 FZ_GFX_WORST_RE = re.compile(
     r"monitor: worst long frame (?P<rank>\d+) of (?P<of>\d+): (?P<ms>[0-9.]+) ms between Presents, ended (?P<ended>\d\d:\d\d:\d\d\.\d{3}) "
     r"\(frame (?P<frame>\d+), runtime sequence (?P<seq>\d+), runtime cycle (?P<cycle>[0-9.]+ ms|unavailable)\)(?:; (?P<note>.*?))?\s*$")
-# The sampler's one state line, at the first Present: `armed. ...`, `off (advanced.freeze_location = off). ...` or `could not start its watchdog thread; ...`.
+# The sampler's one state line, at the first Present: `armed. ...`, `off. ...` (older: `off (advanced.freeze_location = off). ...`) or `could not start its watchdog thread; ...`.
 FZ_SAMPLER_STATE_RE = re.compile(r"stall sampler: (?P<text>(?P<state>armed|off|could not start)\b.*?)\s*$")
 FZ_STALL_COUNTS_RE = re.compile(r"stall sampler counts reason=(?P<reason>\w+) (?P<kv>[^;]*)")
-# advanced.freeze_test_ms: the test trigger's two lines (the key as read, then the sleep itself, written just before the render thread sleeps).
-FZ_TEST_ARMED_RE = re.compile(r"freeze test: advanced\.freeze_test_ms = (?P<ms>\d+)\.")
+# freeze_test_ms (older logs: advanced.freeze_test_ms): the test trigger's two lines (the key as read, then the sleep itself, written just before the render thread sleeps).
+FZ_TEST_ARMED_RE = re.compile(r"freeze test: (?:advanced\.)?freeze_test_ms = (?P<ms>\d+)\.")
 FZ_TEST_SLEEP_RE = re.compile(r"freeze test: the render thread sleeps (?P<ms>\d+) ms now\.")
 # A sample's line: the head is fixed; what follows `thread N` is read piece by piece, because it grew (`suspended N us`, then a note that the stack
 # pointer was outside the thread's stack, then `EDVR code on the stack: yes|no`, with the frame count and the innermost EDVR frame when yes).
@@ -7502,7 +7502,7 @@ FZ_VRAM_ADAPTER_RE = re.compile(r"; adapter (?P<name>.+?); this process's")
 FZ_VRAM_UNAVAILABLE_RE = re.compile(r"^vram: unavailable -- (?P<why>.*?)\. No vram: line")
 FZ_VRAM_KEYS = ("local_used_mb", "local_budget_mb", "local_pct", "nonlocal_used_mb", "nonlocal_budget_mb", "nonlocal_pct")
 FZ_SLOWTEST_ARMED_RE = re.compile(
-    r"^slow test: advanced\.slow_test_ms = (?P<ms>\d+)\. (?P<start>\d+) s from now the runtime holds every xrEndFrame it makes (?P<ms2>\d+) ms longer, "
+    r"^slow test: (?:advanced\.)?slow_test_ms = (?P<ms>\d+)\. (?P<start>\d+) s from now the runtime holds every xrEndFrame it makes (?P<ms2>\d+) ms longer, "
     r"for (?P<span>\d+) s")
 FZ_SLOWTEST_BEGAN_RE = re.compile(r"^slow test: the hold begins now: every xrEndFrame is held (?P<ms>\d+) ms longer for (?P<span>\d+) s\.")
 FZ_SLOWTEST_ENDED_RE = re.compile(r"^slow test: the hold ended\.")
@@ -8850,7 +8850,7 @@ def self_test_freezes():
                 "monitor: long frame counts reason=%s %s;",
                 "monitor: worst long frame %u of %u: %.1f ms between Presents, ended %s (frame %llu, runtime",
                 "runtime cycle %s)%s%s",
-                "freeze test: advanced.freeze_test_ms = %d.",
+                "freeze test: freeze_test_ms = %d.",
                 "freeze test: the render thread sleeps %d ms now.")),
             (("src", "common", "stall_sampler.h"), (
                 '"stall: the render thread stalled %u ms in "', '"; owner "', '"; stack "',
@@ -8859,7 +8859,7 @@ def self_test_freezes():
                 '"; ED-UP code on the stack: yes (%u frame%s, innermost "', '"; ED-UP code on the stack: no."',
                 '"stall: sample %u of %u at %u ms failed: %s; last Present returned in frame %llu, thread %lu."')),
             (("src", "d3d11", "stall_watch.cpp"), (
-                "stall sampler: off (advanced.freeze_location = off).", "stall sampler: armed. The render thread (thread %lu)",
+                "stall sampler: off.", "stall sampler: armed. The render thread (thread %lu)",
                 "stall sampler: could not start its watchdog thread", "stall sampler counts reason=%s episodes=%u samples=%u skipped_rate_limit=%u failures=%u")),
             (("src", "openxr", "long_cycle_line.h"), ('"native_long_cycle_worst,rank=%u,of=%u,utc=%s,%s"',
                                                       '"%s,reason=%s,count=%llu,logged=%llu,threshold=2x_period,%s"')),
@@ -9442,6 +9442,13 @@ def self_test_freezes():
         case("the test with the sampler off needs no samples", run(gfx_flight(items=test_items()[:2], ms=1200.0, sampler=sampler_off,
                                                                               fkw=dict(sampler="off (advanced.freeze_location = off)")), rt_flight(cycles=t_cycles)),
              0, "PASS", "  PASS  FREEZE TEST: %s, with its LONG FRAME line, a runtime cycle of 1200.0 ms, no stall samples (the sampler is not armed, so none were due)" % t_head)
+        # 0.24+ bare key forms (no `advanced.` prefix in freeze test / stall sampler off lines).
+        test_armed_024 = "freeze test: freeze_test_ms = 1200. Sixty seconds from now the render thread sleeps 1200 ms, once, to test the freeze lines and the stall sampler. Set it back to 0."
+        sampler_off_024 = g(T0 + 1.5, "stall sampler: off. The log will not name where the render thread was during a freeze; the FREEZE and LONG FRAME lines are unaffected.")
+        case("0.24+ bare freeze_test_ms and stall sampler off lines parse as PASS",
+             run(gfx_flight(items=[(-59000, test_armed_024), (4, test_sleep % 1200)], ms=1200.0, sampler=sampler_off_024, fkw=dict(sampler="off")),
+                 rt_flight(cycles=t_cycles)),
+             0, "PASS", "  PASS  FREEZE TEST: %s, with its LONG FRAME line, a runtime cycle of 1200.0 ms, no stall samples (the sampler is not armed, so none were due)" % t_head)
         lonely = list(gopen) + [armed, g(T0 + 2.0, test_armed % (1200, 1200)), g(T0 + 62.0, test_sleep % 1200), g(CLOSE, gcounts("session_close", long_b=(40, 15, 4, 0, 0)))]
         case("a test sleep that no FREEZE line holds is a STOP", run(lonely, quiet_r), 1, "STOP",
              "  STOP  FREEZE TEST: the test slept 1200 ms at 23:21:02.000, a frame of 250 ms or more, and no FREEZE line holds it: it must always get a line",
@@ -9566,7 +9573,7 @@ def self_test_slow_regime():
                 '"vram: QueryVideoMemoryInfo failed for the local segment group (hr 0x%08lX); no line is written until "',
                 '"over_budget"', '"back_under_budget"', '"pressure"', '"periodic"')),
             (("src", "d3d11", "perf_monitor.cpp"), (
-                '"slow test: advanced.slow_test_ms = %d. %llu s from now the runtime holds every xrEndFrame it makes %d ms longer, "',
+                '"slow test: slow_test_ms = %d. %llu s from now the runtime holds every xrEndFrame it makes %d ms longer, "',
                 '"for %llu s, to test the end-frame episode and slow-regime lines. Set it back to 0."',
                 '"slow test: the hold begins now: every xrEndFrame is held %u ms longer for %llu s."', '"slow test: the hold ended. The runtime\'s frames are as they were."')),
             (("src", "openxr", "native_runtime_host.h"), (
@@ -10115,6 +10122,11 @@ def self_test_slow_regime():
         case("a test whose SLOW line has no graphics-memory figures beside an armed watch", run(test_flight(fig=False)), 4, "SLOW",
              "the chain lacks the graphics-memory figures on the SLOW line")
         case("the key read and no hold line: the session ended first", run((quiet[0][:-1] + [g(T0 + 2.0, t_armed), quiet[0][-1]], quiet[1])), 0, "WARN",
+             "  WARN  SLOW TEST: advanced.slow_test_ms = 80 was read, but the log has no `the hold begins now` line: the session ended before the hold began")
+        t_armed_024 = ("slow test: slow_test_ms = 80. 90 s from now the runtime holds every xrEndFrame it makes 80 ms longer, for 40 s, to test the end-frame episode and "
+                       "slow-regime lines. Set it back to 0.")
+        case("0.24+ bare slow_test_ms armed line parses and warns when session ends before hold",
+             run((quiet[0][:-1] + [g(T0 + 2.0, t_armed_024), quiet[0][-1]], quiet[1])), 0, "WARN",
              "  WARN  SLOW TEST: advanced.slow_test_ms = 80 was read, but the log has no `the hold begins now` line: the session ended before the hold began")
         case("a hold the graphics log never said ended, long after it should have", run(test_flight(ended=False)), 4, "SLOW",
              "the chain lacks the graphics log's `the hold ended` line")
