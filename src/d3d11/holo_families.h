@@ -32,7 +32,7 @@ namespace edvr {
 // glow. Unlike kHoloPanel these carry no per-family coverage shader at
 // all -- eye dump eye_135907, frame 17847: the radar star icon over sky
 // carried the sky's motion at 0% AA depth coverage.
-constexpr uint64_t kHoloIconCore     = 0x855D6B4132A573C7ull;   // 337337 (was F8D8A92E): inferred, the only radar VS with SV_POSITION in o3 and a textured PS (A7D3B388)
+constexpr uint64_t kHoloIconCore     = 0x855D6B4132A573C7ull;   // 337337 (was F8D8A92E), with ps A7D3B388: confirmed drawn after the stalk on the ship radar (census 2026-12-10 13:01:39)
 constexpr uint64_t kHoloCoronaFamily = 0x1F148B1E2B0E3584ull;
 constexpr uint64_t kHoloIconStalkA   = 0x2A6B42C61152A2B2ull;   // 337337 (was DF3503CD)
 constexpr uint64_t kHoloIconStalkB   = 0x5453D19B6D362364ull;

@@ -88,7 +88,7 @@ inline FlatProjectionRecipes flatProjectionDrawRecipes(uint64_t vs, uint64_t ps)
     case 0x8289669D93A18C1Dull: if (ps == 0xC6E6E419DA9F6FADull) result.add(S::Vertex,2,L::ForwardDp4,10); break;
     case 0x963B52C73B4143ACull: if (ps == 0x50364C9D994141D5ull) result.add(S::Vertex,2,L::ForwardDp4,10); break;
     // b2[6..9] and [7..10]: clip is a scalar-weighted row sum.
-    case 0x2A6B42C61152A2B2ull:   // 337337 (was DF3503CD, ps 8C08EB25): a colour output added; still cb2[6..9]. ps 476BFE07 has the same interface, not yet seen drawn
+    case 0x2A6B42C61152A2B2ull:   // 337337 (was DF3503CD, ps 8C08EB25): a colour output added; still cb2[6..9]. ps 109EC520 in the SRV, 476BFE07 the ship radar star icon stalk (census 2026-12-10 13:01:39)
         if (ps == 0x109EC520C264F17Aull || ps == 0x476BFE0758D13373ull || ps == 0x76BF170A625F18E3ull ||
             ps == 0x02CC981DF36257C3ull) result.add(S::Vertex,2,L::ForwardColumns,6); break;
     case 0xB932058F26B76691ull: if (ps == 0xC35DCD932351F64Full) result.add(S::Vertex,2,L::ForwardColumns,6); break;
