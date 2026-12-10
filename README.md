@@ -64,8 +64,8 @@ Each release has a second download: DXMT, the Direct3D 11 to Metal layer
 CrossOver uses, with fixes for Elite, from the `elite-mac` branch of
 [ProbabilityEngineer/dxmt](https://github.com/ProbabilityEngineer/dxmt/tree/elite-mac).
 Its releases are tagged `elite-mac-vX.Y.Z`, matching this project's
-`macos-vX.Y.Z` (for `macos-v0.23.4`, use
-[`elite-mac-v0.23.4`](https://github.com/ProbabilityEngineer/dxmt/releases/tag/elite-mac-v0.23.4)). ED Unofficial Patch
+`macos-vX.Y.Z` when DXMT changed (for `macos-v0.24.0`, use
+[`elite-mac-v0.23.4`](https://github.com/ProbabilityEngineer/dxmt/releases/tag/elite-mac-v0.23.4), unchanged since). ED Unofficial Patch
 for Mac works without it, with these differences:
 
 - **Memory.** Stock DXMT never frees a MetalFX upscaler, and each size
