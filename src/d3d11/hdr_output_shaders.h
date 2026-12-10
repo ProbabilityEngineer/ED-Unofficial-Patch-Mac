@@ -860,7 +860,19 @@ float3 outputPQ(float3 encoded709) {
     float3 linear2020 = mul(TO_2020, linear709);
     // Absolute CONTENT nits enter here: pre-PQ 1 == UI (graphics) white.
     // No scRGB gain or H/P compensation in this branch. DXMT handles PQ.
-    float3 p = pow(max(linear2020, 0.0) * (GRAPHICS_WHITE_NITS / 10000.0), 2610.0 / 16384.0);
+    float3 nits = max(linear2020, 0.0) * GRAPHICS_WHITE_NITS;
+#ifdef EDVR_LIVE_NITS
+    // Nothing leaves brighter than the content peak ED-UP gives DXMT (edvrNits.z, the HDR10 metadata), and what would is scaled down
+    // all three channels alike, so it keeps its colour. Above that peak DXMT's mapping and the display clip each channel on its own,
+    // and a bright colour turns white: in Auto the peak is the display's own, so the cockpit HUD laid over bright parts of the picture
+    // after the tone pass (2,049 / 3,453 / 1,310 nits on a green hologram's edge against a 1,600-nit peak, 2026-12-10) came out
+    // white. Identity at and below the peak.
+    if (edvrNits.z > 0.0) {
+        const float hot = max(max(nits.r, nits.g), nits.b);
+        if (hot > edvrNits.z) nits *= edvrNits.z / hot;
+    }
+#endif
+    float3 p = pow(nits / 10000.0, 2610.0 / 16384.0);
     return pow((3424.0 / 4096.0 + (2413.0 / 128.0) * p) /
                (1.0 + (2392.0 / 128.0) * p), 2523.0 / 32.0);
 }
