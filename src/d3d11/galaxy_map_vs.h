@@ -34,7 +34,7 @@
 //   * a world record that faces (the `faces` test): p' = pc' + s * (-v.x * R + v.y * U - v.z * F), pc' the quad's centre in the frame the clip rows read and R, U, F the MapCam axes in
 //     that frame (each through cb0[9..11] with w = 0). The signs -v.x, +v.y, -v.z reproduce rotate(q, v).
 // Every world record takes its b span in the same axes: R * b.x * sx * lx + U * b.y * sy * ly, lx and ly the lengths of cb1[276].xyz and cb1[277].xyz and sx and sy the
-// signs of their dots with the eye's right and up (the eye's axes from cb1[270..272]: the x and y columns made orthogonal to the w column). The game's scale and sign stay,
+// signs of their dots with the eye's right and up (the eye's axes from cb1[269..271]: the x and y columns made orthogonal to the w column). The game's scale and sign stay,
 // only the direction changes. Icons and labels share one main.
 //
 // THE RINGS (1C3DBDA36EC6E5C0) span a per-instance world position v1 on cb1[276] and cb1[277] and take the clip rows cb0[4..7]; only the span's directions change: R and U are MapCam's,
@@ -156,7 +156,7 @@ constexpr float kMapEyeBand = static_cast<float>(EDVR_MAP_EYE_BAND);
 // 9B1195D037242B7A. EDVR_MAP_ICON_UV is the uv statement; F576B509683F05FC adds b2. Both are spanned on MapCam's one pair of axes.
 #define EDVR_MAP_ICON_MAIN_HLSL R"HLSL(
 cbuffer CB0 : register(b0) { float4 cb0[12]; };
-cbuffer CB1 : register(b1) { float4 cb1[279]; };
+cbuffer CB1 : register(b1) { float4 cb1[278]; };
 
 void main(uint2 v0 : INSTANCEANDMODELDATAINDEX, uint4 v1 : PACKEDVERTEXDATAA, uint4 v2 : PACKEDVERTEXDATAB, uint4 v3 : PACKEDVERTEXDATAC,
           out float2 o0 : TEXCOORD0, out float4 o1 : SV_POSITION)
@@ -235,7 +235,7 @@ constexpr char kMapArrowDepthVS[] =
     EDVR_MAP_COMMON_HLSL
     R"HLSL(
 cbuffer CB0 : register(b0) { float4 cb0[8]; };
-cbuffer CB1 : register(b1) { float4 cb1[276]; };
+cbuffer CB1 : register(b1) { float4 cb1[275]; };
 cbuffer MapBodies : register(b11) { float4 mapBody[32]; float4 mapArrow; };
 
 void main(uint2 v0 : INSTANCEANDMODELDATAINDEX, uint4 v1 : PACKEDVERTEXDATAA, uint4 v2 : PACKEDVERTEXDATAB, uint4 v3 : PACKEDVERTEXDATAC,
@@ -268,7 +268,7 @@ constexpr char kMapRingVS[] =
     EDVR_MAP_CAM_HLSL
     R"HLSL(
 cbuffer CB0 : register(b0) { float4 cb0[8]; };
-cbuffer CB1 : register(b1) { float4 cb1[279]; };
+cbuffer CB1 : register(b1) { float4 cb1[278]; };
 cbuffer CB2 : register(b2) { float4 cb2[1]; };
 
 void main(float4 v0 : TEXCOORD0, float3 v1 : POSITION0, float4 v2 : POSITION2, float4 v3 : TEXCOORD3, float4 v4 : POSITION4,
@@ -315,7 +315,7 @@ constexpr char kMapStemVS[] =
     EDVR_MAP_CAM_HLSL
     R"HLSL(
 cbuffer CB0 : register(b0) { float4 cb0[8]; };
-cbuffer CB1 : register(b1) { float4 cb1[276]; };
+cbuffer CB1 : register(b1) { float4 cb1[275]; };
 
 void main(float4 v0 : TEXCOORD0, float v1 : TEXCOORD1, float3 v2 : POSITION0, float3 v3 : POSITION1, float4 v4 : TEXCOORD3, float4 v5 : POSITION4, float4 v6 : TEXCOORD5,
           out float4 o0 : TEXCOORD2, out float4 o1 : TEXCOORD3, out float3 o2 : TEXCOORD4, out float2 o3 : TEXCOORD6, out float4 o4 : SV_POSITION)
@@ -379,7 +379,7 @@ constexpr char kMapMarkerVS[] =
     EDVR_MAP_COMMON_HLSL
     R"HLSL(
 cbuffer CB0 : register(b0) { float4 cb0[12]; };
-cbuffer CB1 : register(b1) { float4 cb1[279]; };
+cbuffer CB1 : register(b1) { float4 cb1[278]; };
 cbuffer CB2 : register(b2) { float4 cb2[2]; };
 cbuffer MapBodies : register(b11) { float4 mapBody[32]; float4 mapArrow; };
 
@@ -421,7 +421,7 @@ constexpr char kMapReticuleVS[] =
     "static const float kMapArrowMin = " EDVR_MAP_STR(EDVR_MAP_ARROW_MIN) ";"
     R"HLSL(
 cbuffer CB0 : register(b0) { float4 cb0[12]; };
-cbuffer CB1 : register(b1) { float4 cb1[279]; };
+cbuffer CB1 : register(b1) { float4 cb1[278]; };
 cbuffer MapBodies : register(b11) { float4 mapBody[32]; float4 mapArrow; float4 mapCamera; float4 mapRadius[8]; };
 
 void main(uint2 v0 : INSTANCEANDMODELDATAINDEX, uint4 v1 : PACKEDVERTEXDATAA, uint4 v2 : PACKEDVERTEXDATAB, uint4 v3 : PACKEDVERTEXDATAC,
@@ -485,7 +485,7 @@ constexpr char kMapProbeVS[] = R"HLSL(
 struct Rec { uint4 a; float4 p; float4 pad[19]; };
 StructuredBuffer<Rec> T33 : register(t33);
 cbuffer CB0 : register(b0) { float4 cb0[8]; };
-cbuffer CB1 : register(b1) { float4 cb1[276]; };
+cbuffer CB1 : register(b1) { float4 cb1[275]; };
 
 void main(uint2 v0 : INSTANCEANDMODELDATAINDEX, out float4 o0 : SV_POSITION, out float o1 : TEXCOORD0)
 {

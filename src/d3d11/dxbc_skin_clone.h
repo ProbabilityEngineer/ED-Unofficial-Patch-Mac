@@ -15,7 +15,7 @@
 // What the patch does, exactly (nothing else in the program changes):
 //   * finds the pose chain: the one immediate-offset-0 and the one
 //     immediate-offset-16 load of t33 at v0.x, the viewport-matrix multiplies
-//     (cb1[270..272]) that name the position register and its components, and
+//     (cb1[269..271]) that name the position register and its components, and
 //     the ANCHOR, the last top-level `add` that writes exactly those
 //     components before the first top-level branch that follows the pose load
 //     (the cosmetic displacement block) or the matrix multiplies;

@@ -172,6 +172,10 @@ import sys
 # that change how the picture looks, which somebody does come here to turn on, and
 # its keys are user settings exactly as [fix]'s are.
 EXPOSED_SECTIONS = ('fix', 'visual')
+# Individual keys outside EXPOSED_SECTIONS that also belong in the installer's
+# desktop settings window (the menu hotkey is the one key someone needs to reach
+# from the desktop when F8 clashes with another app before ever opening the menu).
+EXPOSED_KEYS = ('hotkey.menu',)
 # The sections whose keys may carry a `ui:` line at all. The installer's
 # window still shows only EXPOSED_SECTIONS; what a ui: line buys a developer
 # key is its LABEL and its CHOICES in the in-headset menu, so that demoting a
@@ -914,14 +918,14 @@ def run(root, out, check):
     #
     # VR's Performance page lists the rows whose token is `menu performance`; the flat tab is built from kFlatPageRows (menu_flat_rows.h) whatever the token says.
     # A row marked flat_performance that kFlatPageRows does not list is therefore on no menu at all (not in the headset, and not on the tab), without a sound; and
-    # the tab's rows are [fix] keys.
+    # the tab's rows are [fix] and [menu] keys ([menu] since 2026-11-19: menu.monitor_panel_view, the flat monitor panel's view).
     flatOnly = [s for s in settings if s.menuPage == FLAT_PERFORMANCE_PAGE]
     if flatOnly:
-        notFix = [s for s in flatOnly if s.section != 'fix']
-        if notFix:
-            print('gen_settings_schema: ERROR: `menu %s` belongs to a [fix] setting: the flat Performance tab '
-                  'lists [fix] rows (the Visual and Debug tabs have their own tokens).' % FLAT_PERFORMANCE_PAGE)
-            for s in notFix:
+        wrongSection = [s for s in flatOnly if s.section not in ('fix', 'menu')]
+        if wrongSection:
+            print('gen_settings_schema: ERROR: `menu %s` belongs to a [fix] or [menu] setting: the flat Performance tab '
+                  'lists [fix] and [menu] rows (the Visual and Debug tabs have their own tokens).' % FLAT_PERFORMANCE_PAGE)
+            for s in wrongSection:
                 print('  edup.ini:%d  %s.%s' % (s.line, s.section, s.key))
             return 1
         listed = flat_page_rows(os.path.join(root, FLAT_PAGE_ROWS_HEADER))
@@ -1033,8 +1037,11 @@ def run(root, out, check):
             print('  edup.ini:%d  %s.%s' % (s.line, s.section, s.key))
         return 1
 
+    def is_exposed(s):
+        return s.section in EXPOSED_SECTIONS or ('%s.%s' % (s.section, s.key)) in EXPOSED_KEYS
+
     unknown = [s for s in settings
-               if s.annotated and not s.hidden and s.section in EXPOSED_SECTIONS
+               if s.annotated and not s.hidden and is_exposed(s)
                and '%s.%s' % (s.section, s.key) not in code]
     if unknown:
         for s in unknown:
@@ -1043,7 +1050,7 @@ def run(root, out, check):
         return 1
 
     exposed = [s for s in settings
-               if s.annotated and not s.hidden and s.section in EXPOSED_SECTIONS]
+               if s.annotated and not s.hidden and is_exposed(s)]
 
     # A whole-number setting bounded 0 to 1 has two states, and a text box is
     # the wrong way to offer two states. Either it should be read with getBool
@@ -1347,7 +1354,7 @@ def run(root, out, check):
                 'true' if when_it_applies(s) == 'restart' else 'false',
                 'true' if s.percent else 'false',
                 'true' if s.headset else 'false',
-                c_string(s.group)))
+                c_string(s.group or ('Hotkeys' if s.section == HOTKEY_SECTION else ''))))
 
     os.makedirs(out, exist_ok=True)
     out_path = os.path.join(out, 'settings_schema.inc')
@@ -1892,6 +1899,21 @@ def self_test():
                 {'a.cpp': debug_reads['a.cpp'].replace('flat_cpu_timing', 'other_timing')}, 1)
     expect_in(name, said, 'advanced.other_timing')
 
+    # The XeSS-FG debug view (2026-11-28): a `menu debug` choice row on an [advanced] exception is one Fix-tier Choice row of the page
+    # `debug`, its choices as written.
+    name = 'debug-page-choice-row'
+    choice_ini = ('[fix]\n# A switch. Live.\n# ui: Alpha | choices on, off | live | menu performance\nalpha = on\n\n'
+                  '[advanced]\n# Marks generated frames. Live.\n'
+                  '# ui: XeSS-FG debug view | choices off=Off, tag=Mark gen | live | menu debug\n#xess_fg_debug_view = off\n')
+    choice_reads = {'a.cpp': ('bool a = cfg.getBool("fix.alpha", true);\n'
+                              'std::string v = cfg.getString("advanced.xess_fg_debug_view", "off");\n')}
+    wrote = case(name, choice_ini, choice_reads, 0)
+    expect_in(name, wrote, 'MenuKind::Choice, "off",')
+    expect_in(name, wrote, '"off=Off|tag=Mark gen"')
+    expect_in(name, wrote, 'MenuTier::Fix, "debug"')
+    if wrote.count('"xess_fg_debug_view"') != 1 or wrote.count('MenuTier::Advanced') != 0:
+        failures.append('%s: one Fix-tier row for xess_fg_debug_view and no developer-tier copy expected' % name)
+
     # The number-row tokens (2026-10-08) on a page of their own: `menu native_on_foot` puts a [fix] number row on that page for everyone (Fix tier), and
     # step / unit / zero / signed shape the row (0.01 m, "+0.15 m", "0 ms (exact)"). A `ui: hidden` key beside them gets a row in neither schema,
     # however the neighbours are annotated.
@@ -2061,12 +2083,12 @@ def self_test():
     expect_in(name, said, 'src/d3d11/menu_flat_rows.h')
     expect_in(name, said, 'could not be read')
     expect_in(name, said, 'fix.beta')
-    # The token belongs to a [fix] key, whatever the table says.
+    # The token belongs to a [fix] or [menu] key, whatever the table says.
     name = 'flat-performance-wrong-section'
     said = case(name, '[visual]\n# A glow. Live.\n# ui: Glow | choices 100, 125 | live | menu flat_performance\nglow = 100\n',
                 {'a.cpp': 'std::string g = cfg.getString("visual.glow", "100");\n',
                  'd3d11/menu_flat_rows.h': 'inline constexpr FlatPageRow kFlatPageRows[] = {\n    {"visual", "glow", FlatRowRead::Allowlist},\n};\n'}, 1)
-    expect_in(name, said, 'belongs to a [fix] setting')
+    expect_in(name, said, 'belongs to a [fix] or [menu] setting')
     expect_in(name, said, 'visual.glow')
     # A misspelt token is an unknown page, and the message lists the real one.
     name = 'flat-performance-unknown-spelling'

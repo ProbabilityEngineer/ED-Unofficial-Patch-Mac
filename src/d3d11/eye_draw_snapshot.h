@@ -600,7 +600,7 @@ public:
             else ctx->VSGetConstantBuffers(cameraSlot,1,&b0);
             if(b0){D3D11_BUFFER_DESC bd{};b0->GetDesc(&bd);c.b0Identity=reinterpret_cast<uint64_t>(b0.Get());
                 const bool rangeValid=(!c.b0RangeKnown || (c.b0FirstConstant<=4096&&c.b0NumConstants<=4096)) &&
-                    (cameraSlot==0 || (c.b0RangeKnown?(c.b0NumConstants>=276&&uint64_t(c.b0FirstConstant+276u)*16u<=bd.ByteWidth):bd.ByteWidth>=276u*16u));
+                    (cameraSlot==0 || (c.b0RangeKnown?(c.b0NumConstants>=275&&uint64_t(c.b0FirstConstant+275u)*16u<=bd.ByteWidth):bd.ByteWidth>=275u*16u));
                 if(bd.ByteWidth && bd.ByteWidth<=64*1024 && rangeValid){bd.Usage=D3D11_USAGE_STAGING;bd.BindFlags=bd.MiscFlags=bd.StructureByteStride=0;bd.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
                     Microsoft::WRL::ComPtr<ID3D11Device> dev;ctx->GetDevice(&dev);
                     if(SUCCEEDED(dev->CreateBuffer(&bd,nullptr,&c.b0Stage))){ctx->CopyResource(c.b0Stage.Get(),b0.Get());c.b0Bytes=bd.ByteWidth;

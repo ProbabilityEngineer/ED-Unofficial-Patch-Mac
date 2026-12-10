@@ -23,7 +23,7 @@ constexpr CanopyShader kCanopyPs[9] = {
     {0x3B4EDBBAF1BA87BFull, "condensation q0-1"}, {0x2A4B54153FBF97EEull, "condensation q2"}, {0x8BF3105E514BC612ull, "condensation q3"},
 };
 constexpr CanopyShader kCanopyVs[3] = {
-    {0x9B5E70DC18A70C28ull, "intact"}, {0x63C6E375A08C78AAull, "ice"}, {0x471CBAD0CA230874ull, "condensation"},
+    {0x9B5E70DC18A70C28ull, "intact"}, {0x63C6E375A08C78AAull, "ice"}, {0x3245BAA85513D01Bull, "condensation"},
 };
 constexpr int kCanopyPsCount = 9;
 constexpr int kCanopyVsCount = 3;
@@ -40,14 +40,14 @@ inline int canopyVsIndex(uint64_t h) {
 }
 
 // The frame block's registers the port reads (PS b1; register = ((id - 0x222) / 2) / 16, analysis\decomp\
-// verify_20261103_cockpit_glass_live_mapping.txt): glass scalars 55-56, exposure 61, HDR scaling 90, light count 245, minimum ambient 248,
-// ambient colour 257, moment-shadow resolve 261, camera 275-279, directional lights and shadow cascades 290-326.
+// verify_20261103_cockpit_glass_live_mapping.txt): glass scalars 55-56, exposure 61, HDR scaling 90, light count 244, minimum ambient 247,
+// ambient colour 256, moment-shadow resolve 260, camera 274-278, directional lights and shadow cascades 289-325.
 struct RegSpan {
     uint16_t first, count;
 };
-// 227-228 are the light clusters' depth mapping and grid; 249-254 the byte offsets of the light records in t2 (docs\cockpit-glass-legacy-port.md, "Station lights").
-constexpr RegSpan kCb1Spans[] = {{55, 2}, {61, 1}, {90, 1}, {226, 2}, {244, 1}, {247, 7}, {256, 1}, {260, 1}, {274, 5}, {289, 37}};
-constexpr uint32_t kCb1Regs = 327;   // the copy reads registers 0..326 of the bound range
+// 226-227 are the light clusters' depth mapping and grid; 248-253 the byte offsets of the light records in t2 (docs\cockpit-glass-legacy-port.md, "Station lights").
+constexpr RegSpan kCb1Spans[] = {{55, 2}, {61, 1}, {90, 1}, {226, 2}, {244, 1}, {247, 7}, {256, 1}, {260, 1}, {274, 5}, {289, 37}};   // build 337337 (rows >= 222 one lower than 334925)
+constexpr uint32_t kCb1Regs = 326;   // the copy reads registers 0..325 of the bound range (327 on build 334925)
 constexpr uint32_t kCb2Regs = 18;    // the material block, all of it
 constexpr uint32_t kLightBytes = 192;   // t1: four 48-byte directional lights
 

@@ -16,7 +16,7 @@ namespace edvr {
 constexpr char kHoloMotionBuild[] = R"HLSL(
 struct Record { uint4 key[8]; float4 clip[3]; float4 map[3]; float4 meta; };
 cbuffer Model : register(b0) { float4 model[8]; }
-cbuffer Scene : register(b1) { float4 scene[276]; }
+cbuffer Scene : register(b1) { float4 scene[275]; }
 cbuffer Material : register(b2) { float4 material[4]; }
 cbuffer Draw : register(b3) { uint4 info; uint4 mesh[4]; float4 limits; }
 StructuredBuffer<Record> Previous : register(t0);
@@ -557,12 +557,11 @@ O main(float4 p:SV_POSITION) {
 
 inline constexpr const char* kUiSeedPsDepthOnly = R"(
 cbuffer C:register(b0) { uint2 inSize; uint2 outSize; float2 jitter; uint writeBit; };
-Texture2D<float> D:register(t0); Texture2D<uint4> S:register(t1);
-struct O { float d:SV_Depth; };
-O main(float4 p:SV_POSITION) {
+Texture2D<uint4> S:register(t1);
+void main(float4 p:SV_POSITION) {
   int2 q=int2(floor(p.xy*float2(inSize)/float2(outSize)+float2(jitter)));
-  q=clamp(q,int2(0,0),int2(inSize)-1); uint s=S.Load(int3(q,0)).y;
-  if ((s & writeBit)==0) discard; O o; o.d=D.Load(int3(q,0)); return o;
+  q=clamp(q,int2(0,0),int2(inSize)-1);
+  if ((S.Load(int3(q,0)).y & writeBit)==0) discard;
 })";
 
 inline constexpr const char* kUiSeedPsDepthNoStencil = R"(
@@ -1025,10 +1024,10 @@ Texture2D<float4> WeaponMotion:register(t12);
 Texture2D<float2> SourceSlots:register(t13);
 StructuredBuffer<EnginePoolRecord> SourcePool:register(t14);
 Texture2D<float4> SourceSkin:register(t15);   // bound when engine.w != 0: the VR on-foot source's target 7 (F2): xyz a skinned character's previous - current position in cm, w 1 valid / 0 none
-cbuffer SourceNow:register(b2){float4 src[276];}
-cbuffer SourceBefore:register(b3){float4 old[276];}
+cbuffer SourceNow:register(b2){float4 src[275];}
+cbuffer SourceBefore:register(b3){float4 old[275];}
 cbuffer ScreenBefore:register(b4){float4 model[12];}
-cbuffer EyeBefore:register(b5){float4 eye[274];}
+cbuffer EyeBefore:register(b5){float4 eye[273];}
 cbuffer Settings:register(b6){float4 shape;float4 extent;float4 engine;}
 cbuffer EngineSourceNow:register(b7){float4 SEN[277];}   // SEN[276].x: the frame stamp, as EN's
 cbuffer EngineSourceBefore:register(b8){float4 SEB[276];}

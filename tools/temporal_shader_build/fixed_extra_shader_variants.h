@@ -31,7 +31,7 @@ static std::vector<LegacyContract> extraLegacyContracts() { return {
     {"intro rcas","main","cs_5_0",nullptr,0xCB221BA6DFFEE904ull},
     {"intro cubic","main","cs_5_0",nullptr,0x996C28B7D66A5782ull},
     {"intro deband","main","cs_5_0",nullptr,0x0517424C1670B7D5ull},
-    {"particle_vs","main","vs_5_0",nullptr,0x0B2ADE16AC2E43CEull},   // re-pinned 2026-12-09: game build 337337 removed a b1 row; the rows it reads moved down one
-    {"flare_vs","main","vs_5_0",nullptr,0x3CBEA02F34F1665Dull},   // re-pinned 2026-12-09: game build 337337 removed a b1 row; the rows it reads moved down one
-    {"sunglare_world_vs","main","vs_5_0",nullptr,0xDD8DCD667E088372ull},   // re-pinned 2026-12-09: game build 337337 removed a b1 row; the rows it reads moved down one
+    {"particle_vs","main","vs_5_0",nullptr,0x8486C5A0E7B7F05Eull},   // re-pinned 2026-12-10: the upstream 0.24 merge changed its source
+    {"flare_vs","main","vs_5_0",nullptr,0x54D7C36AF77D716Dull},   // re-pinned 2026-12-10: the upstream 0.24 merge changed its source
+    {"sunglare_world_vs","main","vs_5_0",nullptr,0xE209E085006C84E9ull},   // re-pinned 2026-12-10: the upstream 0.24 merge changed its source
 }; }

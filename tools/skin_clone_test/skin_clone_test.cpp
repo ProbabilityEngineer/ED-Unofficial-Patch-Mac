@@ -322,7 +322,7 @@ void caseDeclines() {
     {
         Variant v; v.noMatrix = true;
         const std::string r = reason(v);
-        check(!r.empty() && has(r, "matrix"), "K3.f a shader with no multiplies against cb1[270..272] is declined");
+        check(!r.empty() && has(r, "matrix"), "K3.f a shader with no multiplies against cb1[269..271] is declined");
     }
     {
         // token surgery on the plain shape
@@ -369,7 +369,7 @@ void caseDeclines() {
                 if ((w[at] & 0x7ffu) != kMul || isDeclaration(w[at] & 0x7ffu)) continue;
                 const Instr in = parseInstr(w, at);
                 if (in.operand.size() != 3 || typeOf(w[in.operand[2]]) != kTypeCb || in.operandLen[2] != 3 || w[in.operand[2] + 1] != 1) continue;
-                if (w[in.operand[2] + 2] < 270 || w[in.operand[2] + 2] > 272) continue;
+                if (w[in.operand[2] + 2] < 269 || w[in.operand[2] + 2] > 271) continue;
                 if (!first) first = at;
                 w[indexWordAt(w, in.operand[1])] = fresh;
             }
@@ -460,7 +460,7 @@ void caseCorpus(ID3D11Device* dev, ID3D11DeviceContext* ctx, const std::string& 
         // the hair's flat pixel shader (2026-11-29): 1AE6's inputs and the same two discards (cb2[2].y, cb2[0].y / cb2[0].z), so the same material
         {"vs_A6A39338C06E03A1", "ps_ED91F94EC94FA5C2", {{1, -1000.0f}, {2, -1000.0f}}, true, 8},
         // the commander's suit and helmet (2026-11-05): cb2[13].w is the discard threshold, as cb2[5].w is 114A's
-        {"vs_01DA82F8D0EA0C99", "ps_2C3ADCD2FCD47298", {{55, 1000.0f}}, true},
+        {"vs_BE0937494FCBFB31", "ps_6F6C07795D7C8ACC", {{55, 1000.0f}}, true},
         // an NPC's eyes (2026-11-05): the discard is t11's alpha against max(v2.w, cb2[4].x), so a cb2[4].x of -1000 leaves v2.w to decide
         {"vs_33A5025C48FC8259", "ps_7AA0441EE0E88667", {{16, -1000.0f}}, true},
         // the eyes' flat pixel shader (2026-12-05, the shop preview): 7AA0's inputs and the same discard, so the same material

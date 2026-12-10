@@ -144,8 +144,8 @@ constexpr InputElement kWideInputs[] = {
     {"SV_Position", 0, 6, 0xF, false, true},
 };
 
-// The registers the live shader declares: the frame block (b1, 327 registers, dynamically indexed) and the material block (b2, 18).
-constexpr uint32_t kFrameRegisters = 327;
+// The registers the live shader declares: the frame block (b1, 326 registers, dynamically indexed) and the material block (b2, 18).
+constexpr uint32_t kFrameRegisters = 326;   // 327 on build 334925
 constexpr uint32_t kMaterialRegisters = 18;
 
 // Issue #188(b): only hand back a saved PS slot (t12 or b13) when the game has not written the

@@ -45,7 +45,7 @@ namespace edvr {
 
 constexpr const char kParticleWorldVS[] = R"HLSL(
 cbuffer CB0 : register(b0) { float4 cb0[12]; };
-cbuffer CB1 : register(b1) { float4 cb1[280]; };
+cbuffer CB1 : register(b1) { float4 cb1[279]; };
 cbuffer CB2 : register(b2) { float4 cb2[4]; };
 // Ours: the viewer's position in the same space the particle positions
 // end up in, and the world's up axis. pCam.w is a flag -- zero means the

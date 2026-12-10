@@ -26,11 +26,13 @@
 // --self-test runs it; --dry-run says what it would do and writes nothing.
 
 #include "../../src/d3d11/vr_world_route.h"
+#include "../../src/d3d11/dittosr_engine.h"
 #include "../../src/d3d11/vr_world_route_math.h"
 #include "../../src/d3d11/binding_shadow.h"
 #include "../../src/d3d11/flat_mono_resolve.h"
 #include "../../src/d3d11/dlaa.h"
 #include "../../src/d3d11/fsr3_engine.h"
+#include "../../src/d3d11/fsr4_engine.h"
 #include "../../src/d3d11/engine_velocity.h"
 #include "../../src/d3d11/flat_camera_inject.h"
 #include "../../src/d3d11/gpu_census.h"
@@ -226,10 +228,20 @@ bool gpuCensusBegin(ID3D11DeviceContext*, GpuCensusSection) noexcept { return fa
 void gpuCensusEnd(ID3D11DeviceContext*, GpuCensusSection) noexcept {}
 bool dlaaAvailable(ID3D11Device*, const char**) { return true; }
 bool fsr3Available(ID3D11Device*, const char**) { return true; }
+bool fsr4Available(ID3D11Device*, const char**) { return true; }
+int g_fsr4Releases = 0;
+void fsr4ReleaseFeatures() { ++g_fsr4Releases; }
+void fsr4Shutdown() {}
+bool fsr4BuiltIn() { return true; }
+const char* fsr4VersionLabel() { return "fsr4"; }
+bool fsr4SlotTotals(unsigned, uint32_t*, uint32_t*, double*, double*) { return false; }
+bool dittoAvailable(ID3D11Device*, const char**) { return true; }
+void dittoReleaseFeatures() {}
 bool xessAvailable(ID3D11Device*, const char**) { return false; }
 void xessReleaseFeatures() {}
 void xessShutdown() {}
 bool xessBuiltIn() { return false; }
+void xessFgNoteCamera(const float[4][4], float) {}   // XeSS Frame Generation's camera note: no bridge in the rig
 bool xessEvaluate(ID3D11DeviceContext*,unsigned,ID3D11Texture2D*,ID3D11Texture2D*,ID3D11Texture2D*,
                   ID3D11Texture2D*,uint32_t,uint32_t,uint32_t,uint32_t,float,float,bool,bool,const char**) { return false; }
 bool mfxAvailable(ID3D11DeviceContext*, const char**) { return true; }
@@ -432,7 +444,7 @@ void reset(World& w) {
     // The camera injector may be mid-flush from the last scenario (it restores what it wrote on its first pass-through call):
     // give the route the frames it needs to wind it down, then wipe the model.
     for (int i = 0; i < 4; ++i) { gameWorldRefreshes(); vrWorldRouteFrameBoundary(); }
-    g_log.clear(); g_calls.clear(); g_backendCalls = 0; g_mipsResets = 0;
+    g_log.clear(); g_calls.clear(); g_backendCalls = 0; g_mipsResets = 0; g_fsr4Releases = 0;
     g_inj = InjectorModel{}; g_game = GameCameras{};
     g_gate = g_layerLive = g_named = g_rowsKnown = g_viewsReady = true;
     g_panelW = kW; g_panelH = kH; g_realMismatch = false;
@@ -812,6 +824,22 @@ void scenarios(World& w) {
           "key off while owned: the resolver's textures and the mipped screen are let go, once");
     vrWorldRouteFrameBoundary();
     check(flatMonoResolveStats().fullResets == resetsBefore + 1 && g_mipsResets == mipsBefore + 1, "key off: and not again on the boundaries after");
+
+    // FSR 4 on the world slot is released when the mode leaves fsr4, and only on a boundary that accounts the frame.
+    g_fsr4Releases = 0;
+    Config::get().set("fix.temporal_aa", "fsr4");
+    vrWorldRouteFrameBoundary();
+    check(g_fsr4Releases == 0, "fsr4: an idle key-off boundary does not release");
+    configure(true);
+    Config::get().set("fix.temporal_aa", "fsr4");
+    vrWorldRouteFrameBoundary();
+    vrWorldRouteFrameBoundary();
+    check(g_fsr4Releases == 0, "fsr4: an accounted boundary that is still fsr4 does not release");
+    Config::get().set("fix.temporal_aa", "dlss");
+    vrWorldRouteFrameBoundary();
+    check(g_fsr4Releases == 1, "fsr4: leaving fsr4 on an accounted boundary releases once");
+    vrWorldRouteFrameBoundary();
+    check(g_fsr4Releases == 1, "fsr4: a later boundary does not release again");
     stage2(w);
 }
 
@@ -1018,8 +1046,8 @@ void stage2(World& w) {
     ownedAndJittering(w);
     g_game.aux = 7;
     FlatCameraVrExcluded e1{}, e2{};
-    e1.aspect = 1.0f; e1.fov = 1.0472f; e1.nearZ = 0.1f; e1.farZ = 5000.0f; e1.callerRva = 0x5950E1; e1.calls = 5;
-    e2.aspect = 1.0f; e2.fov = 1.5708f; e2.nearZ = 0.5f; e2.farZ = 9000.0f; e2.callerRva = 0x594FAB; e2.calls = 2;
+    e1.aspect = 1.0f; e1.fov = 1.0472f; e1.nearZ = 0.1f; e1.farZ = 5000.0f; e1.callerRva = 0x597901; e1.calls = 5;
+    e2.aspect = 1.0f; e2.fov = 1.5708f; e2.nearZ = 0.5f; e2.farZ = 9000.0f; e2.callerRva = 0x5977CB; e2.calls = 2;
     g_inj.excluded.push_back(e1);
     frame(w);
     check(countLines("camera call EXCLUDED, not a screen view") == 1 && lastEnded().auxiliary == 7,

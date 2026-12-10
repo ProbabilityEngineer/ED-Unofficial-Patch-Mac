@@ -200,7 +200,7 @@ inline std::string vrBakeHlsl() {
 }
 
 // The backdrop's display and probe pixel shaders share everything up to main.
-inline std::string backdropCb1() { return "cbuffer Cb1 : register(b1) { float4 cb1[327]; };\n"; }
+inline std::string backdropCb1() { return "cbuffer Cb1 : register(b1) { float4 cb1[326]; };\n"; }
 
 inline std::string backdropHead() {
     const std::string cb1 = backdropCb1();

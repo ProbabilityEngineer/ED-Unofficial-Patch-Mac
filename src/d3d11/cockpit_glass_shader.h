@@ -12,7 +12,7 @@
 //   condensation  overlay for the condensation PS (8BF3105E514BC612), the same.
 // Each has its game vertex shader's output signature (the ice and condensation vertex shaders pass a fourth mask component, in different orders), so it
 // links with it, and reads only what the game has already bound for that draw:
-//   b1  the frame block (333 registers; this reads 56, 90, 227-228, 245, 253, 261, 277-279, 291-326)
+//   b1  the frame block (332 registers; this reads 56, 90, 226-227, 244, 252, 260, 276-278, 290-325)
 //   b2  the material block (18 registers)
 //   b13 EDVR's own two registers: the dirt level and which local lights, then the layer-to-game pixel map (cockpit_glass.cpp binds it with the streaks and puts back what was there)
 //   t0  per-cluster probe lists (raw), t1 the directional light (raw: colour at +0, view-space direction at +16, stride 48),
@@ -33,7 +33,7 @@ namespace edvr {
 
 // Adjacent raw literals: MSVC caps one literal near 16 KB, and the text is past that.
 constexpr char kCockpitGlassLegacyPsHlsl[] = R"HLSL(
-cbuffer Frame : register(b1) { float4 cb1[327]; }
+cbuffer Frame : register(b1) { float4 cb1[326]; }
 cbuffer Material : register(b2) { float4 cb2[18]; }
 // EDVR's own, bound by the swap: dirtLevel.x is the dirt level (visual.cockpit_glass_dirt / 100, 1 = the look as shipped). Unbound it reads 0, which is no dirt. dirtLevel.y is which local lights reach the
 // dirt (visual.cockpit_glass_lights): 0 none, 1 the spots.
@@ -146,7 +146,7 @@ float sunShadow(float3 pos) {
     float3 p1 = 0, p2 = 0;
     float w1 = 0, w2 = 0;
     [loop] for (uint i = 0; i < count; ++i) {
-        float3 c = sp * cb1[302 + i].xyz + cb1[310 + i].xyz;
+        float3 c = sp * cb1[301 + i].xyz + cb1[309 + i].xyz;
         bool inside = c.x >= -1.0 && c.y >= -1.0 && c.z >= 0.0 && c.x <= 1.0 && c.y <= 1.0 && c.z <= 1.0;
         float edge = min(min(1.0 - abs(c.x), 1.0 - abs(c.y)), 1.0 - abs(c.z * 2.0 - 1.0));
         float lo = cb1[325].y;
@@ -160,7 +160,7 @@ float sunShadow(float3 pos) {
         }
         float weight = inside ? w : 0.0;
         if (weight != 0.0) {
-            float2 uv = cb1[318 + i].xy * c.xy + cb1[318 + i].zw;
+            float2 uv = cb1[317 + i].xy * c.xy + cb1[317 + i].zw;
             if (!have1) {
                 p1 = float3(uv, c.z);
                 w1 = weight;

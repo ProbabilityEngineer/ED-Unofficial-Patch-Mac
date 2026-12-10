@@ -208,7 +208,7 @@ constexpr WithheldFamily kWithheldPs[] = {
     {0x5BCB6B95BE7C0700ull, "atmosphere quad A", true, false, true},
     {0x97DBC87FCAA429C4ull, "atmosphere quad B", true, false, true},
     {0xCFABD28247E7DA9Eull, "flares"},
-    {0xE36CA776858F585Dull, "planet surface", true, false, true},
+    {0x43E5E6EB67AC751Bull, "planet surface", true, false, true},
     {0xA06033D8A3015744ull, "scatter", false, true},  // VS AFFEF018: fullscreen, additive, no depth test, reads only the depth
     {0x785E3419173BCDBDull, "particles A"},           // VS AFBCD3AD, 9F4BBCFC (docs\billboard-root-cause-2026-10-16.md)
     {0xA80A924286B9BEB2ull, "particles B"},           // VS 9AEC596A
@@ -225,7 +225,7 @@ constexpr WithheldFamily kWithheldVs[] = {
     {0x1B7E16923ECBAB2Full, "planetary pipeline", true, false, true},
     {0x9FFA5D5E79F04873ull, "planetary 2", true, false, true},
     {0x8EEE713148717129ull, "planetary 3", true, false, true},
-    {0x753E92EE407A5E9Aull, "planet surface vs", true, false, true},
+    {0x71DD9863DCFC0986ull, "planet surface vs", true, false, true},
     {0xC57D51F9B5CAC21Full, "terrain patch", true, false, true},
     {0xE6DB93C0029BF73Bull, "body sphere", true, false, true},
     {0x922068CF3AB866A7ull, "beside the bodies", true, false, true},
@@ -685,7 +685,7 @@ inline bool lightTestLeavesOut(uint64_t test, uint64_t ps) noexcept {
 // The directions are the room's own axes (the anchor's: 0 is axes[2], 2 is axes[0], 4 is axes[1], up), so the same ones serve every visit to this room: 0 +a2, 1 -a2, 2 +a0, 3 -a0, 4 up.
 // Straight down is not one of them: Flight 24's look that way was stars through the floor, and no window faces it.
 constexpr uint32_t kBakeDirs = 5, kBakeTailTicks = 8, kBakeDirsAll = 0x1Fu;
-constexpr float kBakeFovRad = 1.5707963f;      // camera+0x260, the vertical field of view in radians (READ, 0x4F30F0): 90 degrees, so about 121 across at 16:9, of which the capture keeps the middle 90
+constexpr float kBakeFovRad = 1.5707963f;      // camera+0x260, the vertical field of view in radians (READ, 0x4F42B0): 90 degrees, so about 121 across at 16:9, of which the capture keeps the middle 90
 // The bake frames' near plane (diag.concourse_bake_near) and the room's cut are two values (2026-11-08). The near plane was 50 m and was both: it kept the room out of the frames, and it
 // clipped what Elite draws close to the camera on purpose. H57, confirmed: a 50 m bake at a CraterPort had a navy sky, no stars, unlit walls and no ground, and a 5 m one had all of them
 // (Flight 48). So the frames are drawn at 5 m, and the room is kept out by identity (the look's judgement, and bakePeopleVs for the people the store never judges); what is left of it

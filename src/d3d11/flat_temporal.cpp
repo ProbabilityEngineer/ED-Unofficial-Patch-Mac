@@ -507,11 +507,11 @@ void printCb(const Target& t, uint32_t slot, const FlatCbExemplar& cb) {
                     static_cast<unsigned long long>(cb.drawEpoch),
                     cb.writeSeq, cb.drawSeq,
                     static_cast<unsigned long long>(cb.shader));
-    // The known VR scene block has view rows at float 932. Printing them is
+    // The known VR scene block has view rows at float 928 (932 on build 334925). Printing them is
     // evidence to compare, not permission to assume flat uses the same block.
-    if (cb.copied >= (932 + 12) * sizeof(float)) {
+    if (cb.copied >= (928 + 12) * sizeof(float)) {
         float row[12];
-        std::memcpy(row, cb.bytes + 932 * sizeof(float), sizeof(row));
+        std::memcpy(row, cb.bytes + 928 * sizeof(float), sizeof(row));
         Log::get().note("flat discover CB VS b%u candidate f932 rows: %.5g %.5g %.5g %.5g | %.5g %.5g %.5g %.5g | %.5g %.5g %.5g %.5g",
                         slot, row[0], row[1], row[2], row[3], row[4], row[5], row[6], row[7],
                         row[8], row[9], row[10], row[11]);

@@ -16,7 +16,7 @@
 //   * each text below was written from the disassembly of ITS OWN shader, from `vs_5_0` down, dcl lines and the
 //     signature block included (tools/billboard_facing_test/fixtures holds the three originals);
 //   * its input signature, output signature (names, indices, registers, masks, order) and constant buffer sizes
-//     (b0[12], b1[280], and b2[3] where the original has one) are the original's, held by the rig on reflection;
+//     (b0[12], b1[279], and b2[3] where the original has one) are the original's, held by the rig on reflection;
 //   * the rig runs the ORIGINAL bytecode and this one on the same inputs through stream output and compares every
 //     output register: bit-for-bit-ish (1e-5) with the viewer feed absent (pCam.w = 0, the game's own look), on every
 //     alignment mode, and with the feed present only the basis may differ.
@@ -40,7 +40,7 @@ namespace edvr {
 
 #define EDVR_FACING_COMMON_HLSL R"HLSL(
 cbuffer CB0 : register(b0) { float4 cb0[12]; };
-cbuffer CB1 : register(b1) { float4 cb1[280]; };
+cbuffer CB1 : register(b1) { float4 cb1[279]; };
 cbuffer CBP : register(b3) {
     float4 pCam;
     float4 pUp;
@@ -128,7 +128,7 @@ void spriteBasis(float v0w, float3 v1, float v3x, float3 v5, float3 p, out float
 }
 )HLSL"
 
-// ---- 5FE3BC280DFEFE15: 12 in, 6 out; b0[12], b1[280], b2[3] ----
+// ---- 5FE3BC280DFEFE15: 12 in, 6 out; b0[12], b1[279], b2[3] ----
 constexpr const char kFacing9F4BWorldVS[] = EDVR_FACING_COMMON_HLSL R"HLSL(
 cbuffer CB2 : register(b2) { float4 cb2[3]; };
 
@@ -202,7 +202,7 @@ VSOut main(VSIn i) {
 }
 )HLSL";
 
-// ---- 8176C9726939E516: 10 in, 3 out; b0[12], b1[280], b2[3] ----
+// ---- 8176C9726939E516: 10 in, 3 out; b0[12], b1[279], b2[3] ----
 constexpr const char kFacingBBADWorldVS[] = EDVR_FACING_COMMON_HLSL R"HLSL(
 cbuffer CB2 : register(b2) { float4 cb2[3]; };
 
@@ -277,7 +277,7 @@ VSOut main(VSIn i) {
 }
 )HLSL";
 
-// ---- 479789D0AA4876DF: 10 in, 5 out; b0[12], b1[280], NO b2 ----
+// ---- 479789D0AA4876DF: 10 in, 5 out; b0[12], b1[279], NO b2 ----
 constexpr const char kFacing9AECWorldVS[] = EDVR_FACING_COMMON_HLSL R"HLSL(
 struct VSIn {
     float4 v0 : POSITION0;
@@ -334,7 +334,7 @@ VSOut main(VSIn i) {
 }
 )HLSL";
 
-// ---- 655BAD446020636C: 12 in, 5+position out (9F4B's signature); b0[12], b1[280], NO b2 ----
+// ---- 655BAD446020636C: 12 in, 5+position out (9F4B's signature); b0[12], b1[279], NO b2 ----
 // The fireball puffs (eye dump 2026-10-16: AFBC + PS 785E3419173BCDBD). 9F4B's twin without the near fade: no cb2, no
 // fade ramp, no corner collapse, and o3.w = v11.w. Written from AFBC's own bytecode; it resembles 9AEC (body similarity
 // 0.864) more than its true twin 9F4B (0.727), which is exactly why nothing here is granted on a likeness.
@@ -400,7 +400,7 @@ VSOut main(VSIn i) {
 }
 )HLSL";
 
-// ---- 801966BC89187690: 10 in, 3 out (BBAD's interface); b0[12], b1[280], b2[1] ----
+// ---- 801966BC89187690: 10 in, 3 out (BBAD's interface); b0[12], b1[279], b2[1] ----
 // BBAD's no-fade twin (PS 40E82D7E4A32D1FF): the same soft-depth term on cb2[0].y, but no near fade, no collapse and no
 // fade multiplied into the outputs. Its own bytecode reshuffles the registers and the mode branches; the maths is the
 // sprite family's, which the rig checks output by output.

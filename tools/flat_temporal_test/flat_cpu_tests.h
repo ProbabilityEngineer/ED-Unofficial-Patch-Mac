@@ -455,8 +455,12 @@ inline int flatCpuTests() {
             for (unsigned i = 0; i < flatcpu::kEmNameCount; ++i) listed += r.emRenderMs[flatcpu::kEmNames[i].part];
             expect(nearly(folded, listed), "the by-part tokens cover exactly the parts the hooks total folds");
             // Every name carries the "engine " the by-part tokens drop, and every part has its own token, in order, with its own figures
-            // (the other threads' list holds the same names behind "engine ", so each is looked for behind the separator that only this list uses).
+            // (a token wrapped onto a continuation line starts behind "(cont.): " instead of ", ").
             bool prefixes = true, tokens = true;
+            const std::string header = "engine motion hooks by part (render thread, per clocked frame): ";
+            size_t pos = text.find(header);
+            tokens = pos != std::string::npos;
+            if (tokens) pos += header.size();
             for (unsigned i = 0; i < flatcpu::kEmNameCount; ++i) {
                 prefixes = prefixes && std::strncmp(flatcpu::kEmNames[i].name, "engine ", 7) == 0;
                 const unsigned p = flatcpu::kEmNames[i].part;

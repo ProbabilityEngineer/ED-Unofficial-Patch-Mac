@@ -142,6 +142,7 @@ bool g_rippleNoted = false;
 bool g_temporal = false;   // a temporal mode is on (the layer's door exists)
 constexpr bool g_jitterAsShipped = true;  // the eye jitter is always as shipped
 bool g_stoodDown = false;
+bool g_eyeStoodDown = false;      // F30: the eye check stood the layer down (re-armed on the next native mode edge)
 bool g_crispStoodDown = false;  // the HDR HUD path alone (a failure of its own); the LDR take stays
 std::string g_keyText = "?";
 bool g_keyNoted = false;
@@ -210,10 +211,12 @@ void flatBackOff(const char* what, const char* why) {
     if (runtimeFlatProfile() && std::strcmp(what, "the HDR HUD path") == 0) flatUiTrailReport();
 }
 
-// VR's HDR HUD path and the sharp weapons layer (both profiles) back off on timers of their own, each re-armed at the frame boundary
-// (uiLayerFrameBoundary) and by a live change of fix.ui_quality. The flat layer's single timer above is unchanged.
-uint64_t g_crispBackOffUntilMs = 0, g_weaponsBackOffUntilMs = 0;
-uint32_t g_crispBackOffNo = 0, g_weaponsBackOffNo = 0;   // the session's back-off count when each began (the re-arm line quotes it)
+// VR's HDR HUD path, the sharp weapons layer, the VR layer itself, and the shield ripple back off on timers of their own,
+// each re-armed at the frame boundary (uiLayerFrameBoundary) and by a live change of fix.ui_quality.
+// The flat layer's single timer above is unchanged.
+uint64_t g_crispBackOffUntilMs = 0, g_weaponsBackOffUntilMs = 0, g_layerBackOffUntilMs = 0, g_rippleBackOffUntilMs = 0;
+uint32_t g_crispBackOffNo = 0, g_weaponsBackOffNo = 0, g_layerBackOffNo = 0, g_rippleBackOffNo = 0;   // the session's back-off count when each began (the re-arm line quotes it)
+bool g_ripplePermanent = false;   // true only for a permanent device-capability refusal (no R32G32_FLOAT filtering)
 // The HUD-layer lost-content instrument (noteHudLost, VR only): up to kHudLostLines lines an episode, a new episode at each re-arm of the HDR HUD path, and
 // no more than kHudLostEpisodes episodes a session (so a path that never recovers cannot fill the log).
 constexpr uint32_t kHudLostLines = 24, kHudLostEpisodes = 4;
@@ -280,14 +283,27 @@ struct RippleShared {
 };
 RippleShared g_rip;
 
-void rippleStandDown(const char* why) {
+void rippleStandDown(const char* why, bool permanent = false) {
     if (g_rippleStoodDown) return;
     g_rippleStoodDown = true;
     ++g_rip.standDowns;
     refreshLive();
-    Log::get().note("shield ripple: stands down for the rest of the session -- %s. The game's 820E draw stays in the scene as it always was (the rest of the "
-                    "layer is unaffected). It stays down until the game is restarted.",
-                    why ? why : "a refusal");
+    if (permanent) {
+        g_ripplePermanent = true;
+        g_rippleBackOffUntilMs = 0;
+        Log::get().note("shield ripple: stands down for this device -- %s. The game's 820E draw stays in the scene as it always was (the rest of the "
+                        "layer is unaffected).",
+                        why ? why : "a refusal");
+        return;
+    }
+    const uint64_t now = backOffNowMs();
+    const uint64_t ms = backOffAdvance(now);
+    g_rippleBackOffUntilMs = now + ms;
+    g_rippleBackOffNo = g_flatBackOffs;
+    Log::get().note("shield ripple: stands down for %llu s (back-off %u this session) -- %s. The game's 820E draw stays in the scene as it always was (the rest of the "
+                    "layer is unaffected). It re-arms by itself after the back-off, and a failure in a row backs off longer (2 s, 4, 8, 16, then 30 s); "
+                    "turning fix.ui_quality off and on re-arms it at once.",
+                    static_cast<unsigned long long>(ms / 1000), g_flatBackOffs, why ? why : "a refusal");
 }
 
 void standDown(const char* why) {
@@ -301,18 +317,34 @@ void standDown(const char* why) {
                         "back whichever of the two is still ED-UP's (the saved original references are retained "
                         "until then) and lifts the suppression. The layer itself stays stood down for the "
                         "session.", why ? why : "a restoration fault");
-        g_flatBackOffUntilMs = 0;  // untrusted shader state: the flat profile does not re-arm from this one either
+        g_flatBackOffUntilMs = 0;  // untrusted shader state: never re-arms on a timer
+        g_layerBackOffUntilMs = 0;
+        return;
+    }
+    if (g_eyeStoodDown) {
+        // F30: swapped-eye stand-down stays down until a native render-mode edge or fix.ui_quality toggle.
+        g_layerBackOffUntilMs = 0;
+        Log::get().note(
+            "ui quality: the layer stands down until the next native render-mode change -- %s. The UI goes into "
+            "the game's frame as before (and gets the UI depth and reactive mask again); the "
+            "panels stay as they are. Turning fix.ui_quality off and on re-arms it at once.",
+            why ? why : "a refusal");
         return;
     }
     if (runtimeFlatProfile()) {
         flatBackOff("the layer", why);
         return;
     }
+    const uint64_t now = backOffNowMs();
+    const uint64_t ms = backOffAdvance(now);
+    g_layerBackOffUntilMs = now + ms;
+    g_layerBackOffNo = g_flatBackOffs;
     Log::get().note(
-        "ui quality: the layer stands down for the rest of the session -- %s. The UI goes into "
+        "ui quality: the layer stands down for %llu s (back-off %u this session) -- %s. The UI goes into "
         "the game's frame as before (and gets the UI depth and reactive mask again); the "
-        "panels stay as they are. Turning fix.ui_quality off and on re-arms it.",
-        why ? why : "a refusal");
+        "panels stay as they are. It re-arms by itself after the back-off, and a failure in a row backs off longer "
+        "(2 s, 4, 8, 16, then 30 s); turning fix.ui_quality off and on re-arms it at once.",
+        static_cast<unsigned long long>(ms / 1000), g_flatBackOffs, why ? why : "a refusal");
 }
 
 // ------------------------------------------------- the flat profile's mono adapter (flat_ui_layer.cpp)
@@ -363,6 +395,7 @@ struct LayerDs {
     uint64_t seq = 0;              // seeded for this frame (0: not, or stale)
     const void* source = nullptr;  // the game's depth texture it was seeded from
     uint8_t seededMask = 0;        // stencil bits seeded
+    uint8_t stencilZeroedMask = 0; // stencil bits in this layer DSV guaranteed 0 (from the last ClearDepthStencilView)
     bool seededDepth = false;
     // The eye's jitter the depth was last copied with (uiLayerSeedKeepsDepth: a repeat seed keeps the depth only at this jitter).
     float seedJx = 0.0f, seedJy = 0.0f;
@@ -636,6 +669,7 @@ struct Draw {
     UiBlendShape shape = UiBlendShape::kRefused;  // as decided
     UiDsEffect ds;               // what it does with the game's depth-stencil
     bool rawDepthWritePotential = false; // before the original DSV's read-only mask
+    bool rawStencilWritePotential = false; // before the original DSV's read-only mask
     uint8_t stencilRead = 0;     // its stencil read mask, for the seed
     // Saved at Begin, put back at End.
     ID3D11RenderTargetView* rtv[D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT] = {};
@@ -1761,6 +1795,7 @@ void releaseLayerDs(LayerDs& l) {
     l.seq = 0;
     l.source = nullptr;
     l.seededMask = 0;
+    l.stencilZeroedMask = 0;
     l.seededDepth = false;
     l.seedJx = l.seedJy = 0.0f;
 }
@@ -2199,7 +2234,7 @@ void mapBodiesPunch(ID3D11DeviceContext* ctx, Eye& e) {
 bool seedLayerDepth(ID3D11DeviceContext* ctx, Eye& e, LayerDs& l, int eye, uint32_t outW,
                     uint32_t outH, ID3D11DepthStencilView* gameDsv, uint8_t stencilMask,
                     bool needDepth, UiRouteStage stage, const char* who, const UiSeedPlan& seedPlan,
-                    bool keepDepth) {
+                    bool keepDepth, bool clearStencil = true) {
     if (!gameDsv || !g_seeder || !g_deferred) return false;
     Ptr<ID3D11Resource> res;
     gameDsv->GetResource(&res);
@@ -2304,12 +2339,16 @@ bool seedLayerDepth(ID3D11DeviceContext* ctx, Eye& e, LayerDs& l, int eye, uint3
     }
     // The layer's own target, at the layer's size, in the game's format.
     if (!l.tex || l.w != outW || l.h != outH || l.viewFmt != vd.Format) {
-        // A layer made anew here holds no depth to keep (the callers only keep it for a current layer): copy it.
+        // A layer made anew here holds no depth or zeroed stencil to keep (the callers only keep them for a current layer).
         if (keepDepth) { needDepth = true; keepDepth = false; }
+        if (!clearStencil) { stencilMask = static_cast<uint8_t>(stencilMask | l.seededMask); clearStencil = true; }
         l.tex.Reset();
         l.dsv.Reset();
         l.w = l.h = 0;
         l.seq = 0;
+        l.seededMask = 0;
+        l.stencilZeroedMask = 0;
+        l.seededDepth = false;
         D3D11_TEXTURE2D_DESC ld{};
         ld.Width = outW;
         ld.Height = outH;
@@ -2377,7 +2416,7 @@ bool seedLayerDepth(ID3D11DeviceContext* ctx, Eye& e, LayerDs& l, int eye, uint3
     try {
         g_seeder->seed(g_deferred.Get(), srcDepth, srcStencil, l.dsv.Get(),
                        td.Width, td.Height, outW, outH, g_draw.jx, g_draw.jy, stencilMask,
-                       needDepth);
+                       needDepth, clearStencil);
         recorded = true;
     } catch (const std::exception&) {
         recorded = false;
@@ -2404,7 +2443,13 @@ bool seedLayerDepth(ID3D11DeviceContext* ctx, Eye& e, LayerDs& l, int eye, uint3
     const bool full = hasStencil && g_seeder->usesSpecifiedStencilRef() && (needDepth || stencilMask);
     l.seq = g_draw.seq;
     l.source = tex.Get();
-    l.seededMask = full ? 0xFF : (hasStencil ? stencilMask : 0);
+    if (clearStencil) {
+        l.seededMask = full ? 0xFF : (hasStencil ? stencilMask : 0);
+        l.stencilZeroedMask = (!full && hasStencil) ? static_cast<uint8_t>(~stencilMask) : uint8_t(0);
+    } else {
+        l.seededMask = full ? 0xFF : static_cast<uint8_t>(l.seededMask | (hasStencil ? stencilMask : 0));
+        l.stencilZeroedMask = (!full && hasStencil) ? static_cast<uint8_t>(l.stencilZeroedMask & ~stencilMask) : uint8_t(0);
+    }
     l.seededDepth = needDepth || full || keepDepth;
     // The jitter the depth was copied with; a kept depth keeps the jitter it has.
     if (needDepth || full) { l.seedJx = g_draw.jx; l.seedJy = g_draw.jy; }
@@ -2977,16 +3022,18 @@ bool beginInner(ID3D11DeviceContext* ctx, int which) {
         const bool shortBits = (wantMask & ~lds.seededMask) != 0;
         const bool shortDepth = g_draw.ds.depthTest && !lds.seededDepth;
         if (g_draw.ds.tests() && (stale || shortBits || shortDepth)) {
-            const uint8_t mask =
-                static_cast<uint8_t>(wantMask | (stale ? 0 : lds.seededMask));
             const bool depth = g_draw.ds.depthTest || (!stale && lds.seededDepth);
+            const bool specifiedRef = g_seeder && g_seeder->usesSpecifiedStencilRef();
             // A repeat seed whose layer depth is still exactly what a fresh copy would write copies the stencil bits
             // only (uiLayerSeedKeepsDepth). The guard is read before this draw's own note below: this draw writes
             // after its seed. The freshness rule is unchanged.
             const bool keepDepth = uiLayerSeedKeepsDepth(stale, lds.seededDepth,
-                g_seeder && g_seeder->usesSpecifiedStencilRef(), g_privateDepthGuard.active(g_draw.seq),
+                specifiedRef, g_privateDepthGuard.active(g_draw.seq),
                 lds.seedJx == g_draw.jx && lds.seedJy == g_draw.jy);
             const bool copyDepth = depth && !keepDepth;
+            const uint8_t newBits = static_cast<uint8_t>(wantMask & ~lds.seededMask);
+            const bool skipClear = uiLayerSeedCanSkipStencilClear(stale, specifiedRef, copyDepth, newBits, lds.stencilZeroedMask);
+            const uint8_t mask = skipClear ? newBits : static_cast<uint8_t>(wantMask | (stale ? 0 : lds.seededMask));
             UiSeedPlan seedPlan;
             // G's seed is outside the seed census's per-layer tracks (they are the 8-bit layer's and the HDR layer's, keyed by size and eye): the census is a diagnostic and would read a layer of
             // a third size as the HDR layer changing size.
@@ -2998,11 +3045,11 @@ bool beginInner(ID3D11DeviceContext* ctx, int which) {
                 const bool stencil = dsFormats(vd.Format, &tf, &df, &sf) && sf != DXGI_FORMAT_UNKNOWN;
                 seedPlan = g_seedCensus.plan(g_draw.eye, g_draw.hdr, g_draw.seq, gameDs,
                     layerW, layerH, stale, shortDepth, shortBits, mask, copyDepth,
-                    g_seeder && g_seeder->usesSpecifiedStencilRef(), stencil);
+                    specifiedRef, stencil);
             }
             const bool seeded = seedLayerDepth(ctx, e, lds, g_draw.eye, layerW, layerH, g_draw.dsv, mask, copyDepth,
                                 g_draw.hdr ? UiRouteStage::kHdrSeed : UiRouteStage::kSeed,
-                                gh ? "the half-resolution legacy canopy" : g_draw.hdr ? "a cockpit HUD draw" : "a UI draw", seedPlan, keepDepth);
+                                gh ? "the half-resolution legacy canopy" : g_draw.hdr ? "a cockpit HUD draw" : "a UI draw", seedPlan, keepDepth, !skipClear);
             if (censusSeed) g_seedCensus.seed(g_draw.eye, g_draw.hdr, g_draw.seq,
                 gameDs, layerW, layerH, seedPlan, seeded);
             if (censusSeed && seeded) noteSeedCounts(g_draw.seq, static_cast<int>(g_draw.eye), g_draw.hdr, seedPlan);
@@ -3015,6 +3062,7 @@ bool beginInner(ID3D11DeviceContext* ctx, int which) {
             }
         }
         layerDsv = lds.dsv.Get();
+        if (g_draw.ds.stencilWrite || g_draw.rawStencilWritePotential) lds.stencilZeroedMask = 0;
         if (g_draw.ds.tests() && !g_draw.counted) ++g_win.dsTested;
     }
     // A map sprite's issue binds the eye's sprite depth in the layer's depth place. The game's own state on these is depth off and a stencil write; that write is not made while the
@@ -4641,12 +4689,20 @@ void uiLayerConfigure(Config& cfg) {
     const bool changed = !g_keyNoted || text != g_keyText || target != g_target ||
                          temporal != g_temporal;
     // A live change of the key re-arms a stood-down layer, every half of it
-    // (the LDR take's, the HDR HUD path's and the weapons layer's, with the back-offs they were waiting out): the player asked.
+    // (the LDR take's, the HDR HUD path's, the weapons layer's and a transient shield ripple stand-down,
+    // with the back-offs they were waiting out): the player asked.
     if (g_keyNoted && (text != g_keyText || target != g_target)) {
         g_stoodDown = false;
+        g_eyeStoodDown = false;
         g_crispStoodDown = false;
         g_weaponsStoodDown = false;
-        g_crispBackOffUntilMs = g_weaponsBackOffUntilMs = 0;
+        g_flatBackOffUntilMs = g_crispBackOffUntilMs = g_weaponsBackOffUntilMs = g_layerBackOffUntilMs = 0;
+        if (!g_ripplePermanent) {
+            g_rippleStoodDown = false;
+            g_rippleBackOffUntilMs = 0;
+            if (g_rip.check == 3) g_rip.check = 0;
+            if (!g_rip.cs) g_rip.csTried = false;
+        }
         for (Eye& e : g_eye) { e.hdrMissStreak = 0; e.wMissStreak = 0; }
     }
     g_keyText = text;
@@ -5282,6 +5338,7 @@ bool uiLayerDecide(ID3D11DeviceContext* ctx, int familyInt, bool verdictForwards
     g_draw.ds = f.ds;
     g_draw.stencilRead = dsState.readMask;
     g_draw.rawDepthWritePotential = dsState.depthEnable && dsState.depthWriteAll;
+    { UiDsState w = dsState; w.readOnlyStencil = false; g_draw.rawStencilWritePotential = uiLayerDsEffect(w, true).stencilWrite; }
     // The pass computed the jitter against the eye's submitted region, which
     // is the target (targetMatchesEye above).
     // The jitter cancel, from the family's table (weapons_fire.h; default cancel, as for the space dust): a pair whose matrices do not
@@ -6150,7 +6207,7 @@ bool rippleBuildShared(ID3D11DeviceContext* ctx, uint32_t tw, uint32_t th) {
     if (g_rip.rampW != tw || g_rip.rampH != th || !g_rip.rampTex) {
         UINT support = 0;
         if (FAILED(dev->CheckFormatSupport(DXGI_FORMAT_R32G32_FLOAT, &support)) || !(support & D3D11_FORMAT_SUPPORT_SHADER_SAMPLE)) {
-            rippleStandDown("this GPU does not filter R32G32_FLOAT, which the UV ramp needs");
+            rippleStandDown("this GPU does not filter R32G32_FLOAT, which the UV ramp needs", /*permanent=*/true);
             return false;
         }
         std::vector<float> texels(static_cast<size_t>(tw) * th * 2);
@@ -7530,6 +7587,7 @@ bool uiLayerWorldReissueBegin(ID3D11DeviceContext* ctx) {
             g_draw.ds = UiDsEffect{};
             g_draw.stencilRead = 0;
             g_draw.rawDepthWritePotential = false;
+            g_draw.rawStencilWritePotential = false;
             g_draw.eye = plan.eye;
             g_draw.family = UiLayerFamily::kScreen;
             g_draw.seq = plan.seq;
@@ -7745,9 +7803,12 @@ void seedWritersCheck(ID3D11DeviceContext* ctx, uint32_t count, uint32_t instanc
                 g_seedCensus.event(eye, hdr, g_lastRedirectSeq, key, invalidated);
             }
             if (dropStencilOnly) {
-                l->seededMask = 0;
+                const uint8_t dropped = uiLayerSeedWriterDroppedStencilMask(
+                    writer, ds.writeMask, l->seededMask, l->seededDepth, privateGuard);
+                l->seededMask = static_cast<uint8_t>(l->seededMask & ~dropped);
             } else if (invalidated) {
                 l->seq = 0;
+                l->stencilZeroedMask = 0;
                 ++g_win.seedStale;
             }
         }
@@ -7922,11 +7983,17 @@ void uiLayerNoteDepthClear(void* dsv, uint32_t flags, float depth, uint8_t stenc
     if (!any && !g_seedCensus.enabled) return;
     ResourceInfo info;
     if (!bindingResolve(dsv, &info) || !info.resource) return;
+    const bool privateGuard = g_privateDepthGuard.active(g_lastRedirectSeq);
+    const bool touchesStencil = uiLayerSeedClearTouchesStencil(flags);
     for (uint32_t eye = 0; eye < 2; ++eye) {
         Eye& e = g_eye[eye];
         for (LayerDs* l : {&e.ds, &e.hdrDs, &e.gDs}) {
             const bool hdr = l == &e.hdrDs;
-            const bool invalidated = l->seq && l->source == info.resource;
+            const bool matching = l->seq && l->source == info.resource;
+            const bool matchingFresh = matching && l->seq == g_lastRedirectSeq;
+            const bool preservesDepth = matchingFresh &&
+                uiLayerSeedClearPreservesDepth(flags, l->seededDepth, privateGuard);
+            const bool invalidated = matching && !preservesDepth;
             if (l != &e.gDs && g_seedCensus.matches(eye, hdr, info.resource)) {
                 D3D11_DEPTH_STENCIL_VIEW_DESC vd{};
                 static_cast<ID3D11DepthStencilView*>(dsv)->GetDesc(&vd);
@@ -7936,8 +8003,11 @@ void uiLayerNoteDepthClear(void* dsv, uint32_t flags, float depth, uint8_t stenc
                     uiSeedClearKey(flags, depth, stencil, vd.Flags, uint32_t(vd.Format), hasStencil),
                     invalidated);
             }
-            if (invalidated) {
+            if (preservesDepth) {
+                if (touchesStencil) l->seededMask = 0;
+            } else if (invalidated) {
                 l->seq = 0;
+                l->stencilZeroedMask = 0;
                 ++g_win.seedStale;
             }
         }
@@ -8032,7 +8102,6 @@ bool uiLayerDoorFromPass(uint32_t eye) {
 uint32_t g_eyeEdgeSeen = 0;             // nativeOnFootEdges() at the last composite
 uint32_t g_eyeSinceRearm = 1u << 30;    // composites since the last re-arm (huge: none in force)
 uint32_t g_eyeSwapStreak = 0;           // consecutive swapped composites (F30: at every composite, re-arm or not)
-bool g_eyeStoodDown = false;            // F30: the eye check stood the layer down (the frame boundary re-arms it on the next native mode edge)
 uint32_t g_eyeRearmSeen = 0;            // F30: g_nativeModeEdges at the last frame boundary
 constexpr uint32_t kEyeRearmWindow = 2000, kEyeSwapPersist = 30;
 ID3D11Texture2D* uiLayerComposite(uint64_t sequence, uint32_t eye, ID3D11Texture2D* frame,
@@ -8283,8 +8352,10 @@ void uiLayerFrameBoundary(ID3D11DeviceContext* ctx) {
                         "again from the next frame behind a proven tonemap.",
                         g_flatBackOffs);
     }
-    // VR's HDR HUD path and the weapons layer (both profiles) lift their back-offs here, one line each. Nothing is read unless a timer is set.
-    if ((g_crispBackOffUntilMs || g_weaponsBackOffUntilMs) && !detail::g_uiLayerIssueBlocked) {
+    // VR's HDR HUD path, the weapons layer (both profiles), the VR layer itself, and the shield ripple lift their
+    // back-offs here, one line each. Nothing is read unless a timer is set.
+    if ((g_crispBackOffUntilMs || g_weaponsBackOffUntilMs || g_layerBackOffUntilMs || g_rippleBackOffUntilMs) &&
+        !detail::g_uiLayerIssueBlocked) {
         const uint64_t now = backOffNowMs();
         if (g_crispBackOffUntilMs && now >= g_crispBackOffUntilMs) {
             g_crispBackOffUntilMs = 0;
@@ -8302,6 +8373,22 @@ void uiLayerFrameBoundary(ID3D11DeviceContext* ctx) {
             refreshLive();
             Log::get().note("sharp weapons: re-armed after its back-off (back-off %u this session); the weapons fire is taken "
                             "again from the next frame.", g_weaponsBackOffNo);
+        }
+        if (g_layerBackOffUntilMs && now >= g_layerBackOffUntilMs && !g_eyeStoodDown) {
+            g_layerBackOffUntilMs = 0;
+            g_stoodDown = false;
+            refreshLive();
+            Log::get().note("ui quality: the layer re-armed after its back-off (back-off %u this session); the UI is taken "
+                            "again from the next frame.", g_layerBackOffNo);
+        }
+        if (g_rippleBackOffUntilMs && now >= g_rippleBackOffUntilMs && !g_ripplePermanent) {
+            g_rippleBackOffUntilMs = 0;
+            g_rippleStoodDown = false;
+            if (g_rip.check == 3) g_rip.check = 0;
+            if (!g_rip.cs) g_rip.csTried = false;
+            refreshLive();
+            Log::get().note("shield ripple: re-armed after its back-off (back-off %u this session); the 820E draw is taken "
+                            "again from the next frame.", g_rippleBackOffNo);
         }
     }
     // F30: the eye check's stand-down is re-armed on the next native render-mode edge (the setter's count), logged. A stand-down by
@@ -8571,6 +8658,11 @@ void uiLayerDeviceReset() {
     g_draw = Draw{};
     g_crispSave = CrispToneSave{};
     g_dsvMemo = DsvResolveMemo{};  // the old device's views are gone; nothing resolved through them is kept
+    g_rippleStoodDown = false;
+    g_ripplePermanent = false;
+    g_rippleBackOffUntilMs = 0;
+    g_rip.check = 0;
+    refreshLive();
     detail::g_uiLayerRedirecting = false;
     detail::g_uiLayerWatching = false;
 }

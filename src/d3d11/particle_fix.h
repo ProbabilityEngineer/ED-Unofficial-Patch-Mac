@@ -10,7 +10,8 @@
 // near-fade's depth term); cb1[277] is its up. A camera basis in a headset
 // is a HEAD basis, so head roll rolls every particle quad -- the geyser
 // plumes rotating with the headset. Read from the game's own bytecode:
-// docs/shaders/particle-vs.asm, with the whole story in docs/particle-billboards.md.
+// docs/shaders/particle-vs.asm (read on 334925, where these rows were
+// cb1[278] and cb1[279]), with the whole story in docs/particle-billboards.md.
 //
 // The probe logs those registers at a matched draw so the inference above
 // can be confirmed by measurement before anything is substituted -- which
@@ -51,7 +52,7 @@ extern bool g_normalSpaceDustHidden;
 inline constexpr uint64_t kParticleVariantVs[2] = {0x4F5EDD992B016C8Dull,
                                                    0x06DFDD62A0DF8791ull};
 // Every camera-facing billboard vertex shader the fix acts on: the seven with a transcription first (the plume, the
-// flare and the five explosion shaders, which face the viewer), then the eight whose rows [277]/[278] are rolled
+// flare and the five explosion shaders, which face the viewer), then the eight whose rows [276]/[277] are rolled
 // out at vertex slot 1 (billboard_rollfree.h; the list and why each is safe are in
 // docs/billboard-root-cause-2026-10-16.md). The Galaxy Map's three sprite shaders (F576B509683F05FC, 1C3DBDA36EC6E5C0,
 // 9B1195D037242B7A) are not here: see particle_fix.cpp's kRollFreeVs and docs/galaxy-map-vr-2026-11-03.md, Fix 1.
@@ -59,7 +60,7 @@ inline constexpr uint64_t kParticleVariantVs[2] = {0x4F5EDD992B016C8Dull,
 inline constexpr uint64_t kBillboardVs[15] = {
     0x4F5EDD992B016C8Dull, 0x06DFDD62A0DF8791ull, 0x5FE3BC280DFEFE15ull, 0x8176C9726939E516ull, 0x479789D0AA4876DFull,
     0x655BAD446020636Cull, 0x801966BC89187690ull,
-    0x156D7F419561D79Cull, 0xAD5A48A68F9E6C6Eull, 0x1FBA99C4911D7ACFull,
+    0x1B285CBC9F185D4Dull, 0xAD5A48A68F9E6C6Eull, 0x1FBA99C4911D7ACFull,
     0x443BD941BA403D81ull, 0xDB113566B6A59C5Bull, 0x31CB1843F539317Aull, 0xA939F527831BDC9Bull,
     0x3166A05E0D13698Cull};
 // A 64-bit filter over bits 8..13 of the hash, so the per-draw test is one shift and one compare for nearly every draw.
@@ -132,7 +133,7 @@ inline bool particleOnDrawMayMatch(char kind, uint32_t count, uint32_t instances
 
 // The roll-free billboard block. particleOnDraw arms it (and returns false: the draw keeps its place in the ladder);
 // forwardWithVerdict calls Begin once the draw is certain to be issued and End on every way out. Begin binds a copy of
-// the game's scene block, with rows 277/278 roll-free, at VERTEX slot 1; End puts the game's block back. The pixel
+// the game's scene block, with rows 276/277 roll-free, at VERTEX slot 1; End puts the game's block back. The pixel
 // stage is never touched. Clear is called at the top of every draw's ladder so a flag cannot outlive its draw.
 inline void particleRollFreeClear() { detail::g_rollFreePending = false; }
 void particleRollFreeBegin(ID3D11DeviceContext* ctx);
@@ -148,7 +149,7 @@ inline bool particleBlockWatched(const void* res) {
     return res && (res == detail::g_watchedBlocks[0] || res == detail::g_watchedBlocks[1] ||
                    res == detail::g_watchedBlocks[2] || res == detail::g_watchedBlocks[3]);
 }
-// Copies the rows the fix reads (270..279, 160 bytes) of the written block, not all of it; returns the bytes
+// Copies the rows the fix reads (269..278, 160 bytes) of the written block, not all of it; returns the bytes
 // copied (particle_capture_core.h).
 uint32_t particleCapture(const void* res, const void* data, uint32_t bytes);
 

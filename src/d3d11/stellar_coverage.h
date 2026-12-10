@@ -8,7 +8,7 @@ namespace edvr {
 constexpr char kRingCoverage[] = R"HLSL(
 Texture2D<float4> Bands:register(t0); Texture2D<float4> Radial:register(t1);
 Texture2D<float4> Detail:register(t3); SamplerState SampleRing:register(s1);
-cbuffer Scene:register(b1){float4 scene[294];}
+cbuffer Scene:register(b1){float4 scene[293];}
 cbuffer Material:register(b2){float4 material[7];}
 cbuffer Motion:register(b12){uint4 motionInfo;}
 cbuffer P:register(b13){float4 floorAndStrength;float4 sceneProjection;}
@@ -40,7 +40,7 @@ float4 main(In i,out float2 motion:SV_Target1):SV_Target0 {
 )HLSL";
 
 constexpr char kOrbitalCoverageVs[] = R"HLSL(
-cbuffer Scene:register(b1){float4 scene[333];}
+cbuffer Scene:register(b1){float4 scene[332];}
 cbuffer Motion:register(b12){uint4 motionInfo;}
 // x = 2 x the factor the game's own draw of this line was made with (orbital_width.h, fix.ui_quality): the game's
 // literal 2 below at f = 1, the half-width scaled with the panels' density otherwise, so this footprint is the visible line's.

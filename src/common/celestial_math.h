@@ -13,7 +13,7 @@
 //   X  = rotate(q = cb2[10], lerp(cb2[4], cb2[5], h)) + cb2[2]            camera-relative, head axes (+Z forward)
 //   X2 = rotate(q, rotate(cb2[23], lerp(cb2[6], cb2[7], h2)) + cb2[8]) + cb2[2]   the LOD-morph target
 //   X' = X + (X2 - X) * saturate(|X - cb2[3]|^2 * cb2[0].z + cb2[0].w)
-//   world-aligned = cb0[9..11] . (X', 1)   (the camera rows' 3x3; w = 0)        clip = cb1[270..273] . that
+//   world-aligned = cb0[9..11] . (X', 1)   (the camera rows' 3x3; w = 0)        clip = cb1[269..272] . that
 //   cb2[12] = (the body's centre, world-aligned and camera-relative; its radius): bit-equal on every patch of a
 //   body, distinct between bodies (checked on eye dump 180540: |A c - centre| is the radius within 5 km).
 // Everything a patch needs for placement is therefore c, q, the two boxes (cb2[4..7], also the patch's identity

@@ -58,7 +58,7 @@ namespace edvr {
 
 constexpr const char kFlareWorldVS[] = R"HLSL(
 cbuffer CB0 : register(b0) { float4 cb0[12]; };
-cbuffer CB1 : register(b1) { float4 cb1[280]; };
+cbuffer CB1 : register(b1) { float4 cb1[279]; };
 // Ours: the viewer's position in the same space the particle positions end
 // up in, and the world's up axis. pCam.w is a flag -- zero means the solve
 // was not available this draw and the original camera-plane basis is used,

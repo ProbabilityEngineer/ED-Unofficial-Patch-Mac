@@ -18,7 +18,7 @@ RWTexture2D<float> Outside:register(u0);
 }
 )HLSL";
 constexpr char kNightVisionPs[]=R"HLSL(
-cbuffer Camera:register(b1){float4 c[333];}
+cbuffer Camera:register(b1){float4 c[332];}
 cbuffer Night:register(b2){float4 n[12];}
 cbuffer NightControl:register(b3){float4 edvrNight;}
 Texture2D<float4> Exposure:register(t0);
