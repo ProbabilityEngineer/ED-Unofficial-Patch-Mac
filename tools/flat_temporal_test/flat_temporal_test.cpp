@@ -587,7 +587,7 @@ struct MonoFixture {
         fill(world[8], kFlatContractPool, 0x2300, 23, full ? 673 : 267, full ? 673 : 267, 1,
             0x01BC4D64051EFDEFull, 0x5DB94CE9F5F9596Full, full ? 666 : 260, full ? 666 : 260);
         fill(world[9], kFlatContractScreen, 0x2600, 26, full ? 917 : 491, full ? 919 : 493, 3,
-            0x9A80F437CC6C9D3Cull, 0xA2965EC2931A39C8ull, full ? 916 : 490, full ? 916 : 490);
+            0x9A80F437CC6C9D3Cull, 0x2A24AB58F7A95816ull, full ? 916 : 490, full ? 916 : 490);
         // Nine additional HDR records without scene constants remain allowed.
         for (uint32_t i = 10; i < 19; ++i) {
             const uint32_t q = (full ? 735u : 339u) + i - 10;
@@ -1392,7 +1392,7 @@ static void flatRuntimeInheritedCopyTests(bool dof) {
         FlatContractRecord prior{};
         if (scenario == PriorDestinationWrite || scenario == PriorDestinationBad || scenario == PriorAndSourceBad) {
             fixture.fill(prior, kFlatContractScreen, 0x2600, 26, 499, 499, 1,
-                0x9A80F437CC6C9D3Cull, 0xA2965EC2931A39C8ull, 498, 498);
+                0x9A80F437CC6C9D3Cull, 0x2A24AB58F7A95816ull, 498, 498);
             if (scenario == PriorDestinationBad || scenario == PriorAndSourceBad) prior.key.viewport[0] = 1;
         }
         struct Event { const FlatContractRecord* r; uint32_t q; } events[200]{};
@@ -2180,10 +2180,10 @@ int flatTraceMigrate(const char* dirPath) {
 // flat_runtime.cpp passes per draw. A null table replays the recorded decisions.
 // ---------------------------------------------------------------------------
 namespace {
-constexpr uint64_t kHullVs = 0x66DE2CADB1F4AE6Bull, kHullPs = 0x235567BE2840B3EDull;
+constexpr uint64_t kHullVs = 0xA89938EF767C26BEull, kHullPs = 0x235567BE2840B3EDull;
 // The control: today's table without the hull pair, and without the pairs keyed since the Krait trace was recorded that it draws
 // (EDHM's AACFDCF2/CAD1F585, keyed 2026-11-16, #230), so it is the table the recording was made under, less the pair under test.
-constexpr uint64_t kEdhmAacfVs = 0xAACFDCF2FB9AD809ull, kEdhmAacfPs = 0xCAD1F585EDDC5641ull;
+constexpr uint64_t kEdhmAacfVs = 0xB2652AC486875E77ull, kEdhmAacfPs = 0xCAD1F585EDDC5641ull;
 bool tableWithoutHullPair(uint64_t vs, uint64_t ps) {
     return !(vs == kHullVs && ps == kHullPs) && !(vs == kEdhmAacfVs && ps == kEdhmAacfPs) &&
         edvr::engine_velocity_family::supportedPair(vs, ps);
@@ -2617,11 +2617,11 @@ void testHullPairKeying() {
     check(supportedPair(kHullVs, kHullPs), "the Krait hull pair 66DE2CAD/235567BE is keyed for flat");
     check(supportedPair(kHullVs, 0x4C6ECE5D2FCDA820ull) && supportedPair(kHullVs, 0xA67821C901672FE2ull),
           "the family's two earlier pixel shaders are still keyed");
-    check(supportedPair(0xAACFDCF2FB9AD809ull, 0xCAD1F585EDDC5641ull),
+    check(supportedPair(0xB2652AC486875E77ull, 0xCAD1F585EDDC5641ull),
           "CAD1F585 (EDHM's build of CF534B32, reads t120) is keyed since 2026-11-16 (#230)");
-    check(!supportedPair(0xBBE58E40FE88EC80ull, 0x7311054AB3AAE1DCull),
+    check(!supportedPair(0x4B621C3D293A069Cull, 0x7311054AB3AAE1DCull),
           "BBE58E40/7311054A (SV_Position input) is left for later: unkeyed");
-    check(!supportedPair(kHullVs, 0x818212B5F404C002ull), "a third 66DE2CAD pixel shader stays unkeyed");
+    check(!supportedPair(kHullVs, 0x56DFF5FD25277EA9ull), "a third 66DE2CAD pixel shader stays unkeyed");
     // Flat only: the VR profiles never see it (keyedPs with flat = false).
     check(keyedPs(familyOfVs(kHullVs), 0x4C6ECE5D2FCDA820ull, false) &&
           !keyedPs(familyOfVs(kHullVs), kHullPs, false),

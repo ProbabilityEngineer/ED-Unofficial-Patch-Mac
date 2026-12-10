@@ -447,24 +447,24 @@ std::vector<BYTE> readFile(const std::string& path) {
 void caseCorpus(ID3D11Device* dev, ID3D11DeviceContext* ctx, const std::string& dir) {
     struct Pair { const char* vs; const char* ps; std::vector<std::pair<unsigned, float>> material; bool useMaterial; uint32_t skinRegister = ~0u; };
     const Pair pairs[] = {
-        {"vs_D99AFDC250D19A3F", "ps_E86271E464CCDC1D", {}, false},
-        {"vs_61AE8EB05FDC18DD", "ps_451A82D4DD1BA254", {}, false},
-        {"vs_61AE8EB05FDC18DD", "ps_FC43E42710010343", {}, false},   // the body's other pixel shaders (2026-11-14)
-        {"vs_61AE8EB05FDC18DD", "ps_4504BC268E109C31", {}, false},
-        {"vs_114AF608F86D9ED8", "ps_A17504A2627767F2", {{23, 1000.0f}}, true},   // cb2[5].w: the discard threshold
-        {"vs_7B0DC42D383F694C", "ps_0DF03E64DF9DBEF1", {{23, 1000.0f}}, true},
-        {"vs_8B589D25B2A0ADDC", "ps_7268762D11A610F2", {}, true},                // an all-zero b2 turns the alpha test off
+        {"vs_3A1F9455F5460BC6", "ps_BDEC75BB5FD84820", {}, false},
+        {"vs_FABC4C3582ECC7D8", "ps_46B412B3CF0A542B", {}, false},
+        {"vs_FABC4C3582ECC7D8", "ps_4351BB298DD54DB0", {}, false},   // the body's other pixel shaders (2026-11-14)
+        {"vs_FABC4C3582ECC7D8", "ps_3EC912B4E2509CC2", {}, false},
+        {"vs_9431170286419DBA", "ps_249A9F129BD0A4E9", {{23, 1000.0f}}, true},   // cb2[5].w: the discard threshold
+        {"vs_B959D660CFF69FDF", "ps_634A942BBE49F2BD", {{23, 1000.0f}}, true},
+        {"vs_67AE6A496923EFE7", "ps_A63F538442BEB4F0", {}, true},                // an all-zero b2 turns the alpha test off
         // the hair's forward pass (2026-11-01): E travels in v8 (kFamilies skinRegister; its pixel shader reads SV_IsFrontFace at v7). Its two
         // discards are a dissolve test (cb2[2].y) and a checkerboard alpha test against cb2[0].y / cb2[0].z: a threshold of -1000 keeps every pixel
-        {"vs_A6A39338C06E03A1", "ps_4757660E153ACDE9", {{1, -1000.0f}, {2, -1000.0f}}, true, 8},
+        {"vs_2046C2F60892FFB1", "ps_4757660E153ACDE9", {{1, -1000.0f}, {2, -1000.0f}}, true, 8},
         // the hair's flat pixel shader (2026-11-29): 1AE6's inputs and the same two discards (cb2[2].y, cb2[0].y / cb2[0].z), so the same material
-        {"vs_A6A39338C06E03A1", "ps_ED91F94EC94FA5C2", {{1, -1000.0f}, {2, -1000.0f}}, true, 8},
+        {"vs_2046C2F60892FFB1", "ps_159BB11A8C0FBC9B", {{1, -1000.0f}, {2, -1000.0f}}, true, 8},
         // the commander's suit and helmet (2026-11-05): cb2[13].w is the discard threshold, as cb2[5].w is 114A's
         {"vs_BE0937494FCBFB31", "ps_6F6C07795D7C8ACC", {{55, 1000.0f}}, true},
         // an NPC's eyes (2026-11-05): the discard is t11's alpha against max(v2.w, cb2[4].x), so a cb2[4].x of -1000 leaves v2.w to decide
-        {"vs_33A5025C48FC8259", "ps_98B178C1002F5CBC", {{16, -1000.0f}}, true},
+        {"vs_DB14AF2F2F33D220", "ps_98B178C1002F5CBC", {{16, -1000.0f}}, true},
         // the eyes' flat pixel shader (2026-12-05, the shop preview): 7AA0's inputs and the same discard, so the same material
-        {"vs_33A5025C48FC8259", "ps_6B8C26FAC5558C6C", {{16, -1000.0f}}, true},
+        {"vs_DB14AF2F2F33D220", "ps_04E1EB5F97868490", {{16, -1000.0f}}, true},
     };
     unsigned present = 0;
     for (const Pair& p : pairs) {

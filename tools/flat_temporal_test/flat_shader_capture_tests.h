@@ -30,11 +30,11 @@ inline int flatShaderCaptureTests() {
     }
     check(all == (uint32_t(1) << edvr::kFlatShaderCaptureCount) - 1u, "all exact targets");
     check(edvr::kFlatShaderCaptureCount == 27, "the on-foot stages, the maps' tone and copy, the shop preview pair, its tone and the eyes' flat pair included");
-    check(edvr::flatShaderCaptureBit(true, 'p', 0x6B8C26FAC5558C6Cull) != 0, "eyes' flat PS");
+    check(edvr::flatShaderCaptureBit(true, 'p', 0x04E1EB5F97868490ull) != 0, "eyes' flat PS");
     check(edvr::flatShaderCaptureBit(true, 'p', 0x2427BEBC2082175Dull) != 0, "shop preview tone PS");
     check(edvr::flatShaderCaptureBit(true, 'p', 0x9270C355389DA302ull) != 0, "System Map tone PS");
     check(edvr::flatShaderCaptureBit(true, 'p', 0xDED8796049C7BB4Aull) != 0, "System Map copy PS");
-    check(edvr::flatShaderCaptureBit(true, 'v', 0x025B4B9FF54622EDull) != 0, "new material VS");
+    check(edvr::flatShaderCaptureBit(true, 'v', 0xD82FF0374080640Dull) != 0, "new material VS");
     check(edvr::flatShaderCaptureBit(true, 'p', 0x46F92DC71BF8DFA5ull) != 0, "new material PS");
     check(edvr::flatShaderCaptureBit(true, 'v', 0x479789D0AA4876DFull) != 0, "new effect VS");
     check(edvr::flatShaderCaptureBit(true, 'p', 0xA80A924286B9BEB2ull) != 0, "new effect PS");

@@ -84,9 +84,9 @@ LDR_LOADER = "              : f.vs == kUiVsLoader    ? UiLayerFamily::kLoader\n"
 NO_SURFACE = "    } else if (f.vs == kUiVsPanel || f.vs == kUiVsLoader) {\n        w = UiFamilyWhy::kNoSurface;\n    }\n"
 SPHERE_PS = "                  (f.ps == 0xF98A4172A82672DDull || f.ps == 0xE6E29EE4A860F7BEull)))\n"
 # holo_material.h
-MAT_VS = "constexpr uint64_t kHoloGuiFxOffVs = 0x1989E6D3B405FDE0ull;\n"
-MAT_PS = "constexpr uint64_t kHoloGuiFxOffPs = 0xEAB8A1C95A13FFBEull;\n"
-MAT_NS_VS = "constexpr uint64_t kHoloNoShadowVs = 0x925ACEDA0153AA5Bull;\n"
+MAT_VS = "constexpr uint64_t kHoloGuiFxOffVs = 0x85CA0AD783DA26B9ull;\n"
+MAT_PS = "constexpr uint64_t kHoloGuiFxOffPs = 0x4BFF67D4B566EE0Cull;\n"
+MAT_NS_VS = "constexpr uint64_t kHoloNoShadowVs = 0xF021E50C34D03EA8ull;\n"
 MAT_NS_PS = "constexpr uint64_t kHoloNoShadowPs = 0x738A98ED038E58B7ull;\n"
 MAT_SLOT = "    return ps == kHoloUnlitPs || ps == kHoloNoShadowPs ? 1u : 2u;\n"
 # ui_scene_composites.h

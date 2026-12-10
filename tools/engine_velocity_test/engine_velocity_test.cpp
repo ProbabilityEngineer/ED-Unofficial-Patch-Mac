@@ -182,11 +182,11 @@ bool onePair(ID3D11Device* device, ID3D11DeviceContext* context, const std::wstr
     if (std::wcscmp(p.ps, L"ps_4C0B48DA485FD229") == 0)
         ok(r.covered > 0 && r.uncoveredChecked > 0 && r.uncoveredBad == 0,
            "station alpha pair: the real corpus drives survivors and discard, with discarded MRT6 untouched");
-    if (std::wcscmp(p.ps, L"ps_91F8937EDA723663") == 0)
+    if (std::wcscmp(p.ps, L"ps_5DB94CE9F5F9596F") == 0)
         ok(edvr::engineVelocityPsDiscards(ps.data(), ps.size()),
            "discard workaround: the station window decoration's pixel shader discards (the corpus), so the general rule covers it");
-    const bool actual = std::wcscmp(p.vs, L"vs_DE545DC8EE4FBB87") != 0 ||
-                        std::wcscmp(p.ps, L"ps_91F8937EDA723663") != 0 ||
+    const bool actual = std::wcscmp(p.vs, L"vs_01BC4D64051EFDEF") != 0 ||
+                        std::wcscmp(p.ps, L"ps_5DB94CE9F5F9596F") != 0 ||
                         actual_vs_link_test::run(device, context, vs, ps, pps, ok);
     return r.driven && actual;
 }
@@ -201,15 +201,15 @@ void corpus(ID3D11Device* device, ID3D11DeviceContext* context, const std::wstri
         {L"vs_2778CA603B194DB9", L"ps_BDF925F20369FAA1", false}, {L"vs_2778CA603B194DB9", L"ps_43A738A9467F9CB6", false},
         {L"vs_2778CA603B194DB9", L"ps_4237767EC21C819F", false}, {L"vs_28D1B2FD91879AA8", L"ps_4375B72964F386CD", true},
         // 054658: current joined station records drawn by previously stock PSs.
-        {L"vs_EB5234DB6ADB491D", L"ps_DC603C35BBE74B31", false},
-        {L"vs_EB5234DB6ADB491D", L"ps_63B1524A9F805A4C", false},
-        {L"vs_DE545DC8EE4FBB87", L"ps_03B17F89B31C4788", false},
-        {L"vs_BBE58E40FE88EC80", L"ps_DB3E8D20CF53FBC0", false}, {L"vs_DE545DC8EE4FBB87", L"ps_E46E3E4832B2FDB0", false},
-        {L"vs_AACFDCF2FB9AD809", L"ps_CF534B32F491561A", false}, {L"vs_66DE2CADB1F4AE6B", L"ps_864F1F949851B8DE", false},
+        {L"vs_2778CA603B194DB9", L"ps_03D864AE0E759465", false},
+        {L"vs_2778CA603B194DB9", L"ps_AC7319C2ADC03F66", false},
+        {L"vs_01BC4D64051EFDEF", L"ps_4C0B48DA485FD229", false},
+        {L"vs_4B621C3D293A069C", L"ps_2CB80C50F6800E89", false}, {L"vs_01BC4D64051EFDEF", L"ps_3505920C4AF897A7", false},
+        {L"vs_B2652AC486875E77", L"ps_BE4D858CA791CEC9", false}, {L"vs_A89938EF767C26BE", L"ps_4C6ECE5D2FCDA820", false},
         // EDHM's build of CF534B32 (issue #230); its t120 strip takes the rig's 1D dummy.
-        {L"vs_AACFDCF2FB9AD809", L"ps_CAD1F585EDDC5641", false},
-        {L"vs_66DE2CADB1F4AE6B", L"ps_BBDE4E71FB78528A", false},   // the 15:46 session's stock station draws
-        {L"vs_61AE8EB05FDC18DD", L"ps_FC43E42710010343", false},
+        {L"vs_B2652AC486875E77", L"ps_CAD1F585EDDC5641", false},
+        {L"vs_A89938EF767C26BE", L"ps_A67821C901672FE2", false},   // the 15:46 session's stock station draws
+        {L"vs_FABC4C3582ECC7D8", L"ps_4351BB298DD54DB0", false},
         // Eye run 055427 (2026-09-26, parked close to a coriolis port): the
         // family's stock pixel shader at close range -- part of the hull sat
         // on the camera term while it drew.
@@ -225,7 +225,7 @@ void corpus(ID3D11Device* device, ID3D11DeviceContext* context, const std::wstri
         // station's close-range stock pixel shaders -- the hull's pixel path
         // while the keyed pairs of the same families draw nothing. Dumped by
         // the 2026-09-27 shader-dump flight, harnessed, keyed.
-        {L"vs_6879A569958A0AB7", L"ps_51EE1F922FD220B0", false},
+        {L"vs_6879A569958A0AB7", L"ps_598174B6C0A54038", false},
         {L"vs_E2DA11C67C3A1DE1", L"ps_D058BF44A4CAFD22", false},
         // Epic 20260929, the Krait's main-menu F10 capture: the hull plating's stock
         // pixel shader, drawn unkeyed until now (a flat-only companion, flatPs). Its
@@ -243,9 +243,9 @@ void corpus(ID3D11Device* device, ID3D11DeviceContext* context, const std::wstri
         // 2026-11-05 (Frontier 12:48, Holo-Me): the commander's suit and helmet, keyed for VR with the second skin.
         {L"vs_BE0937494FCBFB31", L"ps_6F6C07795D7C8ACC", false},
         // 2026-11-05 (Frontier 14:37, a bartender): an NPC's eyes, keyed for VR with the second skin.
-        {L"vs_33A5025C48FC8259", L"ps_98B178C1002F5CBC", false},
+        {L"vs_DB14AF2F2F33D220", L"ps_98B178C1002F5CBC", false},
         // 2026-12-05 (Pioneer Supplies, the shop preview): the eyes' flat pixel shader. Same vertex shader, flatPs.
-        {L"vs_33A5025C48FC8259", L"ps_6B8C26FAC5558C6C", false},
+        {L"vs_DB14AF2F2F33D220", L"ps_04E1EB5F97868490", false},
         // 2026-11-08 (Frontier 11:03, on foot beside the SRV at a planet): the family's stock G-buffer material that
         // refused the view for want of a source, drawn with the HDR world camera's bytes. Keyed in both profiles.
         {L"vs_01BC4D64051EFDEF", L"ps_416EFA7992C6D7CA", false},
@@ -415,8 +415,8 @@ int wmain(int argc, wchar_t** argv) {
     // companion slot, never for VR. Its sibling stays keyed everywhere, and the pixel
     // shaders left for later (BBE58E40's 7311054A) and a third 66DE2CAD pixel shader
     // stay unkeyed in every profile; EDHM's CAD1F585 is keyed in every profile (#230).
-    constexpr uint64_t hullVs = 0x66DE2CADB1F4AE6Bull, hullPs = 0x235567BE2840B3EDull;
-    constexpr uint64_t hullSiblingPs = 0x864F1F949851B8DEull;
+    constexpr uint64_t hullVs = 0xA89938EF767C26BEull, hullPs = 0x235567BE2840B3EDull;
+    constexpr uint64_t hullSiblingPs = 0x4C6ECE5D2FCDA820ull;
     for (const auto profile : {edvr::RuntimeProfile::Vr, edvr::RuntimeProfile::LegacyVr}) {
         edvr::g_runtimeProfile = profile;
         check(!edvr::engineVelocityPoolFamilyPair(hullVs, hullPs) &&
@@ -425,10 +425,10 @@ int wmain(int argc, wchar_t** argv) {
     }
     for (const auto profile : {edvr::RuntimeProfile::Vr, edvr::RuntimeProfile::LegacyVr, edvr::RuntimeProfile::Flat}) {
         edvr::g_runtimeProfile = profile;
-        check(edvr::engineVelocityPoolFamilyPair(0xAACFDCF2FB9AD809ull, 0xCAD1F585EDDC5641ull),
+        check(edvr::engineVelocityPoolFamilyPair(0xB2652AC486875E77ull, 0xCAD1F585EDDC5641ull),
               "EDHM's CAD1F585 is keyed in every profile");
-        check(!edvr::engineVelocityPoolFamilyPair(0xBBE58E40FE88EC80ull, 0x7311054AB3AAE1DCull) &&
-              !edvr::engineVelocityPoolFamilyPair(hullVs, 0x818212B5F404C002ull),
+        check(!edvr::engineVelocityPoolFamilyPair(0x4B621C3D293A069Cull, 0x7311054AB3AAE1DCull) &&
+              !edvr::engineVelocityPoolFamilyPair(hullVs, 0x56DFF5FD25277EA9ull),
               "the pixel shaders left for later stay unkeyed in every profile");
     }
     edvr::g_runtimeProfile = edvr::RuntimeProfile::Flat;
@@ -460,17 +460,17 @@ int wmain(int argc, wchar_t** argv) {
         {0xDB14AF2F2F33D220ull, 0x98B178C1002F5CBCull},
     };
     constexpr NpcPair flatNpcPairs[] = {
-        {0x7B0DC42D383F694Cull, 0x0DF03E64DF9DBEF1ull},
-        {0x114AF608F86D9ED8ull, 0xA17504A2627767F2ull}, {0xD99AFDC250D19A3Full, 0xE86271E464CCDC1Dull},
-        {0xA6A39338C06E03A1ull, 0x1AE6AB9A94C0456Eull},
-        {0x01DA82F8D0EA0C99ull, 0x2C3ADCD2FCD47298ull},
+        {0xB959D660CFF69FDFull, 0x634A942BBE49F2BDull},
+        {0x9431170286419DBAull, 0x249A9F129BD0A4E9ull}, {0x3A1F9455F5460BC6ull, 0xBDEC75BB5FD84820ull},
+        {0x2046C2F60892FFB1ull, 0x4757660E153ACDE9ull},
+        {0xBE0937494FCBFB31ull, 0x6F6C07795D7C8ACCull},
     };
     constexpr NpcPair flatOnlyNpcPairs[] = {
-        {0xA6A39338C06E03A1ull, 0xED91F94EC94FA5C2ull},
+        {0x2046C2F60892FFB1ull, 0x159BB11A8C0FBC9Bull},
     };
     constexpr NpcPair vrOnlyNpcPairs[] = {
-        {0x8B589D25B2A0ADDCull, 0x7268762D11A610F2ull},
-        {0x33A5025C48FC8259ull, 0x7AA0441EE0E88667ull},
+        {0x67AE6A496923EFE7ull, 0xA63F538442BEB4F0ull},
+        {0xDB14AF2F2F33D220ull, 0x98B178C1002F5CBCull},
     };
     static_assert(edvr::engine_velocity_family::kFamilyCount <= edvr::engine_velocity_detail::kMaxFamilies,
                   "every keyed family has its own substituted-draw counter");
@@ -510,14 +510,14 @@ int wmain(int argc, wchar_t** argv) {
         // The eyes in flat (2026-12-05): unkeyed with fix.character_motion off (above), and with it on their flat pixel shader is keyed,
         // exports E and is never a scene source, so a frame holding them is not vetoed as a stock family draw.
         namespace evf = edvr::engine_velocity_family;
-        const uint64_t eyesVs = 0x33A5025C48FC8259ull, eyesFlatPs = 0x6B8C26FAC5558C6Cull;
+        const uint64_t eyesVs = 0xDB14AF2F2F33D220ull, eyesFlatPs = 0x04E1EB5F97868490ull;
         evf::g_flatSkinnedFamilies.store(true);
         const int family = evf::familyForProfile(eyesVs, true);
         check(family >= 0 && evf::keyedPs(family, eyesFlatPs, true) && !evf::supportedPair(eyesVs, eyesFlatPs) &&
                   !evf::flatSceneSource(family) && evf::skinPair(eyesVs, eyesFlatPs),
               "flat, character motion on: the eyes' flat pixel shader is keyed for motion, exports E and is not a scene source");
         // The rigid family (2026-12-05, the suit loadout page): keyed for motion with character motion on, never a scene source.
-        const uint64_t rigidVs = 0x8B589D25B2A0ADDCull, rigidPs = 0x7268762D11A610F2ull;
+        const uint64_t rigidVs = 0x67AE6A496923EFE7ull, rigidPs = 0xA63F538442BEB4F0ull;
         const int rigid = evf::familyForProfile(rigidVs, true);
         check(rigid >= 0 && evf::keyedPs(rigid, rigidPs, true) && !evf::supportedPair(rigidVs, rigidPs) && !evf::flatSceneSource(rigid),
               "flat, character motion on: the rigid family is keyed for motion and is not a scene source");
@@ -534,7 +534,7 @@ int wmain(int argc, wchar_t** argv) {
         // The flat discard workaround (engine_velocity.cpp): it withholds the substitution only, so the station window decoration pair
         // stays keyed and supported in flat, and the HDR route, frame selection and the jitter recipes are unchanged by it.
         namespace evf = edvr::engine_velocity_family;
-        const uint64_t decoVs = 0xDE545DC8EE4FBB87ull, decoPs = 0x91F8937EDA723663ull;
+        const uint64_t decoVs = 0x01BC4D64051EFDEFull, decoPs = 0x5DB94CE9F5F9596Full;
         check(evf::keyedPs(evf::familyOfVs(decoVs), decoPs, true) && evf::supportedPair(decoVs, decoPs),
               "discard workaround: the decoration pair stays keyed and supported in flat");
         // Its question, on compiled pixel shaders: clip() compiles to discard, a plain write does not, and bytes that are not a
