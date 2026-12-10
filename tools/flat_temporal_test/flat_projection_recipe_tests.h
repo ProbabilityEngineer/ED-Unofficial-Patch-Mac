@@ -50,7 +50,7 @@ inline int flatProjectionRecipeTests() {
         {0x0357BBB2DEE43C1Full,0x81812EF97FB4A361ull,2,FlatProjectionPatchLayout::ForwardDp4,10},
         {0x8289669D93A18C1Dull,0xC6E6E419DA9F6FADull,2,FlatProjectionPatchLayout::ForwardDp4,10},
         {0x963B52C73B4143ACull,0x50364C9D994141D5ull,2,FlatProjectionPatchLayout::ForwardDp4,10},
-        {0xDF3503CD07F9B10Cull,0x8C08EB252B0F6095ull,2,FlatProjectionPatchLayout::ForwardColumns,6},
+        {0x2A6B42C61152A2B2ull,0x109EC520C264F17Aull,2,FlatProjectionPatchLayout::ForwardColumns,6},
         {0xB932058F26B76691ull,0xC35DCD932351F64Full,2,FlatProjectionPatchLayout::ForwardColumns,6},
         {0x9611A454527F7FEBull,0x17CAE5374E4920D6ull,2,FlatProjectionPatchLayout::ForwardColumns,7},
     };
@@ -127,7 +127,7 @@ inline int flatProjectionRecipeTests() {
         {0x53B07FFDC5F0794Dull,0xEC3AF8F78AC926EFull,1,FlatProjectionPatchLayout::ForwardColumns,269},
         {0xC57D51F9B5CAC21Full,0ull,1,FlatProjectionPatchLayout::ForwardColumns,269},
         {0xE409CC47AB266661ull,0x88D0953403630544ull,1,FlatProjectionPatchLayout::ForwardColumns,269},
-        {0xDF3503CD07F9B10Cull,0x02CC981DF36257C3ull,2,FlatProjectionPatchLayout::ForwardColumns,6},
+        {0x2A6B42C61152A2B2ull,0x02CC981DF36257C3ull,2,FlatProjectionPatchLayout::ForwardColumns,6},
         {0xA89938EF767C26BEull,0x61A9C0A713B726A2ull,1,FlatProjectionPatchLayout::ForwardColumns,269},
         {0xA89938EF767C26BEull,0x56DFF5FD25277EA9ull,1,FlatProjectionPatchLayout::ForwardColumns,269},
         // 2026-11-03: the supercruise space dust and bars pairs the flat UI layer takes (their vertex shaders' other pixel shaders are
@@ -481,7 +481,7 @@ inline int flatProjectionRecipeTests() {
         {0x1A6EE8FA9FE4F7B6ull,0x62FB9466E5F672F3ull,0,FlatProjectionPatchLayout::ForwardDp4,4},
         {0x5453D19B6D362364ull,0x289C3EA6EA3EFAF9ull,2,FlatProjectionPatchLayout::ForwardColumns,6},
         {0xB932058F26B76691ull,0x0FAE3495E01DE787ull,2,FlatProjectionPatchLayout::ForwardColumns,6},
-        {0xDF3503CD07F9B10Cull,0x76BF170A625F18E3ull,2,FlatProjectionPatchLayout::ForwardColumns,6},
+        {0x2A6B42C61152A2B2ull,0x76BF170A625F18E3ull,2,FlatProjectionPatchLayout::ForwardColumns,6},
         {0x9611A454527F7FEBull,0x5270C41523EAF95Aull,2,FlatProjectionPatchLayout::ForwardColumns,7},
         {0xBF08C0104A38A843ull,0x4F39912FEED610E2ull,2,FlatProjectionPatchLayout::ForwardColumns,7},
         {0x8D82BA2B60F10B95ull,0x9FDA9FAB05B654BDull,2,FlatProjectionPatchLayout::ForwardColumns,8},

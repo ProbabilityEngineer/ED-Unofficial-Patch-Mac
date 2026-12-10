@@ -177,7 +177,7 @@ inline constexpr uint32_t kSignatureCount = 11;
 inline constexpr Signature kSignatures[kSignatureCount] = {
     {"1989E6D3", 3, {{"TEXCOORD", 0, 4}, {"TEXCOORD", 6, 3}, {"SV_Position", 0, 4}}, false},
     {"2CECEC30", 3, {{"TEXCOORD", 0, 4}, {"TEXCOORD", 7, 2}, {"SV_Position", 0, 4}}, true},
-    {"DF3503CD", 2, {{"__USER_VERTEX_M_TEXCOORD", 0, 2}, {"SV_Position", 0, 4}}, false},
+    {"DF3503CD", 3, {{"__USER_RADAR_LOCALKEY_COLOUR", 0, 3}, {"__USER_VERTEX_M_TEXCOORD", 0, 2}, {"SV_Position", 0, 4}}, false},   // 337337: COLOUR added (vs 2A6B42C6)
     {"44DDCDEB", 4, {{"__USER_RADAR_LOCALKEY_COLOUR", 0, 4}, {"__USER_RADAR_LOCALKEY_POSITIONOFFSET", 0, 4}, {"__USER_VERTEX_M_TEXCOORD", 0, 1}, {"SV_Position", 0, 4}}, true},
     {"9B34C331", 3, {{"__USER_RADAR_LOCALKEY_COLOUR", 0, 4}, {"__USER_RADAR_LOCALKEY_POSITIONOFFSET", 0, 3}, {"SV_Position", 0, 4}}, false},
     {"9611A454", 3, {{"__USER_RADAR_LOCALKEY_COLOUR", 0, 3}, {"__USER_RADAR_LOCALKEY_POSITIONOFFSET", 0, 2}, {"SV_Position", 0, 4}}, false},
@@ -220,7 +220,7 @@ inline constexpr uint32_t kFamilyCount = 11;
 inline constexpr Family kFamilies[kFamilyCount] = {
     makeFamily(0x85CA0AD783DA26B9ull, 0x4BFF67D4B566EE0Cull, "1989E6D3", 0, Group::kPanels),
     makeFamily(0x0465548F9DE478A3ull, 0x59A23EE4E4F29063ull, "2CECEC30", 1, Group::kPanels),
-    makeFamily(0xDF3503CD07F9B10Cull, 0x8C08EB252B0F6095ull, "DF3503CD", 2, Group::kRadar),
+    makeFamily(0x2A6B42C61152A2B2ull, 0x109EC520C264F17Aull, "DF3503CD", 2, Group::kRadar),
     makeFamily(0x363A5DBB96D238A9ull, 0x1DDFB30B70E72A50ull, "44DDCDEB", 3, Group::kRadar),
     makeFamily(0x8D82BA2B60F10B95ull, 0x1DDF92CA04191F82ull, "9B34C331", 4, Group::kRadar),
     makeFamily(0x9611A454527F7FEBull, 0x17CAE5374E4920D6ull, "9611A454", 5, Group::kRadar),
