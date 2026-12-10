@@ -484,7 +484,7 @@ inline int flatProjectionRecipeTests() {
         {0xDF3503CD07F9B10Cull,0x76BF170A625F18E3ull,2,FlatProjectionPatchLayout::ForwardColumns,6},
         {0x9611A454527F7FEBull,0x5270C41523EAF95Aull,2,FlatProjectionPatchLayout::ForwardColumns,7},
         {0xA2C2D5510BF1926Dull,0x4F39912FEED610E2ull,2,FlatProjectionPatchLayout::ForwardColumns,7},
-        {0x9B34C331902DC1EDull,0x9FDA9FAB05B654BDull,2,FlatProjectionPatchLayout::ForwardColumns,8},
+        {0x8D82BA2B60F10B95ull,0x9FDA9FAB05B654BDull,2,FlatProjectionPatchLayout::ForwardColumns,8},
     };
     expect(sizeof(epicFlight)/sizeof(epicFlight[0])==16,
         "flight census complete");

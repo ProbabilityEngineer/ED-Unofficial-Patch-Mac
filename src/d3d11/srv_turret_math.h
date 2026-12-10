@@ -222,7 +222,7 @@ inline constexpr Family kFamilies[kFamilyCount] = {
     makeFamily(0x0465548F9DE478A3ull, 0x59A23EE4E4F29063ull, "2CECEC30", 1, Group::kPanels),
     makeFamily(0xDF3503CD07F9B10Cull, 0x8C08EB252B0F6095ull, "DF3503CD", 2, Group::kRadar),
     makeFamily(0x44DDCDEBAEA137D8ull, 0x141A5F60EE329B01ull, "44DDCDEB", 3, Group::kRadar),
-    makeFamily(0x9B34C331902DC1EDull, 0x1DDF92CA04191F82ull, "9B34C331", 4, Group::kRadar),
+    makeFamily(0x8D82BA2B60F10B95ull, 0x1DDF92CA04191F82ull, "9B34C331", 4, Group::kRadar),
     makeFamily(0x9611A454527F7FEBull, 0x17CAE5374E4920D6ull, "9611A454", 5, Group::kRadar),
     makeFamily(0xB932058F26B76691ull, 0xC35DCD932351F64Full, "B932058F", 6, Group::kRadar),
     makeFamily(0x8F0406C30FE7F2DCull, 0xF98A4172A82672DDull, "5559BD94.EA02FAC2", 7, Group::kRadar),

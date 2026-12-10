@@ -41,7 +41,7 @@ inline FlatProjectionRecipes flatProjectionDrawRecipes(uint64_t vs, uint64_t ps)
         if (ps == 0x93834CF07473437Cull) result.add(S::Vertex,2,L::ForwardColumns,6); break;
     case 0xA2C2D5510BF1926Dull:
         if (ps == 0x3AD8AABF289A1D8Eull) result.add(S::Vertex,2,L::ForwardColumns,7); break;
-    case 0x9B34C331902DC1EDull:
+    case 0x8D82BA2B60F10B95ull:
         if (ps == 0x1DDF92CA04191F82ull) result.add(S::Vertex,2,L::ForwardColumns,8); break;
     default: break;
     }
@@ -399,7 +399,7 @@ inline FlatProjectionRecipes flatProjectionDrawRecipes(uint64_t vs, uint64_t ps)
     case 0xDF3503CD07F9B10Cull: if (ps == 0x76BF170A625F18E3ull) result.add(S::Vertex,2,L::ForwardColumns,6); break;
     case 0x9611A454527F7FEBull: if (ps == 0x5270C41523EAF95Aull) result.add(S::Vertex,2,L::ForwardColumns,7); break;
     case 0xA2C2D5510BF1926Dull: if (ps == 0x4F39912FEED610E2ull) result.add(S::Vertex,2,L::ForwardColumns,7); break;
-    case 0x9B34C331902DC1EDull: if (ps == 0x9FDA9FAB05B654BDull) result.add(S::Vertex,2,L::ForwardColumns,8); break;
+    case 0x8D82BA2B60F10B95ull: if (ps == 0x9FDA9FAB05B654BDull) result.add(S::Vertex,2,L::ForwardColumns,8); break;
     default: break;
     }
     if (ps == 0x7EAC71963E66C5FEull) result.add(S::Pixel,2,L::InverseScreenRay,1);

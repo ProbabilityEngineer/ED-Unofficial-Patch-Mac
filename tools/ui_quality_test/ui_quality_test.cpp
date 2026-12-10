@@ -1471,7 +1471,7 @@ void testFlatLayerRules() {
               "flat layer: both target-sphere pairs (EA02FAC2, E95634B0 with VS 5559BD94) are named and taken");
         check(flatUiFamilyOf(kSphereVs, 0x72B92CF7CB0182D0ull) == UiLayerFamily::kNone && flatUiFamilyOf(kSphereVs, 0x1ull) == UiLayerFamily::kNone,
               "flat layer: the sphere VS with the frosted base or any other pixel shader is not named (the remap's two exact programs only)");
-        static const uint64_t kHoloVs[] = {0x65A104DD004F56B8ull, 0xDF3503CD07F9B10Cull, 0x9B34C331902DC1EDull, 0x9611A454527F7FEBull};
+        static const uint64_t kHoloVs[] = {0x65A104DD004F56B8ull, 0xDF3503CD07F9B10Cull, 0x8D82BA2B60F10B95ull, 0x9611A454527F7FEBull};
         static const uint64_t kHoloPs[] = {0x912477AEF6958379ull, 0x76BF170A625F18E3ull, 0x9FDA9FAB05B654BDull, 0x5270C41523EAF95Aull};
         bool anyTaken = false, anyNamed = false;
         for (int i = 0; i < 4; ++i) {
