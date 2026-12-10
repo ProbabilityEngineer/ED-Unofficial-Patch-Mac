@@ -80,6 +80,10 @@ inline constexpr FlatPageRow kFlatVisualRows[] = {
     // Haze and Light cones (2026-12-02): the game's scatter and lamp cones, each left out everywhere when off (haze_toggle.h). Live.
     {"visual", "haze", FlatRowRead::Allowlist},
     {"visual", "light_cones", FlatRowRead::Allowlist},
+    // Normal-space dust appearance (2026-12-02): gain adds additive copies, offset copy adds one small viewport-offset copy.
+    // Beside the other scene effects, not after the HDR rows where a scroll hid them. Both live, menu visual, and affect flat/vscreen dust draws.
+    {"fix", "normal_space_dust_gain", FlatRowRead::Allowlist},
+    {"fix", "normal_space_dust_offset_copy", FlatRowRead::Allowlist},
     // Character motion (2026-11-14): on-foot characters' own motion for the temporal AA (the second skin, engine_velocity.cpp). Live.
     {"fix", "character_motion", FlatRowRead::Allowlist},
     // HDR output (2026-11-15): fix.hdr, takes a restart (the swapchain's format is settled when it is created); the menu marks a change pending.
@@ -162,6 +166,14 @@ inline bool flatSharpenRowDim(bool flatProfile, bool antiAliasingOn) {
 // there is nothing for it to act on. Flat only (VR's menu has no such row). One function so a rig can read the whole truth table; menu.cpp asks it and nothing else.
 inline bool hudAntiAliasingRowDim(bool uiQualityOn, bool antiAliasingOn) {
     return !uiQualityOn || !antiAliasingOn;
+}
+
+// The dust controls only affect normal-space dust taken into the HDR UI layer.
+inline const char* normalSpaceDustDisabledHint(bool dustOn, bool uiQualityOn, bool antiAliasingOn) {
+    if (!dustOn) return "Turn on Normal-space dust to use this.";
+    if (!uiQualityOn) return "Turn on UI quality to use this.";
+    if (!antiAliasingOn) return "Turn on anti-aliasing to use this.";
+    return nullptr;
 }
 
 // The first Allowlist row whose dotted key `allows` refuses, or null. `allows` is

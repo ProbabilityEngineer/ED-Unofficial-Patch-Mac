@@ -1,4 +1,5 @@
 #pragma once
+#include "../common/runtime_profile.h"
 #include <atomic>
 #include <d3d11.h>
 #include <dxgi.h>
@@ -84,6 +85,13 @@ void flatRuntimeNoteCameraApplied();
 bool flatRuntimeWorkFull();           // the work tier is Full (the camera relay gate is open)
 bool flatRuntimeLegacyPlanExists();
 void flatRuntimePresent(IDXGISwapChain*, uint64_t frame, HRESULT, UINT flags);
+// Observe both ends while flat is in scope so a live switch preserves a
+// bracket on the owner context.
+template<class IsForeign, class Observe>
+inline void flatRuntimeObserveReplayQuery(IsForeign&& isForeign, Observe&& observe) {
+    if (runtimeScopeIncludesFlat() && !isForeign()) observe();
+}
+void flatRuntimeLogReplayQueryStats(const char* tag, uint64_t frames, bool deltaOnly);
 void flatRuntimeBeforePresent();
 // The census's GPU span around fix.hdr's output transform (flat_cpu.h "GPU hdr output"); owner thread only.
 void flatRuntimeHdrSpanBegin();
@@ -175,6 +183,7 @@ struct FlatRuntimeDrawScope {
     // layer goes through the private strip shader. Prepare runs before the layer's Begin, the strip's Begin after a true one (uiBarsBound), its End before
     // the layer's End (endActualDraw, and the destructor when that never ran), as vscreen.cpp has them for VR.
     bool uiBars=false,uiBarsBound=false;
+    bool uiNormalDust=false;
     uint32_t uiBarsVertices=0;
     // The HUD's bloom (flat_ui_layer.h flatUiGlowWanted): this is the HDR route's trigger draw and it writes a half-size target of H, the bloom
     // chain's first level. Begin binds H' = H + the HUD layer's light at `glowSlot` for the game's issue (glowOriginal holds the game's view then),
@@ -252,7 +261,8 @@ struct FlatRuntimeDrawScope {
                          int32_t base=0, uint32_t startInstance=0);
     ~FlatRuntimeDrawScope();
     void beginActualDraw(ID3D11Buffer* indirectArgs=nullptr, UINT indirectOffset=0);
-    void endActualDraw();
+    // A visible original issue is required for the normal-space dust copies.
+    void endActualDraw(bool visibleOriginalIssued = false);
     bool recover(const char* reason);
     // The spatial recovery at the output copy of a frame with no 3D scene (flat_noscene_spatial.h): the copy's source through SMAA 1x
     // and EASU, in place of the game's bilinear stretch, with no jitter and no history. `stoodDown` is a paused frame's call. True

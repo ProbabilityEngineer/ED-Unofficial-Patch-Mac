@@ -45,20 +45,20 @@
 //
 // THE SCORPION HOLOGRAM (signature H) also reads the draw's own vertex constants at GS slot 1 (the module binds the draw's VS slot 1 there and gives it back): the move's eye-space
 // displacement d = Q - P is added to the interpolant __USER_VERTEX_M_LIGHTINGPOSITION (the camera-relative world position, which the pixel shader divides by its view depth) as
-// right * d.x + up * d.y + forward * d.z, with the three unit vectors read from rows 277, 278 and 279 of that buffer.
+// right * d.x + up * d.y + forward * d.z, with the three unit vectors read from rows 276, 277 and 278 of that buffer.
 //
 // THE SHADERS, by signature (the first family's vertex shader names it):
 //   A  vs 1989E6D3B405FDE0 + ps EAB8A1C95A13FFBE    hologram panels        TEXCOORD0 xyzw, TEXCOORD6 xyz, SV_POSITION
 //   B  vs 0465548F9DE478A3 + ps 59A23EE4E4F29063    hologram panels        TEXCOORD0 xyzw, TEXCOORD7 xy, SV_POSITION
 //   C  vs DF3503CD07F9B10C + ps 8C08EB252B0F6095                           M_TEXCOORD xy, SV_POSITION
-//   D  vs 44DDCDEBAEA137D8 + ps CB53257EFE8B1696                           RADAR_LOCALKEY_COLOUR xyzw, RADAR_LOCALKEY_POSITIONOFFSET xyzw, M_TEXCOORD x, SV_POSITION
+//   D  vs 44DDCDEBAEA137D8 + ps 141A5F60EE329B01                           RADAR_LOCALKEY_COLOUR xyzw, RADAR_LOCALKEY_POSITIONOFFSET xyzw, M_TEXCOORD x, SV_POSITION
 //   E  vs 9B34C331902DC1ED + ps 3B3433E4FEBBC37B                           RADAR_LOCALKEY_COLOUR xyzw, RADAR_LOCALKEY_POSITIONOFFSET xyz, SV_POSITION
 //   F  vs 9611A454527F7FEB + ps 1E1C49DC51C0E509                           RADAR_LOCALKEY_COLOUR xyz, RADAR_LOCALKEY_POSITIONOFFSET xy, SV_POSITION
 //   G  vs B932058F26B76691 + ps 65861AC394D51526                           RADAR_LOCALKEY_COLOUR xyz, SV_POSITION
 //   H  vs 8F0406C30FE7F2DC + ps F98A4172A82672DD or E6E29EE4A860F7BE        M_LIGHTINGPOSITION xyz, M_TEXCOORD xy, SV_POSITION (the Scorpion's hologram: the near quad of ps EA02FAC2, and the target hologram sphere)
 //   I  vs 5DAD41AA66757CE3                                      the gunner camera's curved sheet, 2016 indices only   TEXCOORD0 xyzw, SV_POSITION
 //   K  vs F8B8F9BD03EE64A5 + ps 9107E72CB016CC02               the gunner sheet with Disable GUI effects off, 2016 indices only   TEXCOORD0 xyzw, TEXCOORD2 xyz, TEXCOORD4 xyz, TEXCOORD5 xyz, TEXCOORD6 xy, SV_POSITION
-//   J  vs 9A80F437CC6C9D3C + ps 2A24AB58F7A95816 or B4786E0A0B199285    hologram panels, Disable GUI effects off   TEXCOORD0 xyzw, TEXCOORD4 xyz, TEXCOORD6 xyz, TEXCOORD7 xyz, TEXCOORD8 xy, SV_POSITION
+//   J  vs 9A80F437CC6C9D3C + ps A2965EC2931A39C8 or B4786E0A0B199285    hologram panels, Disable GUI effects off   TEXCOORD0 xyzw, TEXCOORD4 xyz, TEXCOORD6 xyz, TEXCOORD7 xyz, TEXCOORD8 xy, SV_POSITION
 namespace edvr {
 
 // The shader text: EDVR_SRV_TURRET_GS_HEAD (the constant buffer and the opening of the `Vertex` struct), the members, EDVR_SRV_TURRET_GS_TAIL (the struct's end and the pass-through).
@@ -226,7 +226,7 @@ constexpr char kSrvTurretHudGsH[] = EDVR_SRV_TURRET_GS_HEAD
 #define EDVR_SRV_TURRET_GS_SHEET_BODY \
     "};\n" \
     "cbuffer SheetClip : register(b1) { float4 clipRows[8]; };\n" \
-    "cbuffer SheetCam : register(b2) { float4 camBlock[276]; };\n" \
+    "cbuffer SheetCam : register(b2) { float4 camBlock[275]; };\n" \
     "struct Moved { Vertex v; float4 pre : TURRETPRE; float2 clip : SV_ClipDistance0; };\n" \
     "// Dump 163557956001, mesh metres. The target card's fill (vs B232077D472397FD) has its left-edge vertices exactly coplanar (residuals under 0.01 mm), from (-0.7272, -0.4806, 0.5783) at the bottom to (-0.7708, -0.3115, 0.6125) at the top.\n" \
     "// The unit normal into the card is kTargetCardNormal and the edge plane is dot(n, p) = -kTargetCardEdgeOffset, so dot(n, p) + kTargetCardEdgeOffset is the signed distance, metres, right of the fill's left edge.\n" \
@@ -238,7 +238,7 @@ constexpr char kSrvTurretHudGsH[] = EDVR_SRV_TURRET_GS_HEAD
     "static const float kTargetCardTopY = -0.3125;\n" \
     "// The systems card's fill ends its row at y -0.481. Below that, on the right, the lower row (y -0.4783 to -0.5534): the card's bottom strip, the SRV SCORPION text, the GUNNER CAMERA label and the corner brackets.\n" \
     "static const float kCardRowBottomY = -0.481;\n" \
-    "// The lower row's cuts, measured on Epic dump 125154858001 (the game's own untrimmed card, vs A888D510 draw of frame 38367, mesh projected through cb0[4..7] and cb1[274] onto FinalCrisp_LOverview.bmp: the tile corners v11, v9 and the brackets landed within 3 px).\n" \
+    "// The lower row's cuts, measured on Epic dump 125154858001 (the game's own untrimmed card, vs A888D510 draw of frame 38367, mesh projected through cb0[4..7] and cb1[275], on 334925, onto FinalCrisp_LOverview.bmp: the tile corners v11, v9 and the brackets landed within 3 px).\n" \
     "// The card's two corner brackets are bright orange L's that stay put while the content moves, so they are cut. Left L: vertical bar x 0.4932..0.4966 (leaning), foot at y -0.4895..-0.4915 reaching x 0.5003. Right L: bar x 0.7416..0.7495, foot y -0.4895..-0.4915, x 0.7361..0.7418. The panel's brown ends at y -0.4865 (a tint step along x 0.62 to 0.72), the dark fill at -0.481.\n" \
     "// LEFT: the tile edge v11 (0.5067,-0.4783) to v16 (0.4905,-0.5534) leans by 0.2157 m of x a metre of y; every lower-row triangle left of it (centroid x below kLowerLeftEndX) is cut, so the L is gone with a margin of 3.8 mm at the foot and 10 mm at the seam, and the brown strip right of the edge stays. The plane sits 0.2 mm right of the edge so that triangle (11,16,17) is gone whole.\n" \
     "// RIGHT: triangle (302,10,9) (centroid x above kLowerRightStartX) holds half of the quad whose other half, (9,301,302), is dropped, so its brown above the panel edge ended on the diagonal v9 to v302 (a wedge). Its part above y -0.4925 is cut: that is 6 mm below the brown's edge and 1 mm below the foot of the right L, and the aperture icon below it starts at y -0.5014, the label text lower still.\n" \
@@ -306,7 +306,7 @@ constexpr char kSrvTurretHudGsH[] = EDVR_SRV_TURRET_GS_HEAD
     "    const float4x4 G = sheetInv(float4x4(clipRows[4], clipRows[5], clipRows[6], clipRows[7]), det);\n" \
     "    const float4 h = mul(G, c);\n" \
     "    if (abs(det) < 1e-8 || abs(h.w) < 1e-6) { local = 0; return false; }\n" \
-    "    local = h.xyz / h.w + camBlock[275].xyz;\n" \
+    "    local = h.xyz / h.w + camBlock[274].xyz;\n" \
     "    return true;\n" \
     "}\n" \
     "float2 sheetClip(float3 p, float3 cen) {\n" \

@@ -136,7 +136,7 @@ constexpr uint64_t kFireballBVs = 0x801966BC89187690ull;
 
 constexpr int kVariantCount = 7;
 constexpr int kFirstFacingVariant = 2;   // 0 plume and 1 flare claim the draw (kParticle); 2.. stay in the ladder
-const BillboardVariant kVariants[kVariantCount] = {
+constexpr BillboardVariant kVariants[kVariantCount] = {
     {kPlumeVs, kParticleWorldBytecode, sizeof(kParticleWorldBytecode),
      "particle_vs"},
     {kFlareVs, kFlareWorldBytecode, sizeof(kFlareWorldBytecode),
@@ -169,8 +169,8 @@ const char* variantLabel(int v) {
     }
 }
 
-// cb1 is 280 registers. The basis vectors live at 278 and 279 -- floats
-// 1112..1119 -- and the neighbours are logged with them because "which
+// cb1 is 279 registers. The basis vectors live at 277 and 278 -- floats
+// 1108..1115 -- and the neighbours are logged with them because "which
 // register is the up" is exactly what this exists to measure rather than
 // assume.
 constexpr uint32_t kFirstReg = 275;
@@ -189,7 +189,7 @@ constexpr uint32_t kRegs = 4;
 // positions flowed through them, so every rewrite displaced them per eye.
 // These are pure direction vectors used for nothing but the billboard
 // basis -- position arrives separately through cb0[9..11] -- and cb1[276]
-// holds a camera right the shader never even reads. [278] is the whole of
+// holds a camera right the shader never even reads. [277] is the whole of
 // the change.
 // Which billboard variant is this draw, or -1 for none? By shader hash and
 // nothing else: the geyser hunt established that kind, count, stride and
@@ -213,10 +213,10 @@ uint64_t boundVsHashFast(ID3D11DeviceContext* ctx) {
 }
 
 // THE ROLL-FREE FAMILIES (docs/billboard-root-cause-2026-10-16.md). Camera-facing billboard vertex shaders that
-// have no transcription: their quads are spanned on cb1[276]/[278] (right/up) and roll with the head. They are
+// have no transcription: their quads are spanned on cb1[276]/[277] (right/up) and roll with the head. They are
 // matched by hash, like the two transcriptions, and given a copy of the scene block with those two rows
 // roll-free at VERTEX slot 1 for the draw (billboard_rollfree.h). Each hash below was disassembled and its only
-// uses of cb1[276]/[278] are the quad span: the cross(cb1[277], cb1[278]) form (right = normalize of the cross),
+// uses of cb1[276]/[277] are the quad span: the cross(cb1[277], cb1[278]) form (right = normalize of the cross),
 // the direct form (position += cb1[276] * x + cb1[277] * y), or the fallback up of a shader that takes a supplied
 // axis when it has one (1FBA99C4911D7ACF, DB113566B6A59C5B: movc axis, cb3[1], cb1[277]). None uses either row
 // for a lighting or view-space vector. cb1[278] and everything else are left as the game wrote them.
@@ -227,9 +227,9 @@ uint64_t boundVsHashFast(ID3D11DeviceContext* ctx) {
 //
 // 2026-11-04: F576B509683F05FC, 1C3DBDA36EC6E5C0 and 9B1195D037242B7A left the table. They are the Galaxy Map's
 // sprites (labels and grid, rings, icons). On the map world up (0,1,0) is galactic up and the camera is pitched 45
-// degrees down onto the plane, so billboard_rollfree.h's basis (right = cross((0,1,0), row 279)) rolled them against
+// degrees down onto the plane, so billboard_rollfree.h's basis (right = cross((0,1,0), row 278)) rolled them against
 // the eye with every head yaw: measured within 0.4 degrees in three dumps (docs/galaxy-map-vr-2026-11-03.md, Fix 1).
-// The game's own rows 277/278 are the eye's axes there and stock quads stay upright.
+// The game's own rows 276/277 are the eye's axes there and stock quads stay upright.
 constexpr int kRollFreeCount = 8;
 constexpr uint64_t kRollFreeVs[kRollFreeCount] = {
     0x156D7F419561D79Cull,
@@ -258,7 +258,7 @@ int rollFreeIndexOf(uint64_t h) {
 // to substitute is to watch the game write it, which is the mechanism the
 // panel distance fix has used since 0.3.
 //
-// The shadow keeps only rows 270..279 of the block (particle_capture_core.h says why and what reads
+// The shadow keeps only rows 269..278 of the block (particle_capture_core.h says why and what reads
 // them), laid out at the block's own offsets; `size` is the mapped size the readers gate on.
 //
 // Since 2026-10-16 there can be more than one scene block (each eye's, any view): billboard_rollfree.h's table
@@ -336,7 +336,7 @@ float    g_lastFacing[3] = {};
 // instead: a transcription of the game's own, with the basis rebuilt per
 // vertex. See particle_vs.h.
 //
-// The buffer copy the substitution needed every draw -- 5376 bytes,
+// The buffer copy the substitution needed every draw -- 5360 bytes,
 // mapped and filled -- is gone with it. What remains per draw is a shader
 // swap and a 32-byte constant write.
 // One compiled replacement per signature group, compiled on first sight of
@@ -362,7 +362,7 @@ bool  g_camOk = false;
 
 void solveCamera() {
     g_camOk = false;
-    if (!g_cur || !g_cur->valid || g_cur->size < 274 * 16) return;
+    if (!g_cur || !g_cur->valid || g_cur->size < 273 * 16) return;
     const float* f = reinterpret_cast<const float*>(g_cur->bytes);
     const float* c0 = f + 269 * 4;   // the x contribution
     const float* c1 = f + 270 * 4;   // y
@@ -398,7 +398,7 @@ FaultBudget g_subBudget("particle.substitute", 5);
 // not what we think it is, and substituting into it would be writing a
 // guess into the game's pipeline.
 bool shapeOk(const float* f, uint32_t floats) {
-    if (floats < 274 * 4) return false;
+    if (floats < 273 * 4) return false;
     if (floats < (kFirstReg + kRegs) * 4) return false;
     const float* up = f + 277 * 4;
     const float* fwd = f + 278 * 4;
@@ -465,9 +465,10 @@ bool spaceDustSkip(ID3D11DeviceContext* ctx, char kind, uint32_t count,
     const uint64_t vs = boundVsHashFast(ctx);
     if (vs == kUiVsSpaceDust) {
         if (!g_supercruiseDustHidden) return false;
-        if (boundPsHashFast(ctx) != kUiPsSpaceDust) return false;
+        const uint64_t ps = boundPsHashFast(ctx);
+        if (ps != kUiPsSpaceDust && ps != kPsSpaceDustEdhm) return false;
         ++g_dustSkipped;
-    } else if (vs == kVsNormalSpaceDust) {
+    } else if (vs == kVsNormalSpaceDust || vs == kVsNormalSpaceDustEdhm) {
         if (!g_normalSpaceDustHidden) return false;
         if (boundPsHashFast(ctx) != kPsNormalSpaceDust) return false;
         ++g_dustNormalSkipped;
@@ -523,7 +524,7 @@ void rollFreeReport(uint64_t now) {
             anyBlockWatched() ? "a scene block is watched" : "no scene block is watched");
     } else {
         // Two kinds, counted apart: TRANSCRIBED (facing: the explosion shaders swapped for their own transcription) and
-        // REBOUND (roll-free: a copy of the scene block with rows 277/278 levelled, at vertex slot 1).
+        // REBOUND (roll-free: a copy of the scene block with rows 276/277 levelled, at vertex slot 1).
         put("billboard roll-free (%llu frame(s)).", static_cast<unsigned long long>(g_rfFrames));
         bool anyFc = false;
         for (int i = kFirstFacingVariant; i < kVariantCount; ++i) anyFc |= g_fcSeen[i] != 0;
@@ -731,7 +732,7 @@ void particleRollFreeBegin(ID3D11DeviceContext* ctx) {
             if (!g_rfNoted[g_rfIndex]) {
                 g_rfNoted[g_rfIndex] = true;
                 Log::get().note(
-                    "particle billboard: roll-free scene block first bound for vs %016llX (rows 277 and 278 at vertex "
+                    "particle billboard: roll-free scene block first bound for vs %016llX (rows 276 and 277 at vertex "
                     "slot 1 only; the pixel stage keeps the game's block).",
                     static_cast<unsigned long long>(kRollFreeVs[g_rfIndex]));
             }

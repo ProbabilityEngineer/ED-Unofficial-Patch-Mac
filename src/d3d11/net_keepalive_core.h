@@ -119,6 +119,73 @@ inline void formatKeepFinal(const KeepCounts& c, unsigned seconds, char* out, st
     std::snprintf(out, capacity, "connection reuse: final after %u s: %s; no further report this session", seconds, body);
 }
 
+// Where the four sites are, as RVAs. initCall is the pump's `call
+// curl_multi_init` (E8); cleanupCall is the `mov rcx, r13` just before its
+// `call curl_multi_cleanup`. Each return RVA is the instruction after the call.
+struct KeepSites {
+    std::uint32_t initFn = 0, cleanupFn = 0, initCall = 0, cleanupCall = 0;
+    std::uint32_t initReturn() const { return initCall + 5u; }
+    std::uint32_t cleanupReturn() const { return cleanupCall + 8u; }
+};
+
+// What the pins hold, whatever the build:
+//   curl_multi_init begins      BA 61 00 00 00            mov edx, 61h
+//   curl_multi_cleanup begins   40 57 48 83 EC 20         push rdi; sub rsp, 20h
+//   the pump's init call        E8 rel32 49 8B 54 24 68   call; mov rdx, [r12+68h]
+//   the pump's cleanup call     49 8B CD E8 rel32         mov rcx, r13; call
+constexpr std::uint8_t kKeepInitPrologue[] = {0xBA, 0x61, 0x00, 0x00, 0x00};
+constexpr std::uint8_t kKeepCleanupPrologue[] = {0x40, 0x57, 0x48, 0x83, 0xEC, 0x20};
+constexpr std::uint8_t kKeepInitCallTail[] = {0x49, 0x8B, 0x54, 0x24, 0x68};
+constexpr std::uint8_t kKeepCleanupCallHead[] = {0x49, 0x8B, 0xCD, 0xE8};
+// How far past the init call the pump's cleanup call may be. 0x313 on builds
+// 334925 and 337337; the window allows the function to grow.
+constexpr std::uint32_t kKeepCleanupWindow = 0x1000;
+
+// Finds the four sites in an image's code section without knowing the build:
+// `code` is that section's bytes, mapped at `codeRva`. Exactly one pump init
+// call must match (a call followed by the pump's next instruction, landing on
+// curl_multi_init's prologue), and exactly one `mov rcx, r13; call` within the
+// window after it must land on curl_multi_cleanup's prologue. Anything else
+// (none, or more than one) is a refusal: null on success, otherwise the reason.
+inline const char* keepLocate(const std::uint8_t* code, std::size_t size, std::uint32_t codeRva, KeepSites* out) {
+    auto landsOn = [&](std::size_t callAt, const std::uint8_t* prologue, std::size_t n, std::uint32_t* target) {
+        if (callAt + 5 > size) return false;
+        std::int32_t rel = 0;
+        std::memcpy(&rel, code + callAt + 1, sizeof(rel));
+        const std::int64_t to = static_cast<std::int64_t>(callAt) + 5 + rel;
+        if (to < 0 || static_cast<std::uint64_t>(to) + n > size) return false;
+        if (std::memcmp(code + to, prologue, n) != 0) return false;
+        *target = codeRva + static_cast<std::uint32_t>(to);
+        return true;
+    };
+    KeepSites found{};
+    int inits = 0;
+    const std::size_t tail = sizeof(kKeepInitCallTail);
+    for (std::size_t i = 0; i + 5 + tail <= size; ++i) {
+        if (code[i] != 0xE8 || std::memcmp(code + i + 5, kKeepInitCallTail, tail) != 0) continue;
+        std::uint32_t target = 0;
+        if (!landsOn(i, kKeepInitPrologue, sizeof(kKeepInitPrologue), &target)) continue;
+        if (++inits > 1) return "more than one call matches the pump's call to curl_multi_init";
+        found.initFn = target;
+        found.initCall = codeRva + static_cast<std::uint32_t>(i);
+    }
+    if (inits == 0) return "the pump's call to curl_multi_init was not found";
+    int cleanups = 0;
+    const std::size_t from = found.initCall - codeRva;
+    const std::size_t head = sizeof(kKeepCleanupCallHead);
+    for (std::size_t i = from; i < from + kKeepCleanupWindow && i + head + 4 <= size; ++i) {
+        if (std::memcmp(code + i, kKeepCleanupCallHead, head) != 0) continue;
+        std::uint32_t target = 0;
+        if (!landsOn(i + 3, kKeepCleanupPrologue, sizeof(kKeepCleanupPrologue), &target)) continue;
+        if (++cleanups > 1) return "more than one call after the pump's init matches its call to curl_multi_cleanup";
+        found.cleanupFn = target;
+        found.cleanupCall = codeRva + static_cast<std::uint32_t>(i);
+    }
+    if (cleanups == 0) return "the pump's call to curl_multi_cleanup was not found after its init";
+    *out = found;
+    return nullptr;
+}
+
 struct KeepFns {
     void* (*init)() = nullptr;
     int (*cleanup)(void* multi) = nullptr;

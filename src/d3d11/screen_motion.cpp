@@ -294,7 +294,7 @@ void screenMotionSource(ID3D11DeviceContext* ctx,unsigned w,unsigned h) {
         // The census (issue #38): where the copy actually happens, not the
         // call into screenMotionSource, most of which returns before this.
         GpuCensusScope census(ctx,GpuCensusSection::FrameScreenMotion);
-        copiedSource=copyCb(ctx,dev.Get(),1,g.camera[next],276*16);
+        copiedSource=copyCb(ctx,dev.Get(),1,g.camera[next],275*16);
     }
     if(!copiedSource)return;
     g.sourcePrevious=g.sourceFrame;g.sourceFrame=g.frame;g.sourceWrite=next;
@@ -404,7 +404,7 @@ void screenMotionDraw(ID3D11DeviceContext* ctx,PanelCurveDrawFn draw,unsigned co
         // The census (issue #38): both copies as one span, as engine_velocity.cpp's
         // matching pool+scene snapshot does -- they always run together.
         GpuCensusScope census(ctx,GpuCensusSection::FrameScreenMotion);
-        copiedEye=copyCb(ctx,dev.Get(),0,e.model[next],12*16) && copyCb(ctx,dev.Get(),1,e.camera[next],274*16);
+        copiedEye=copyCb(ctx,dev.Get(),0,e.model[next],12*16) && copyCb(ctx,dev.Get(),1,e.camera[next],273*16);
     }
     if(!copiedEye)return;
     Ptr<ID3D11Buffer> vb;UINT stride=0,offset=0;ctx->IAGetVertexBuffers(1,1,&vb,&stride,&offset);if(!vb || stride<8)return;

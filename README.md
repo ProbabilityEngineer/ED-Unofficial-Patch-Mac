@@ -148,6 +148,29 @@ the game:
   state that clips highlights. Change the display's resolution in System
   Settings > Displays and change it back; this lasts until the next restart.
 
+## Resolution, supersampling and High Resolution Mode
+
+MetalFX (and the other anti-aliasing modes) upscale at most 2x in each
+direction: Elite must render at least half the window's width and height.
+Below that the patch stands down and F8 says so ("raise Elite's
+supersampling").
+
+| | Recommended | For extra sharpness |
+|---|---|---|
+| CrossOver High Resolution Mode | Off | On |
+| Elite | Borderless at the screen's size in points (1512x982 on a 14-inch MacBook Pro), supersampling 0.5 to 1.0 | Borderless at the panel's size in pixels (3024x1964), supersampling so Elite renders half of it (1512x982) |
+| Frame rate (M4 Max, AA on) | about 58 fps | about 39 fps: MetalFX's output at four times the pixels costs about 8 ms a frame |
+
+With High Resolution Mode off, choosing the panel's pixel size in borderless
+only renders more and shrinks it into the same window: slower, no sharper.
+Fullscreen at that size changes the display mode instead.
+
+With High Resolution Mode on, the patch makes Elite DPI-aware before it opens
+its window (`native_resolution`, on by default), so the window really is the
+panel's size. The `HIGHDPIAWARE` registry entry some guides suggest for
+`EliteDangerous64.exe` is no longer needed; it does no harm. Turning High
+Resolution Mode on or off can bring back the flat HDR highlights above.
+
 ## Settings
 
 Settings are in `edup-flat.ini` next to the game; F8 changes them in the game.

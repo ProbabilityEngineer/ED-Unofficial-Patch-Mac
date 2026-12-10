@@ -44,7 +44,7 @@ namespace edvr {
 // string so the two transcriptions cannot drift on a struct layout.
 constexpr const char kFssPanelCommon[] = R"HLSL(
 cbuffer CB0 : register(b0) { float4 cb0[12]; };
-cbuffer CB1 : register(b1) { float4 cb1[276]; };
+cbuffer CB1 : register(b1) { float4 cb1[275]; };
 cbuffer CB2 : register(b2) { float4 cb2[8]; };
 
 struct EdvrInst {          // t33, stride 336; only the head is read

@@ -7,7 +7,9 @@ something correct on a monitor is wrong in a headset because it is drawn once
 for two eyes, pinned to your face instead of standing in the world, or sized
 for a screen you are not looking at.
 
-This page describes release 0.22.0, made for Elite build 334925. Each entry
+The [player guide](../wiki/Home.md) is the short tour of these features.
+
+This page describes release 0.22.2, made for Elite build 334925. Each entry
 names its setting in `edvr.ini` and the value it ships with. Most are also a
 row in the F8 menu and take effect within about a second. Where a fix has a
 full write-up, with what was measured and why the game behaves as it does, the
@@ -56,7 +58,7 @@ pins a one-line frame-rate readout to your view while the menu is closed.
 On a flat screen F8 opens ED-UP's own panel, with the settings that apply to
 flat on its Performance and Visual tabs.
 
-## Upscaling: DLSS, FSR and XeSS
+## Upscaling: DLSS, FSR, DittoSR and XeSS
 
 Elite has no temporal anti-aliasing, so edges and fine lines shimmer as you
 move, and in a headset you never stop moving. ED-UP can hand each frame to a
@@ -71,6 +73,20 @@ Anti-aliasing row of the Performance page, or set `fix.temporal_aa`:
 - `fsr` is AMD's FidelityFX Super Resolution 3.1, through a community Direct3D
   11 port compiled into `d3d11.dll`. It runs on any GPU and needs no extra
   file.
+- `dittosr` is [DittoSR 0.5.0](https://github.com/Vancete/DittoSR/releases/tag/v0.5.0),
+  offered as an alternative to FSR. It uses the same colour, depth and motion,
+  runs on any Direct3D 11 GPU, and is compiled into `d3d11.dll`, so there is
+  nothing to download and DittoSR's own loader is not used. Elite does not
+  load AMD's FidelityFX DLL, which is what that loader replaces. While it is
+  selected, the Performance page offers its sharpness (60 is the look it ships
+  with), its frame weight (2; lower is steadier), its anti-shimmer (Auto, Off,
+  or 0.1 to 0.9) and its filter (CAS, or RCAS). In the game those rows stay on
+  the page and dim for every other anti-aliasing choice, the same way the DLSS
+  preset dims unless DLSS is selected. The launcher hides them until DittoSR
+  is selected. Frame weight and anti-shimmer are tuning keys
+  (`docs/dittosr-tuning-2026-11-18.md`). They apply on the next frame.
+  DittoSR's own F7 panel is not part of this build; ED-UP's F7 still toggles
+  anti-aliasing off for a comparison. Ditto Relight is not included.
 - `xess` is Intel's XeSS-SR. It runs on any GPU and is fastest on an Intel Arc
   card. Elsewhere it costs more than DLSS or FSR: on an RTX 5090 in VR it took
   about 1.2 ms a frame more than DLSS. It needs Intel's runtime, `libxess.dll`,
@@ -100,24 +116,42 @@ The comparison key, F7, turns anti-aliasing off for a side-by-side look and
 back again without writing to `edvr.ini`. [anti-aliasing.md](anti-aliasing.md)
 describes the temporal pass.
 
+### XeSS Frame Generation on a flat screen
+
+On the flat profile with `fix.temporal_aa = xess`, `fix.xess_frame_generation =
+on` (off by default) presents through Intel's XeSS Frame Generation and Xe Low
+Latency, which add generated frames between the real ones.
+`fix.xess_generated_frames` sets how many: `1`, `2` or `3` (2x, 3x or 4x; Intel
+GPUs offer up to 3, others 1). Both are rows on the flat Performance tab,
+greyed out unless the anti-aliasing is XeSS. Frame generation takes effect at
+the next launch, only if XeSS is the anti-aliasing then, and needs Elite's
+Borderless or Windowed mode; in Fullscreen the frames are shown with none
+generated. It never applies in VR. On a fault it stops for the session and the
+game keeps a plain window. The HUD and menus are generated with the scene and
+can ghost. It needs `libxess_fg.dll` and `libxell.dll`, which the installer
+places with XeSS on flat profiles.
+[xess-frame-generation-2026-11-12.md](xess-frame-generation-2026-11-12.md) has
+the design and the measurements.
+
 ## Shimmer and sharpness
 
 ### The interface
 
 In VR, `fix.ui_quality` draws the game's interface as sharp as it would be at
-HMD Quality 1.0 (`100`, the default), 1.25, 1.5 or 2.0, whatever HMD Quality
-the scene runs at. The cockpit's panels are made at that size inside the game's
-own panel code. Menus, station services, the loading screen and the 2D screen
-are drawn into a separate layer and laid over the finished picture after the
+HMD Quality 1.0 (`100`, the default), 1.25 or 1.5, whatever HMD Quality the
+scene runs at. The cockpit's panels are made at that size inside the game's own
+panel code. Menus, station services, the loading screen and the 2D screen are
+drawn into a separate layer and laid over the finished picture after the
 upscaler and the sharpening, so their text is never upscaled, sharpened or
 smeared. The cockpit's holo panels, the flight HUD, the target markers and the
 holograms go through a layer of their own at the same size, and keep the bloom
 halo the game gives them. The supercruise bars, the orbit lines and the space
 dust are drawn into the layer too, so the upscaler does not smear them. The
-layer needs anti-aliasing on, and larger sizes cost video memory: at `200` it
-has four times the pixels it has at `100`. `off` leaves the interface as the
-game draws it. On a flat screen the same setting makes the panels at the
-display's size or larger, whatever Supersampling the scene renders at.
+layer needs anti-aliasing on, and larger sizes cost video memory: at `150` it
+has 2.25 times the pixels it has at `100`. A saved `200` reads as `150`. `off`
+leaves the interface as the game draws it. On a flat screen the same setting
+makes the panels at the display's size or larger, whatever Supersampling the
+scene renders at.
 
 ### Stair steps on the HUD
 
@@ -445,10 +479,10 @@ the game draws it. `visual.desktop_window_aspect` cuts the picture to 1:1, 4:3,
 places the cut as Elite's own mirror does (`native`) or in the centre
 (`center`), `visual.desktop_window_vertical_shift` moves it up or down, and
 `visual.desktop_window_style` makes the window an ordinary one or `borderless`
-full screen. While Elite shows its flat screen in the headset, as on foot
-with native on-foot VR off, the window keeps the game's own shape, because the
-game sizes that screen's HUD by it. In VR the desktop window never waits for
-the monitor's vertical sync, so it cannot hold the headset to 60 Hz.
+full screen. While Elite shows its flat screen in the headset, as on foot with
+native on-foot VR off, the window keeps the game's own shape, because the game
+sizes that screen's HUD by it. In VR the desktop window never waits for the
+monitor's vertical sync, so it cannot hold the headset to 60 Hz.
 [desktop-window.md](desktop-window.md).
 
 ## Launch and loading
@@ -688,7 +722,7 @@ account, ship, cargo, credits or missions. Look to aim, above, is the one
 way ED-UP steers your commander, with the same kind of input a mouse gives.
 None interacts with anti-cheat, and none attempts to hide from anything. The
 launcher is the one part of ED-UP that goes online; the
-[README](../README.md#the-launcher) says what it contacts.
+[launcher page](../wiki/The-launcher.md) says what it contacts.
 
 If you would rather ED-UP changed as little of the game as possible, set
 `fix.vscreen_res_width` to `1920` (the stock size, meaning "do not patch"),

@@ -77,7 +77,7 @@ inline bool readGameCb(ID3D11DeviceContext* c, uint32_t slot, ExtraCb& out, bool
 }
 
 // True when shader register `reg` of this binding is inside the buffer and inside the range the game bound.
-// A reported count past the buffer is clipped to the buffer. The gunner sheet needs VS b0 register 7 and VS b1 register 275.
+// A reported count past the buffer is clipped to the buffer. The gunner sheet needs VS b0 register 7 and VS b1 register 274.
 inline bool cbShowsRegister(const ExtraCb& e, UINT reg) {
     if (!e.buffer) return false;
     D3D11_BUFFER_DESC bd{};

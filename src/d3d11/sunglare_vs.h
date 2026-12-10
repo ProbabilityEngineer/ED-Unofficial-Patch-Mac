@@ -26,7 +26,7 @@ namespace edvr {
 
 constexpr const char kSunglareWorldVS[] = R"HLSL(
 cbuffer CB0 : register(b0) { float4 cb0[8]; };
-cbuffer CB1 : register(b1) { float4 cb1[333]; };
+cbuffer CB1 : register(b1) { float4 cb1[332]; };
 // The swap's own constants at a slot it owns. The field data closed
 // the case the other way round from every theory before it: the glare
 // CB's ROWS follow the head completely -- no camera clamp -- and what

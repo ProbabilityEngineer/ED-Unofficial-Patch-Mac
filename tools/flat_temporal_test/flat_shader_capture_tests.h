@@ -36,10 +36,10 @@ inline int flatShaderCaptureTests() {
     check(edvr::flatShaderCaptureBit(true, 'p', 0xDED8796049C7BB4Aull) != 0, "System Map copy PS");
     check(edvr::flatShaderCaptureBit(true, 'v', 0x025B4B9FF54622EDull) != 0, "new material VS");
     check(edvr::flatShaderCaptureBit(true, 'p', 0x46F92DC71BF8DFA5ull) != 0, "new material PS");
-    check(edvr::flatShaderCaptureBit(true, 'v', 0x9AEC596A2B036EA6ull) != 0, "new effect VS");
-    check(edvr::flatShaderCaptureBit(true, 'p', 0x3789CA2062E196FBull) != 0, "new effect PS");
+    check(edvr::flatShaderCaptureBit(true, 'v', 0x479789D0AA4876DFull) != 0, "new effect VS");
+    check(edvr::flatShaderCaptureBit(true, 'p', 0xA80A924286B9BEB2ull) != 0, "new effect PS");
     check(!edvr::flatShaderCaptureBit(true, 'v', 0), "unknown refusal");
-    check(!edvr::flatShaderCaptureBit(true, 'v', 0xEB5234DB6ADB491Dull), "already-audited refusal");
+    check(!edvr::flatShaderCaptureBit(true, 'v', 0x2778CA603B194DB9ull), "already-audited refusal");
     check(!edvr::flatShaderCaptureBit(true, 'p', 0x7CECABDE34FFBE9Eull), "already-audited PS refusal");
     return failures;
 }

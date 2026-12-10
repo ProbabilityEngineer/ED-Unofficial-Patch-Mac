@@ -3720,7 +3720,7 @@ void concoursePaneBakeFrame(ID3D11DeviceContext* ctx, ID3D11ShaderResourceView* 
         }
         return;
     }
-    // b1[270..273] are the clip columns over the position relative to the camera (flat_projection_recipes.h), so the matrix's column c, row r is camera[c][r].
+    // b1[269..272] are the clip columns over the position relative to the camera (flat_projection_recipes.h), so the matrix's column c, row r is camera[c][r].
     double m[16], inv[16];
     for (int r = 0; r < 4; ++r)
         for (int c = 0; c < 4; ++c) m[r * 4 + c] = camera[c][r];
@@ -3847,7 +3847,7 @@ void concoursePaneBakePresent(IDXGISwapChain* swap) noexcept {
 namespace {
 namespace cv = edvr::concourse_vr;
 constexpr uint32_t kVrSlots = 8;          // frames whose counts and rows are on their way back
-constexpr UINT kVrRows = 10;              // b1 rows 270..279
+constexpr UINT kVrRows = 10;              // b1 rows 269..278 (270..279 on build 334925)
 constexpr UINT kVrRowFirst = 269;
 constexpr uint32_t kVrOutCap = 32;
 constexpr uint32_t kVrCountWords = 32;                    // TEMPORARY (H58-H61 instrument, Flight 53): words an eye's counts take (the shader's comment lists them)
@@ -3930,9 +3930,9 @@ void vrReleaseAll() noexcept {
     g_vrReady = false;
 }
 
-// The VR variant of the bake's shader. One cube texel a thread, as flat's, but every matrix is the frame's own on the GPU: t2 holds this eye's b1 rows 270..279 copied at its
-// first scene draw (t3 the other eye's), the clip matrix in column form is m[r * 4 + c] = row (270 + c) lane r, as the flat bake builds it, and its inverse is made per group
-// (concourse_vr_bake_core.h, the cofactors' one text). A frame is taken only when its eye's row 275 is within lim.x of the origin (a frame the bake aimed); the face is the
+// The VR variant of the bake's shader. One cube texel a thread, as flat's, but every matrix is the frame's own on the GPU: t2 holds this eye's b1 rows 269..278 copied at its
+// first scene draw (t3 the other eye's), the clip matrix in column form is m[r * 4 + c] = row (269 + c) lane r, as the flat bake builds it, and its inverse is made per group
+// (concourse_vr_bake_core.h, the cofactors' one text). A frame is taken only when its eye's row 274 is within lim.x of the origin (a frame the bake aimed); the face is the
 // wanted one nearest where the frame looks (clip w's coefficients, as flat's forward), and a texel only on that face's own square, inside the eye's clip. Counts: per eye at
 // ctl.z * 128 bytes (32 words; TEMPORARY, H58-H61 instrument, Flight 53): word 0 on the face, 1 in this eye's view, 2 written (past the room's cut, on a write frame only: ctl.w),
 // 3 in either eye's view, 4 the face + 1, 5 the frame's status (1 taken, 2 not at the centre, 3 no face near where it looks, 4 the rows do not invert), 6 past the cut (what would

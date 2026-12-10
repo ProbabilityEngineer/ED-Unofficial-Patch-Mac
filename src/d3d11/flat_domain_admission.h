@@ -67,7 +67,7 @@ inline FlatDomainShaderProof flatDomainShaderProof(uint64_t vsHash,uint64_t psHa
     p.present=true;EngineVelocityInputs inputs{};std::string why;
     p.pool=engineVelocityDeriveInputs(vs,vsSize,inputs,why);
     auto recipes=flatProjectionDrawRecipes(vsHash,psHash);
-    // The audited 72BDD vertex suffix is an unconditional B1[270..273]
+    // The audited 72BDD vertex suffix is an unconditional B1[269..272]
     // forward-column clip calculation, independent of its consumer PS. Reuse
     // that existing exact-bytecode recipe; PS ownership proof remains below.
     if(!recipes.count && vsHash==0xE409CC47AB266661ull)

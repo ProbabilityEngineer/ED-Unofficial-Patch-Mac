@@ -151,10 +151,10 @@ constexpr uint32_t kControllerOff = 0x1D0;      // [HRC+0x1D0], the object the g
 constexpr uint32_t kHideOff = 0x380;            // the hide counter the HUD meshes' test reads
 constexpr uint32_t kSiblingOff = 0x384;         // the sibling counter (slot +0x88's)
 static_assert(kSiblingOff == kHideOff + 4, "the two counters are read as one eight-byte block");
-constexpr uintptr_t kVtableRva = 0x520D958;
+constexpr uintptr_t kVtableRva = 0x52BEC88;
 constexpr uint32_t kSlotPop = 0x58, kSlotPush = 0x60, kSlotSiblingPop = 0x68, kSlotSiblingPush = 0x70, kSlotVisible = 0x78, kSlotTest = 0x80;
-constexpr uintptr_t kPopRva = 0x1A912E0, kPushRva = 0x1A4A9F0, kSiblingPopRva = 0x1A917B0, kSiblingPushRva = 0x1A4AC10, kVisibleRva = 0x1A8F9D0,
-                    kTestRva = 0x1A8F950;
+constexpr uintptr_t kPopRva = 0x1ACF940, kPushRva = 0x1A87BB0, kSiblingPopRva = 0x1ACFE10, kSiblingPushRva = 0x1A87DD0, kVisibleRva = 0x1ACE030,
+                    kTestRva = 0x1ACDFB0;
 constexpr size_t kSlotCount = 6;
 constexpr uint32_t kSlots[kSlotCount] = {kSlotPop, kSlotPush, kSlotSiblingPop, kSlotSiblingPush, kSlotVisible, kSlotTest};
 constexpr uintptr_t kSlotTargets[kSlotCount] = {kPopRva, kPushRva, kSiblingPopRva, kSiblingPushRva, kVisibleRva, kTestRva};
@@ -169,7 +169,7 @@ constexpr uint8_t kTestPin[28] = {0x40, 0x53, 0x48, 0x83, 0xEC, 0x20, 0x48, 0x8B
 constexpr size_t kTestPinCounterAt = 21;   // the cmp's displacement inside kTestPin
 // The gate's call site in the HRC function: mov rcx, [rcx+0x1D0]; xor edx, edx; mov r12, r8; mov rax, [rcx]; call qword ptr [rax+disp32]. The displacement
 // byte that follows is 0x80 (the game's) or 0x78 (EDVR's creation patch), so it is not pinned here.
-constexpr uintptr_t kGateSiteRva = 0x1A16F37;
+constexpr uintptr_t kGateSiteRva = 0x1A52ED7;
 constexpr uint8_t kGateSitePin[17] = {0x48, 0x8B, 0x89, 0xD0, 0x01, 0x00, 0x00, 0x33, 0xD2, 0x4D, 0x8B, 0xE0, 0x48, 0x8B, 0x01, 0xFF, 0x90};
 
 constexpr uint32_t pinDword(const uint8_t* p, size_t at) noexcept {

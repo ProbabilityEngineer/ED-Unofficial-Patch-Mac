@@ -160,8 +160,8 @@ bool engineRecordMoved(EnginePoolRecord r) {
 }
 // The surface point under ndc at raw depth zr, carried by the record's own
 // engine motion (current pose -> the previous pose EDVR wrote) and projected
-// by last frame's clip rows. n0..n3 and nCam are this frame's rows 270..273
-// and 275 of the scene constants the pool draw read, b0..b3 and bCam last
+// by last frame's clip rows. n0..n3 and nCam are this frame's rows 269..272
+// and 274 of the scene constants the pool draw read, b0..b3 and bCam last
 // frame's. False when either frame's rows are not the pool families'
 // encoding (constant clip z, zero z column) or are degenerate.
 // skinned (F2, the second skin): the record is a skinned character's and its own motion is NOT the two pose blocks' (it has none): the vertex

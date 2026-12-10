@@ -433,7 +433,7 @@ namespace {
 // since 2026-12-02 (in flight only until then, from where the probe was run): on foot at an asteroid-field outpost the asteroids took
 // the star's colour through the concourse windows and the dust did not. The row is checked against the game's light colour on every
 // draw (within 2%), so a b1 whose row 293 is something else is left as the game's and counted.
-constexpr uint64_t kHazeVolumeVs = 0xB83C108DD3EECC4Bull, kHazeVolumePs = 0xEEAAC839A9F09448ull;
+constexpr uint64_t kHazeVolumeVs = 0xB83C108DD3EECC4Bull, kHazeVolumePs = 0x8E88218C7D01FB3Aull;
 constexpr uint64_t kHazeRibbonVs = 0x2943865EDBA6E60Dull, kHazeRibbonPs = 0xD3DFF7ED9AD76FB3ull;
 // The asteroid-field dust (2026-12-02): a ray-marched volume, seen through the windows of an asteroid-field outpost. Found by hiding
 // shaders by halves at the window (ps alone hidden, the dust went), and its light by making each row of the game's light colour in its

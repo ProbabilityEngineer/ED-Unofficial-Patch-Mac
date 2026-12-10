@@ -601,9 +601,14 @@ void panelTable(const std::string& root, const std::string& gen) {
         };
         const FlatPageRow* t2 = flatPageFirstRefused(lacksView);
         check(t2 && std::strcmp(t2->key, "flat_refusal_view") == 0, "control: a gate without advanced.flat_refusal_view is caught, by name");
+        const auto lacksFgDebug = [](const char* dotted) {
+            return runtimeProfileAllowsKey(dotted) && std::strcmp(dotted, "advanced.xess_fg_debug_view") != 0;
+        };
+        const FlatPageRow* t3 = flatPageFirstRefused(lacksFgDebug);
+        check(t3 && std::strcmp(t3->key, "xess_fg_debug_view") == 0, "control: a gate without advanced.xess_fg_debug_view is caught, by name");
         check(runtimeProfileAllowsKey("advanced.flat_cpu_timing") && runtimeProfileAllowsKey("advanced.flat_refusal_view") &&
-                  !runtimeProfileAllowsKey("advanced.slow_test_ms"),
-              "the flat gate reads the two Debug keys and still refuses the other [advanced] keys");
+                  runtimeProfileAllowsKey("advanced.xess_fg_debug_view") && !runtimeProfileAllowsKey("advanced.slow_test_ms"),
+              "the flat gate reads the three Debug keys and still refuses the other [advanced] keys");
         g_runtimeProfile = savedProfile;
     }
 

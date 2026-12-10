@@ -1,3 +1,4 @@
+#include "native_resolution.h"   // nativeResolutionNoteWindow: the game window at its first frame
 #include "concourse_pane.h"   // TEMPORARY: the bake's frames (docs\concourse-cull-2026-11-05.md)
 #include "flat_light_payload_capture.h"
 #include "draw_census.h"   // the census's slot probe: drawCensusArmed, drawCensusNumber
@@ -8,6 +9,7 @@
 #include "flat_dof_blur.h"    // the depth-of-field blur's average
 #include "flat_dof_blur_math.h"
 #include "ui_layer.h"          // UiGlowStar: the first level's star input
+#include "vscreen.h"           // vScreenReissueNormalSpaceDust: counted dust replay
 #include "flat_sdk_bench_probe.h"
 #include "flat_capture_policy.h"
 #include "flat_runtime_model.h"
@@ -35,6 +37,7 @@
 #include "flat_weapon_footprint.h"
 #include "flat_overlay_layer.h"
 #include "flat_replay_query_tracker.h"
+#include "flat_replay_query_cache.h"
 #include "flat_replay_query_reject.h"
 #include "flat_untrusted_coverage.h"
 #include "flat_foreground_probe.h"
@@ -333,6 +336,7 @@ struct ProducerContinuation {
     FlatReduceMemo reduceMemo{};
 };
 struct State {
+    bool dpiWindowNoted = false;   // flatRuntimePresent: the game window's DPI line, said once
     ForwardRuntime forwardLight;
     FlatDrawCapture drawCapture;
     FlatDrawPacketCapture drawPackets;
@@ -516,7 +520,7 @@ struct State {
     bool stockSoLogged = false;
     // advanced.flat_cpu_timing: the census's clocks. Read once a Present; cpuTimingRead makes the first read say its state in the log.
     bool cpuTimingRead = false;
-    // The camera term's translation precision (design doc section 104): row 275 is the render origin the camera term subtracts
+    // The camera term's translation precision (design doc section 104): row 274 is the render origin the camera term subtracts
     // frame to frame (cameraBefore, flat_mono_shader_source.h). One 5 s window over the non-reset frames handed to the resolver.
     struct CameraOriginWindow { uint64_t frames = 0, moved = 0; float maxAbs = 0, maxStep = 0, minStep = 0; float last[3] = {}; };
     CameraOriginWindow origin;
@@ -1037,7 +1041,7 @@ bool flatRuntimeMapOpenFrame() {
     const MapFocusWatch& w = mapFocusWatch();
     return flatUiMapFamiliesOpen(w.frameKnown, w.frameFocus);
 }
-// Row 275's size and its frame-to-frame step (design doc section 104). The float32 spacing at that size is the finest step the camera
+// Row 274's size and its frame-to-frame step (design doc section 104). The float32 spacing at that size is the finest step the camera
 // term can see: a walking step near it reaches the upscaler quantised.
 // The vehicle frame (vehicle_frame.h, vehicle_rig.cpp's cockpit rig root; FlatMonoResolveFrame::vehicleFrame), at both treatment sites. The gate asks the FLAT journal reader,
 // journalFlatOnFoot: the VR-side known-status helper goes through journalWatchActive(), which is false in the flat profile, so a gate on it never opened. The frame is taken only in a vehicle
@@ -1085,8 +1089,8 @@ static void retireDomainCandidate(State& s,State::DomainCandidate& candidate) {
     s.foregroundRetiredCaptureStats.add(candidate.motion.stats());
     candidate=State::DomainCandidate{};
 }
-static State::DomainCandidate* observeDomainCandidate(State& s,const void* depth) {
-    const auto found=s.foregroundRoute.observe(depth,s.prefix.frame);
+static State::DomainCandidate* observeDomainCandidate(State& s,const void* depth,uint32_t width,uint32_t height) {
+    const auto found=s.foregroundRoute.observe(depth,s.prefix.frame,width,height);
     if(found.slot<0)return nullptr;
     auto& candidate=s.foregroundCandidates[found.slot];
     if(found.created)retireDomainCandidate(s,candidate);
@@ -1311,10 +1315,11 @@ static void reportForegroundDomain(State& s) {
         (unsigned long long)n.worldUnmarked,
         (unsigned long long)n.surfacePreserving,(unsigned long long)n.surfacePreservingForeign,
         (unsigned long long)n.hAttempts,(unsigned long long)n.hQualified);
-    Log::get().note("flat foreground SDK domain (3/3): H-qualified-with-per-pixel-refusals=%llu per-pixel-refused-draws=%llu (occurrence-cap=%llu history-budget=%llu other=%llu) windowed-priors=%llu naming-vetoes=%llu naming-veto-releases=%llu naming-veto-bounded=%llu last-refusal=%s",
+    Log::get().note("flat foreground SDK domain (3/3): H-qualified-with-per-pixel-refusals=%llu per-pixel-refused-draws=%llu (occurrence-cap=%llu history-budget=%llu other=%llu) windowed-priors=%llu ordinal-paired=%llu ordinal-count-changed=%llu ordinal-shifted=%llu naming-vetoes=%llu naming-veto-releases=%llu naming-veto-bounded=%llu last-refusal=%s",
         (unsigned long long)n.hCoveredFrames,
         (unsigned long long)n.coveredDraws,(unsigned long long)captures.coveredOccurrence,(unsigned long long)captures.coveredBudget,
         (unsigned long long)captures.coveredOther,(unsigned long long)captures.windowed,
+        (unsigned long long)captures.ordinalPaired,(unsigned long long)captures.ordinalCountChanged,(unsigned long long)captures.ordinalShifted,
         (unsigned long long)s.namingVetoes,(unsigned long long)s.namingVetoReleases,(unsigned long long)s.namingVetoBounded,
         s.foregroundHRefusalWindow?s.foregroundHRefusalWindow:"none");
     // last-refusal is the most recent H refusal since the previous line. The per-frame field clears at every frame start, so it read
@@ -1528,34 +1533,54 @@ bool replayQueriesSafe(ID3D11DeviceContext* ctx) {
     auto* entry=observer.find(ctx);
     return !observer.overflow && entry && entry->tracker.safe();
 }
+FlatReplayQueryKindCache& replayQueryKindCache() noexcept {
+    // Process-lifetime storage so D3D11 teardown watchers never touch a destroyed cache.
+    alignas(FlatReplayQueryKindCache) static unsigned char storage[sizeof(FlatReplayQueryKindCache)];
+    static auto* cache = new (storage) FlatReplayQueryKindCache();
+    return *cache;
+}
+std::atomic<uint64_t> g_replayQueryObservedBegins{0u};
+std::atomic<uint64_t> g_replayQueryObservedEnds{0u};
+
 FlatReplayQueryTracker::Kind replayQueryKind(ID3D11Asynchronous* async) {
     if (!async) return FlatReplayQueryTracker::Kind::Unknown;
+    auto& cache = replayQueryKindCache();
+    FlatReplayQueryTracker::Kind cached = FlatReplayQueryTracker::Kind::Unknown;
+    if (cache.lookup(async, cached)) return cached;
     Ptr<ID3D11Query> query;
-    if (FAILED(async->QueryInterface(IID_PPV_ARGS(&query))))
-        return FlatReplayQueryTracker::Kind::Unknown;
-    D3D11_QUERY_DESC desc{}; query->GetDesc(&desc);
-    switch (desc.Query) {
-    case D3D11_QUERY_EVENT:
-    case D3D11_QUERY_TIMESTAMP:
-        return FlatReplayQueryTracker::Kind::EndOnly;
-    case D3D11_QUERY_TIMESTAMP_DISJOINT:
-        return FlatReplayQueryTracker::Kind::Timing;
-    case D3D11_QUERY_OCCLUSION:
-    case D3D11_QUERY_OCCLUSION_PREDICATE:
-    case D3D11_QUERY_PIPELINE_STATISTICS:
-    case D3D11_QUERY_SO_STATISTICS:
-    case D3D11_QUERY_SO_OVERFLOW_PREDICATE:
-    case D3D11_QUERY_SO_STATISTICS_STREAM0:
-    case D3D11_QUERY_SO_OVERFLOW_PREDICATE_STREAM0:
-    case D3D11_QUERY_SO_STATISTICS_STREAM1:
-    case D3D11_QUERY_SO_OVERFLOW_PREDICATE_STREAM1:
-    case D3D11_QUERY_SO_STATISTICS_STREAM2:
-    case D3D11_QUERY_SO_OVERFLOW_PREDICATE_STREAM2:
-    case D3D11_QUERY_SO_STATISTICS_STREAM3:
-    case D3D11_QUERY_SO_OVERFLOW_PREDICATE_STREAM3:
-        return FlatReplayQueryTracker::Kind::Count;
-    default: return FlatReplayQueryTracker::Kind::Unknown;
+    FlatReplayQueryTracker::Kind kind = FlatReplayQueryTracker::Kind::Unknown;
+    if (SUCCEEDED(async->QueryInterface(IID_PPV_ARGS(&query)))) {
+        D3D11_QUERY_DESC desc{}; query->GetDesc(&desc);
+        switch (desc.Query) {
+        case D3D11_QUERY_EVENT:
+        case D3D11_QUERY_TIMESTAMP:
+            kind = FlatReplayQueryTracker::Kind::EndOnly;
+            break;
+        case D3D11_QUERY_TIMESTAMP_DISJOINT:
+            kind = FlatReplayQueryTracker::Kind::Timing;
+            break;
+        case D3D11_QUERY_OCCLUSION:
+        case D3D11_QUERY_OCCLUSION_PREDICATE:
+        case D3D11_QUERY_PIPELINE_STATISTICS:
+        case D3D11_QUERY_SO_STATISTICS:
+        case D3D11_QUERY_SO_OVERFLOW_PREDICATE:
+        case D3D11_QUERY_SO_STATISTICS_STREAM0:
+        case D3D11_QUERY_SO_OVERFLOW_PREDICATE_STREAM0:
+        case D3D11_QUERY_SO_STATISTICS_STREAM1:
+        case D3D11_QUERY_SO_OVERFLOW_PREDICATE_STREAM1:
+        case D3D11_QUERY_SO_STATISTICS_STREAM2:
+        case D3D11_QUERY_SO_OVERFLOW_PREDICATE_STREAM2:
+        case D3D11_QUERY_SO_STATISTICS_STREAM3:
+        case D3D11_QUERY_SO_OVERFLOW_PREDICATE_STREAM3:
+            kind = FlatReplayQueryTracker::Kind::Count;
+            break;
+        default:
+            kind = FlatReplayQueryTracker::Kind::Unknown;
+            break;
+        }
     }
+    cache.store(async, kind);
+    return kind;
 }
 // The instrument (log only): why replayQueriesSafe said no. Read under the observer's lock, after the safety test already decided; the
 // decision itself is untouched. Returns the open count-bearing brackets' D3D11_QUERY codes (held objects read back with GetDesc) and the
@@ -4669,6 +4694,12 @@ void flatRuntimeWeaponFootprintBeforePresent(IDXGISwapChain* swap,UINT flags) {
 void flatRuntimePresent(IDXGISwapChain* swap, uint64_t frame, HRESULT hr, UINT flags) {
     if (!runtimeFlatProfile() || !swap || (flags & DXGI_PRESENT_TEST)) return;
     auto& s = state(); if (s.thread && !owner()) return;
+    // The game window's own DPI awareness, once, at its first frame (native_resolution.h); later calls return at once.
+    if (!s.dpiWindowNoted) {
+        s.dpiWindowNoted = true;
+        DXGI_SWAP_CHAIN_DESC d{};
+        if (SUCCEEDED(swap->GetDesc(&d))) nativeResolutionNoteWindow(d.OutputWindow);
+    }
     // visual.star_glow: the setting (live), the new frame's state and the 5 s line, before any early return below -- a setting above 100 whose scope
     // never ran still prints its line, with every count zero.
     flatStarGlowFrame(frame + 1, s.frameLive);
@@ -5127,10 +5158,10 @@ void flatRuntimePresent(IDXGISwapChain* swap, uint64_t frame, HRESULT hr, UINT f
             // creation-cache probes run once per manual F10 arm, never per draw.
             constexpr uint64_t unknownVs[]={0xA1B7CFCD0BE7493Eull,0xCE24A73943632F55ull,
                 0x41E245D488BFE83Eull,0x2943865EDBA6E60Dull,0xB83C108DD3EECC4Bull,
-                0xB38FE3C0DB06E947ull,0xB75A6FF2CA9FA5D6ull,0xCCA13AFCA326AE80ull,
+                0xB38FE3C0DB06E947ull,0xDBF16A9F9B1E37C7ull,0xCCA13AFCA326AE80ull,
                 0xADDFAD4A6ABE2A97ull,0xBA25E5C3C5001497ull};
             constexpr uint64_t unknownPs[]={0x2DB678B6B558B604ull,0x1F64463B15189104ull,
-                0x6EF82262EB12A037ull,0xD3DFF7ED9AD76FB3ull,0xEEAAC839A9F09448ull,
+                0x6EF82262EB12A037ull,0xD3DFF7ED9AD76FB3ull,0x8E88218C7D01FB3Aull,
                 0x7AB21760DAE294ABull,0xCFABD28247E7DA9Eull,0x8085AE8DD1906CDCull,
                 0xC49F999F7D3C801Dull,0x6EAA86EFE135B2D4ull};
             for(uint32_t i=0;i<10;++i){captureFlatProbeShader('v',unknownVs[i]);captureFlatProbeShader('p',unknownPs[i]);}
@@ -5220,6 +5251,23 @@ void flatRuntimePresent(IDXGISwapChain* swap, uint64_t frame, HRESULT hr, UINT f
         s.hdrProjectionCapture.uncertain|=s.prefix.uncertain || foreignWork.load(std::memory_order_acquire);
         reportHdrProjectionCapture(s,"frame-end");s.hdrProjectionCapture.finishFrame();
         if(s.hdrProjectionCapture.exhausted())reportHdrProjectionCapture(s,"budget-complete");
+    }
+    // Evict stale foreground depth candidates (old supersampling sizes past the grace window,
+    // or untouched past the idle limit) so old-resolution game depth textures and their motion
+    // maps are released promptly without churning intermittent native-size depths.
+    {
+        const uint32_t activeW=s.haveResolvePlan?s.plannedResolve.renderWidth:0u;
+        const uint32_t activeH=s.haveResolvePlan?s.plannedResolve.renderHeight:0u;
+        const uint32_t outputW=d.Width;
+        const uint32_t outputH=d.Height;
+        engineVelocityNoteFlatOutputExtent(outputW, outputH);
+        s.foregroundRoute.evict(frame,activeW,activeH,outputW,outputH,[&](const FlatDomainDepthRoute<State::kDomainCandidateCap>::Evicted& ev) {
+            retireDomainCandidate(s,s.foregroundCandidates[ev.slot]);
+            Log::get().note("flat foreground candidate: evicted slot %u depth %p (%ux%u) at frame %llu (%s; age %llu, active %ux%u).",
+                static_cast<unsigned>(ev.slot),ev.depth,ev.width,ev.height,static_cast<unsigned long long>(frame),
+                ev.reason==FlatDepthEvictReason::Idle?"idle":"size-mismatch",
+                static_cast<unsigned long long>(ev.age),activeW,activeH);
+        });
     }
     if (s.work != FlatWork::Paused) s.prefix = FlatRuntimePrefix{};
     s.prefix.frame = frame + 1;
@@ -5334,7 +5382,7 @@ void flatRuntimePresent(IDXGISwapChain* swap, uint64_t frame, HRESULT hr, UINT f
             Log::get().note("flat vehicle frame 30s: gate=%s rig=\"%s\" sphereR=%.3f asked=%llu with-frame=%llu from-older-rig=%llu no-frame[missing=%llu not-adjacent=%llu changed=%llu]%s",
                 vframe::gateName(g_vehicleGateSeen),vw.rigKnown?vw.name:"none",vw.rigKnown?vw.sphereRadius:0.0f,(unsigned long long)vw.asked,(unsigned long long)vw.with,(unsigned long long)vw.fromOlder,
                 (unsigned long long)vw.missing,(unsigned long long)vw.notAdjacent,(unsigned long long)vw.changed,
-                !vw.live?" hook=not-installed(a build other than 334925, or the SetTarget signature or a data address did not resolve; see the vehicle_rig: not installed line: no frame can exist)":"");
+                !vw.live?" hook=not-installed(a build other than 337337, or the SetTarget signature or a data address did not resolve; see the vehicle_rig: not installed line: no frame can exist)":"");
             }
         }
         {
@@ -5367,7 +5415,7 @@ void flatRuntimePresent(IDXGISwapChain* swap, uint64_t frame, HRESULT hr, UINT f
                     (unsigned long long)steady.counts[kFlatMonoRefusalStaleKept],(unsigned long long)steady.skinned,s.refusalView?"on":"off",
                     used?classes:"none",usedReasons?reasons:"none");
             }
-            // The camera term's translation precision (section 104): float32 spacing at row 275's size against its per-frame step.
+            // The camera term's translation precision (section 104): float32 spacing at row 274's size against its per-frame step.
             // A spacing near a walking step (a few centimetres a frame) quantises the motion the camera term hands the upscaler.
             if(s.origin.frames) {
                 const State::CameraOriginWindow& o=s.origin;
@@ -5742,6 +5790,7 @@ static void replayQueryWriteNote(const ReplayQueryNote& note) {
 }
 void flatRuntimeReplayQueryBegin(ID3D11DeviceContext* ctx, ID3D11Asynchronous* async) {
     if (ctx && ctx->GetType()==D3D11_DEVICE_CONTEXT_IMMEDIATE) {
+        g_replayQueryObservedBegins.store(g_replayQueryObservedBegins.load(std::memory_order_relaxed) + 1u, std::memory_order_relaxed);
         const auto kind=replayQueryKind(async);
         ReplayQueryNote note;
         {
@@ -5761,7 +5810,10 @@ void flatRuntimeReplayQueryBegin(ID3D11DeviceContext* ctx, ID3D11Asynchronous* a
 }
 void flatRuntimeReplayQueryEnd(ID3D11DeviceContext* ctx, ID3D11Asynchronous* async) {
     if (ctx && ctx->GetType()==D3D11_DEVICE_CONTEXT_IMMEDIATE) {
+        g_replayQueryObservedEnds.store(g_replayQueryObservedEnds.load(std::memory_order_relaxed) + 1u, std::memory_order_relaxed);
         const auto kind=replayQueryKind(async);
+        // EndOnly queries (EVENT, TIMESTAMP) never open a bracket; skip the observer lock while VR is active.
+        if (kind == FlatReplayQueryTracker::Kind::EndOnly && !runtimeFlatProfile()) return;
         ReplayQueryNote note;
         {
             auto& observer=replayQueryObserver();std::lock_guard<std::mutex> lock(observer.mutex);
@@ -5774,6 +5826,32 @@ void flatRuntimeReplayQueryEnd(ID3D11DeviceContext* ctx, ID3D11Asynchronous* asy
         }
         if(note.start||note.escape||note.ignored||note.stale)replayQueryWriteNote(note);
     }
+}
+void flatRuntimeLogReplayQueryStats(const char* tag, uint64_t frames, bool deltaOnly) {
+    static uint64_t lastBegins = 0, lastEnds = 0, lastMisses = 0, lastEvicts = 0, lastWatchers = 0;
+    const uint64_t beginsNow = g_replayQueryObservedBegins.load(std::memory_order_relaxed);
+    const uint64_t endsNow = g_replayQueryObservedEnds.load(std::memory_order_relaxed);
+    const auto st = replayQueryKindCache().stats();
+    uint64_t b = beginsNow, e = endsNow, m = st.misses, ev = st.evictions, w = st.watcherCreates;
+    if (deltaOnly) {
+        b -= lastBegins; e -= lastEnds; m -= lastMisses; ev -= lastEvicts; w -= lastWatchers;
+        lastBegins = beginsNow; lastEnds = endsNow;
+        lastMisses = st.misses; lastEvicts = st.evictions; lastWatchers = st.watcherCreates;
+        if (b == 0 && e == 0) return;
+    }
+    const uint64_t totalCalls = b + e;
+    const uint64_t h = totalCalls >= m ? (totalCalls - m) : 0u;
+    const double hitPct = totalCalls ? (100.0 * static_cast<double>(h) / static_cast<double>(totalCalls)) : 0.0;
+    const double perFrame = frames ? (static_cast<double>(b + e) / static_cast<double>(frames)) : 0.0;
+    Log::get().note(
+        "flat replay query cache (%s): observed %llu begin, %llu end (%.2f calls/frame over %llu frames); "
+        "cache hits %llu (%.1f%%), misses %llu, evictions %llu, watchers %llu.",
+        tag ? tag : "summary",
+        static_cast<unsigned long long>(b), static_cast<unsigned long long>(e),
+        perFrame, static_cast<unsigned long long>(frames),
+        static_cast<unsigned long long>(h), hitPct,
+        static_cast<unsigned long long>(m), static_cast<unsigned long long>(ev),
+        static_cast<unsigned long long>(w));
 }
 void flatRuntimeUnknown() {
     if (!owner()) return;
@@ -7527,7 +7605,7 @@ FlatRuntimeDrawScope::FlatRuntimeDrawScope(ID3D11DeviceContext* context, uint32_
     // still the pixel's. A draw that cannot write depth changes no surface.
     const bool nativeDepthExtent=k.depthWidth==s.prefix.width && k.depthHeight==s.prefix.height;
     if(s.engine!=FlatMonoResolveMode::Taa && s.work==FlatWork::Full && k.depth && (sceneExtent || nativeDepthExtent)) {
-        auto* candidate=observeDomainCandidate(s,k.depth);
+        auto* candidate=observeDomainCandidate(s,k.depth,k.depthWidth,k.depthHeight);
         domainProtectedOverlay=overlayPlanned && d.overlayProtected && !d.effectiveDepthWrite &&
             (!d.effectiveStencilWrite || effectiveDepth.StencilWriteMask==0x04u);
         if(domainProtectedOverlay) {
@@ -7906,7 +7984,7 @@ FlatRuntimeDrawScope::FlatRuntimeDrawScope(ID3D11DeviceContext* context, uint32_
                                         : "no-plan";
             };
             if (ask == FlatUiLayerAsk::kDecided && flatUiLayerDecidedDim()) { uiDim = true; uiVs = k.vs; uiPs = k.ps; if (trailDraw) flatUiTrailNoteBranch(s.prefix.frame, FlatUiTrailBranch::kHudAsk); }
-            else if (ask == FlatUiLayerAsk::kDecided) { uiTake = true; uiVs = k.vs; uiPs = k.ps; uiBars = flatUiLayerDecidedBars(); uiBarsVertices = count; if (trailDraw) flatUiTrailNoteBranch(s.prefix.frame, FlatUiTrailBranch::kHudAsk); }
+            else if (ask == FlatUiLayerAsk::kDecided) { uiTake = true; uiVs = k.vs; uiPs = k.ps; uiBars = flatUiLayerDecidedBars(); uiBarsVertices = count; uiNormalDust = flatUiLayerDecidedNormalDust(); if (trailDraw) flatUiTrailNoteBranch(s.prefix.frame, FlatUiTrailBranch::kHudAsk); }
             else if (ask == FlatUiLayerAsk::kRefused) { if (trailDraw) flatUiTrailNoteBranch(s.prefix.frame, FlatUiTrailBranch::kHudAsk); }   // a HUD draw left in H: never also a tone candidate
             // The game's tone pass by its known pair, whatever its vertex count (the 11:32 flight's HDR route read a copy of
             // H, which the structural rule below never matched): the next frame's proof, and this frame's admission.
@@ -9019,10 +9097,13 @@ void FlatRuntimeDrawScope::beginActualDraw(ID3D11Buffer* indirectArgs,UINT indir
         weaponDrawKind,weaponDrawCount,actualStart,actualBase,weaponDrawInstances,
         weaponDrawStartInstance,indirectArgs,indirectOffset);
 }
-void FlatRuntimeDrawScope::endActualDraw() {
+void FlatRuntimeDrawScope::endActualDraw(bool visibleOriginalIssued) {
     flatcpu::Scope callbacks(flatcpu::kIssueCallbacks,ctx!=nullptr);
     if(forwardIssue.kind!=forward_light::Issue::None&&!forwardCertEpoch&&ctx)forwardReturn(state(),forwardIssue);
     if(lightPayloadToken&&ctx)captureLightReturned(state(),lightPayloadToken);
+    if (ctx && visibleOriginalIssued && uiTaken && uiNormalDust && weaponDrawKind == 'N')
+        vScreenReissueNormalSpaceDust(ctx, weaponDrawCount, weaponDrawInstances,
+                                    static_cast<uint32_t>(weaponDrawBase), weaponDrawStartInstance);
     // The game's state back from the layer first, before anything else here reads the context.
     // The bars' strip shader, constants and rasterizer state first (the game's geometry stage back), then the layer's own restore.
     if(uiBarsBound&&ctx){flatUiLayerBarsEnd(ctx);uiBarsBound=false;}

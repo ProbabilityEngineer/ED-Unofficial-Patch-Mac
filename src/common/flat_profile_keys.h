@@ -67,6 +67,10 @@ inline bool flatProfileReadsKey(const char* key) {
         std::strcmp(key, "fix.character_motion") == 0 ||
         // The hidden cursor kept off the display's edge (input_gate.cpp inputGateMouseRecentreTick), to-do 10.
         std::strcmp(key, "fix.mouse_recentre") == 0 ||
+        // Normal-space dust appearance (vscreen.cpp): gain adds additive copies, offset copy adds one small viewport-offset copy. Live, F8 Visuals rows.
+        // Unlisted, getFloat returns 0.0f here and the game never sees the setting.
+        std::strcmp(key, "fix.normal_space_dust_gain") == 0 ||
+        std::strcmp(key, "fix.normal_space_dust_offset_copy") == 0 ||
         // The AA comparison key (aa_compare.cpp): turns EDVR's temporal AA off for a side-by-side look and back, runtime only. Unlisted, a hotkey
         // key reads empty in flat, which is unbound.
         std::strcmp(key, "hotkey.compare_aa") == 0 ||
@@ -162,6 +166,9 @@ inline bool flatProfileReadsKey(const char* key) {
         std::strcmp(key, "advanced.hdr_release") == 0 ||
         // The cockpit HUD's own HDR cap (hdr_output.cpp hudPeakOf, 2026-12-02): off | a multiple of scene white, 1 by default; no F8 row since 2026-12-04 (an ini override).
         std::strcmp(key, "advanced.hdr_hud_peak") == 0 ||
+        // The flat game's DPI awareness before it measures the display (native_resolution.cpp, 2026-12-10): on | off, on by default.
+        // Read early from the ini itself; this read is the start-up log's check that it still agrees.
+        std::strcmp(key, "advanced.native_resolution") == 0 ||
         // fix.hdr's calibration patterns (hdr_output.cpp, 2026-11-29): off | peak | white | black, off by default.
         std::strcmp(key, "advanced.hdr_calibration") == 0 ||
         // The centre probe as its own switch (hdr_output.cpp calibrationModeOf) and whether its F8 row is shown (menu.cpp addFlatVisualRows), 2026-12-02.

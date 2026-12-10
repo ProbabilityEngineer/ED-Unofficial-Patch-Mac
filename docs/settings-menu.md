@@ -287,6 +287,31 @@ that is not in `[fix]` and on a key `kFlatPageRows` does not list (the row would
 rigs `flat_sharpen_test` and `sharp_weapons_test` hold the placement, the dimming and VR's page. The installer's
 window, VR view, still lists the row.
 
+### XeSS Frame Generation rows (2026-11-12)
+
+Two flat-only rows (`menu flat_performance`, so none on VR's pages) on the Performance tab, under the DLSS preset
+row (`docs/xess-frame-generation-2026-11-12.md`):
+
+- **XeSS Frame Generation** (`fix.xess_frame_generation`, on | off, default off). Live while the bridge exists. The
+  bridge is made at swap-chain creation, so turning it on after a launch without it shows "Takes effect at the
+  next game start." (`xessFgBridged()` false). When the bridge was tried and failed, or stopped on a fault, the
+  hint says "Not running: <reason>" instead (`xessFgProblem()`), since a restart alone will not fix that.
+  While the window is in exclusive fullscreen (`xessFgExclusiveFullscreen()`) and nothing has stopped frame
+  generation (no `xessFgProblem()`), the hint on either row says frame generation is paused and to choose
+  Borderless or Windowed in Elite's display options, and the toggle row, when on, carries a "paused in fullscreen"
+  badge whether highlighted or not.
+- **XeSS-FG frames** (`fix.xess_generated_frames`, 1 = 2x, 2 = 3x, 3 = 4x, default 1). Also dimmed while the
+  toggle is off. A choice above the GPU's maximum (`xessFgMaxGeneratedFrames()`, known once a bridge has been made; 0 =
+  unknown, all allowed, and the runtime clamps) is skipped when
+  stepping and marked "(not supported)" in the tooltip, because the panel draws only the current value. A stored
+  value above the maximum shows clamped; the file is not rewritten.
+
+Both rows are always on the page and dimmed unless the flat AA mode is XeSS (`xessFgToggleRowDim`,
+`xessFgFramesRowDim`); a dimmed row refuses a change and says why. Both rows read the AA mode and the toggle from the
+values the panel shows (`g_rows`, as the DLSS preset row does), not `Config`: an F8 change reaches `Config` only
+with the reload after the write, so reading it dimmed (and before that, hid) the rows one change late (2026-11-12). The installer's window lists them in the
+flat view only. `flat_sharpen_test` holds the tables and the menu.cpp wiring.
+
 ## The ask
 
 *A design document, written before the code. It supersedes and extends
@@ -972,9 +997,10 @@ they were there (flown 2026-09-07).
      gates the read;
    - the display's rate and frame budget, and the eye size;
    - CPU load (system and Elite's share), RAM, VRAM through
-     `IDXGIAdapter3::QueryVideoMemoryInfo`, and GPU load and temperature
-     through NvAPI where an NVIDIA driver is present (elsewhere "n/a" --
-     fpsVR's AMD path is a vendor library this project does not carry);
+     `IDXGIAdapter3::QueryVideoMemoryInfo`, and GPU load from the Windows
+     GPU Engine counters on the game's adapter (the busiest 3D or compute
+     engine; NVIDIA's own figure is used when it reads higher). Temperature
+     stays NvAPI, so it is present only with an NVIDIA driver;
    - EDVR's own passes' measured cost, from the totals they already keep;
    - **two frame-time strips**, fpsVR's pair: the GPU frame and the
      render thread's busy time, each the last 120 frames against its own
@@ -1156,9 +1182,14 @@ the page says so by calling it clean.
 **2026-11-16:** `menu.fps_overlay` is now `off | compact | detailed`, in VR
 and in flat (`compact` is the single line described here, and an old `on`
 reads as `compact`; `detailed` adds frame time, 1% low and a frame-time
-graph). In flat it sits in the screen's top-right corner. Under XeSS Frame
-Generation it shows the rendered and presented rates separately. See
+graph). Under XeSS Frame Generation it shows the rendered and presented rates
+separately. See
 [design-f8-menu-unification-2026-11-15.md](design-f8-menu-unification-2026-11-15.md).
+
+**2026-11-19:** `menu.fps_overlay` is VR only. Flat no longer reads it and has
+no corner readout: the same compact and detailed shapes are views of the flat
+monitor panel (F5), chosen with `menu.monitor_panel_view`. `menu.fps_overlay_lock`
+is its own switch in both profiles (see below).
 
 **The overlay** (`menu.fps_overlay`, off by default, and **a switch on
 the Performance page** since 2026-09-08 -- it is the one thing a player
@@ -1176,10 +1207,11 @@ It is shown while the
 menu is CLOSED and pinned to the head, the toolkit's overlay, because that
 is what was asked for and a gauge you carry has its uses. `fps_overlay_yaw`
 and `fps_overlay_pitch` put it where you can stop seeing it (default 20
-degrees above the look). `menu.fps_overlay_lock` keeps the readout visible
-while the F8 menu is open, drawing it at the top of the menu panel so you
-can watch FPS while changing settings for A/B tests; it is off by default,
-so the readout clears while the menu is open as before. The lock has no lag:
+degrees above the look). The readout clears while the menu is open.
+`menu.fps_overlay_lock` ("Frame rate in menu") draws a one-line frame rate at
+the top of the open menu panel so you can watch it while changing settings;
+it is off by default. Since 2026-11-19 it is its own switch, in VR and flat:
+it no longer needs `menu.fps_overlay` on, and it hides nothing else. The lock has no lag:
 the door builds its anchor from each frame's own pose (`setMenuHeadLock` on
 the channel) rather than from a value published a frame earlier. Its price
 is the panel's: one region copy plus a composite over the readout's own

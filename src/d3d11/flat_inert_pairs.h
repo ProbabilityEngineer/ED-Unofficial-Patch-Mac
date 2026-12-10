@@ -10,7 +10,7 @@ inline bool flatProjectionDrawUnchanged(uint64_t vs, uint64_t ps) {
            (vs == 0x53211E8C072CD02Eull && ps == 0xB403F48CB35D9739ull) ||
            // Epic 6e9bde74: VS passes v0 straight to SV_Position; PS has
            // only CB2[7] UV/filter constants and t0/t1/t2 samples.
-           (vs == 0xCFA91824129ECBBCull && ps == 0xFCFAD73924BF45B9ull) ||
+           (vs == 0xCFA91824129ECBBCull && ps == 0x07B3F82100F29401ull) ||
            // Epic 85bf7652: VS maps packed UV directly to clip space without
            // a CB; PS filters texture neighbors with no projection consumer.
            (vs == 0x525D47E3D5E2EFF4ull && ps == 0x34E6C6448C83257Cull) ||

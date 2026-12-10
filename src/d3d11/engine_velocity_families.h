@@ -104,7 +104,7 @@ constexpr Family kFamilies[] = {
     // reads SV_IsFrontFace at v7, the register the vertex shader's E would take, so E travels in v8 for this family (skinRegister).
     // Flat draws a different pixel shader (ED91F94E, Epic concourse 2026-11-20); that companion is flatPs. The VR shader stays 1AE6.
     // ED91 has 1AE6's inputs (SV_IsFrontFace at v7) and the same two discards, and exports E in v8 too: it is on kSkinPairs (2026-11-29).
-    {0x2046C2F60892FFB1ull, "vs_2046C2F60892FFB1", {0x1AE6AB9A94C0456Eull, 0, 0, 0}, false, 0x159BB11A8C0FBC9Bull, false, true, 8, false},
+    {0x2046C2F60892FFB1ull, "vs_2046C2F60892FFB1", {0x4757660E153ACDE9ull, 0, 0, 0}, false, 0x159BB11A8C0FBC9Bull, false, true, 8, false},
     // 2026-11-05, the commander's suit, helmet, headset and collar on the Holo-Me screen (Frontier 12:48, eye run 125144765001, the ship stopped;
     // docs/vr-holo-me-head-flick-2026-11-05.md). No slot and no E, so these pixels took the head path while the face beside them had E: their motion
     // error follows the head's own motion (r 0.985), up to 1.75 input px a frame, and the helmet's thin lines shimmer. The same class as the hair above.
@@ -118,7 +118,7 @@ constexpr Family kFamilies[] = {
     // near-empty preview room (no-supported-motion-source-pair; AA came back with Character motion off). 6B8C has 7AA0's inputs (v0..v5,
     // SV_Position last, nothing after it) and the same discard (t11's alpha against max(v2.w, cb2[4].x)), read from its dump: its flatPs,
     // a skin pair, as the hair's ED91. Motion-only (flatSource false), as the hair and the suit: never a scene source.
-    {0xDB14AF2F2F33D220ull, "vs_DB14AF2F2F33D220", {0x7AA0441EE0E88667ull, 0, 0, 0}, false, 0x04E1EB5F97868490ull, true, true, 0, false},
+    {0xDB14AF2F2F33D220ull, "vs_DB14AF2F2F33D220", {0x98B178C1002F5CBCull, 0, 0, 0}, false, 0x04E1EB5F97868490ull, true, true, 0, false},
 };
 constexpr int kFamilyCount = static_cast<int>(sizeof(kFamilies) / sizeof(kFamilies[0]));
 // F2: the measured skinned pairs (the NPC's shading pairs, 2026-10-08 F10/F11, and the ones below): the pixel shader exports the vertex shader's E to
@@ -135,12 +135,12 @@ constexpr SkinPair kSkinPairs[] = {
     {0x9431170286419DBAull, 0x249A9F129BD0A4E9ull},
     {0xB959D660CFF69FDFull, 0x634A942BBE49F2BDull},
     {0x67AE6A496923EFE7ull, 0xA63F538442BEB4F0ull},
-    {0x2046C2F60892FFB1ull, 0x1AE6AB9A94C0456Eull},
+    {0x2046C2F60892FFB1ull, 0x4757660E153ACDE9ull},
     // 2026-11-29: the hair's flat pixel shader. Off the list, it was every flat flight's one "no-history pair" (6-11k binds per 30 s on foot):
     // hair had no previous pose, the upscaler had no motion for it, and its edges flickered. Checked by skin_clone_test --corpus (K9).
     {0x2046C2F60892FFB1ull, 0x159BB11A8C0FBC9Bull},
     {0xBE0937494FCBFB31ull, 0x6F6C07795D7C8ACCull},
-    {0xDB14AF2F2F33D220ull, 0x7AA0441EE0E88667ull},
+    {0xDB14AF2F2F33D220ull, 0x98B178C1002F5CBCull},
     // 2026-12-05: the eyes' flat pixel shader (the family's flatPs). Checked by skin_clone_test --corpus (K9).
     {0xDB14AF2F2F33D220ull, 0x04E1EB5F97868490ull},
 };
@@ -153,7 +153,7 @@ constexpr bool skinPair(uint64_t vs, uint64_t ps) noexcept {
 // CORRECTION, 2026-09-28: every PS below is EDVR's generated substitution,
 // not a native game shader. Re-running engineVelocityPatchPs on the captured
 // originals reproduces these exact creation-byte hashes:
-//   598174B6C0A54038 -> BCF75CEA37060EAE
+//   51EE1F922FD220B0 -> BCF75CEA37060EAE
 //   D058BF44A4CAFD22 -> 27FAD72AF3E0A191
 //   2CB80C50F6800E89 -> 54A18153C0018AF1
 //   BE4D858CA791CEC9 -> C2CF2B4AFEF9C352
@@ -166,7 +166,7 @@ struct SelfMarking {
     uint64_t vs, ps;
 };
 constexpr SelfMarking kSelfMarking[] = {
-    {0x6879A569958A0AB7ull, 0xBCF75CEA37060EAEull},
+    {0x6879A569958A0AB7ull, 0xD04BB7D212805D01ull},
     {0xE2DA11C67C3A1DE1ull, 0x27FAD72AF3E0A191ull},
     // The 15:46 session's marker-bearing draws: these are also EDVR's
     // generated shaders, as the exact lineage above proves.

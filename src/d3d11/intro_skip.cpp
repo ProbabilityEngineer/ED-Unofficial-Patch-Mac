@@ -241,7 +241,7 @@ void sayArmed() {
 
 void introSkipConfigure(Config& cfg) {
     const IntroVideoMode mode =
-        introVideoParseFor(cfg.getString("visual.intro_video", "screen"), runtimeFlatProfile());
+        introVideoParseFor(cfg.getString("visual.intro_video", "stock"), runtimeFlatProfile());
     const bool was = g_armed.load(std::memory_order_relaxed);
     if (mode.skip != was) {
         if (mode.skip) {

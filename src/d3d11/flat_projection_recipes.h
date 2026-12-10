@@ -38,18 +38,18 @@ inline FlatProjectionRecipes flatProjectionDrawRecipes(uint64_t vs, uint64_t ps)
         result.requests[0].patches[1] = {L::InverseUvRay,kFlatDeferredInverseFirstRow*16,{}}; break;
     case 0xF8FA801F2CB1E27Cull: result.add(S::Vertex,2,L::InverseClip,11); break;
     case 0x5453D19B6D362364ull:
-        if (ps == 0xF321711CF47EB970ull) result.add(S::Vertex,2,L::ForwardColumns,6); break;
+        if (ps == 0x93834CF07473437Cull) result.add(S::Vertex,2,L::ForwardColumns,6); break;
     case 0xA2C2D5510BF1926Dull:
         if (ps == 0x3AD8AABF289A1D8Eull) result.add(S::Vertex,2,L::ForwardColumns,7); break;
     case 0x9B34C331902DC1EDull:
-        if (ps == 0x3B3433E4FEBBC37Bull) result.add(S::Vertex,2,L::ForwardColumns,8); break;
+        if (ps == 0x1DDF92CA04191F82ull) result.add(S::Vertex,2,L::ForwardColumns,8); break;
     default: break;
     }
     // Additional exact companions observed in the Epic f1ea02fe flight.
     // The VS bytecode confirms both the starting row and multiplication
     // convention; no VS-only fallback admits an unobserved material.
     if (result.count == 0) switch (vs) {
-    // b1[270..273]: scalar-weighted rows accumulated into clip position.
+    // b1[269..272]: scalar-weighted rows accumulated into clip position.
     case 0x1393C4A69E90B3F7ull: if (ps == 0x0082491602416C98ull) result.add(S::Vertex,1,L::ForwardColumns,269); break;
     case 0x2778CA603B194DB9ull: if (ps == 0xD6EF0CB9E2044EFFull) result.add(S::Vertex,1,L::ForwardColumns,269); break;
     case 0xB959D660CFF69FDFull: if (ps == 0x634A942BBE49F2BDull) result.add(S::Vertex,1,L::ForwardColumns,269); break;
@@ -83,7 +83,7 @@ inline FlatProjectionRecipes flatProjectionDrawRecipes(uint64_t vs, uint64_t ps)
     // 98..101 (the stock VS: o5 at 118..121; both declare CB0[12]), and the view-space TEXCOORD6 from cb0[9..11]. The PS reads
     // TEXCOORD0 and TEXCOORD6 only: no SV_Position, no depth, no clip row (its CB1 reads are the shadow cascades, 298..326). The
     // companion is exact: log 135211 draws this VS 127 times, each with this PS, and this PS with no other VS.
-    case 0x1989E6D3B405FDE0ull: if (ps == 0xEAB8A1C95A13FFBEull) result.add(S::Vertex,0,L::ForwardDp4,4); break;
+    case 0x85CA0AD783DA26B9ull: if (ps == 0x4BFF67D4B566EE0Cull) result.add(S::Vertex,0,L::ForwardDp4,4); break;
     case 0x0357BBB2DEE43C1Full: if (ps == 0x81812EF97FB4A361ull) result.add(S::Vertex,2,L::ForwardDp4,10); break;
     case 0x8289669D93A18C1Dull: if (ps == 0xC6E6E419DA9F6FADull) result.add(S::Vertex,2,L::ForwardDp4,10); break;
     case 0x963B52C73B4143ACull: if (ps == 0x50364C9D994141D5ull) result.add(S::Vertex,2,L::ForwardDp4,10); break;
@@ -91,8 +91,8 @@ inline FlatProjectionRecipes flatProjectionDrawRecipes(uint64_t vs, uint64_t ps)
     case 0xDF3503CD07F9B10Cull:
         if (ps == 0x8C08EB252B0F6095ull || ps == 0x76BF170A625F18E3ull ||
             ps == 0x02CC981DF36257C3ull) result.add(S::Vertex,2,L::ForwardColumns,6); break;
-    case 0xB932058F26B76691ull: if (ps == 0x65861AC394D51526ull) result.add(S::Vertex,2,L::ForwardColumns,6); break;
-    case 0x9611A454527F7FEBull: if (ps == 0x1E1C49DC51C0E509ull) result.add(S::Vertex,2,L::ForwardColumns,7); break;
+    case 0xB932058F26B76691ull: if (ps == 0xC35DCD932351F64Full) result.add(S::Vertex,2,L::ForwardColumns,6); break;
+    case 0x9611A454527F7FEBull: if (ps == 0x17CAE5374E4920D6ull) result.add(S::Vertex,2,L::ForwardColumns,7); break;
     default: break;
     }
     // Epic ce715126, 2026-09-24: exact companions in the scene draw audit.
@@ -100,7 +100,7 @@ inline FlatProjectionRecipes flatProjectionDrawRecipes(uint64_t vs, uint64_t ps)
     // view-space varyings. A PS screen/depth lookup alone is not an inverse
     // projection: none of these PS blobs consumes a patchable inverse matrix.
     if (result.count == 0) switch (vs) {
-    // CB1 rows 270..273 are scalar-weighted clip columns, including the
+    // CB1 rows 269..272 are scalar-weighted clip columns, including the
     // depth-only draw with no PS. Local/object transforms before these rows
     // do not require equality with the scene camera.
     case 0x89DD0A0BC175604Aull: if (ps == 0) result.add(S::Vertex,1,L::ForwardColumns,269); break;
@@ -113,8 +113,8 @@ inline FlatProjectionRecipes flatProjectionDrawRecipes(uint64_t vs, uint64_t ps)
     case 0xF9434D535D23F270ull: if (ps == 0x3BC6B5B66B852BB5ull) result.add(S::Vertex,1,L::ForwardColumns,269); break;
     case 0x655BAD446020636Cull: if (ps == 0x785E3419173BCDBDull) result.add(S::Vertex,1,L::ForwardColumns,269); break;
     // Earlier 0150638a pair: Epic F10 now includes the exact CAB... PS.
-    // Its CB1[277..279] terms rotate directions; SV_Position remains the
-    // VS CB1[270..273] column sum, with no PS inverse projection.
+    // Its CB1[276..278] terms rotate directions; SV_Position remains the
+    // VS CB1[269..272] column sum, with no PS inverse projection.
     case 0xB38FE3C0DB06E947ull: if (ps == 0x7AB21760DAE294ABull) result.add(S::Vertex,1,L::ForwardColumns,269); break;
     // This VS selects between CB1[41..44] and CB1[45..48] before o5
     // (SV_Position); jitter both possible clip matrices atomically.
@@ -131,7 +131,7 @@ inline FlatProjectionRecipes flatProjectionDrawRecipes(uint64_t vs, uint64_t ps)
             ps == 0x9FA2623BAFB4585Full) result.add(S::Vertex,0,L::ForwardDp4,4); break;
     case 0x41E245D488BFE83Eull: if (ps == 0x6EF82262EB12A037ull) result.add(S::Vertex,0,L::ForwardDp4,4); break;
     case 0x2943865EDBA6E60Dull: if (ps == 0xD3DFF7ED9AD76FB3ull) result.add(S::Vertex,0,L::ForwardDp4,4); break;
-    case 0xB83C108DD3EECC4Bull: if (ps == 0xEEAAC839A9F09448ull) result.add(S::Vertex,0,L::ForwardDp4,4); break;
+    case 0xB83C108DD3EECC4Bull: if (ps == 0x8E88218C7D01FB3Aull) result.add(S::Vertex,0,L::ForwardDp4,4); break;
     case 0x4A82105E63EEBC33ull: if (ps == 0xDD371C57C9093BB8ull) result.add(S::Vertex,0,L::ForwardDp4,4); break;
     case 0xC0A4BB02264120C5ull: if (ps == 0xEC45FFADDCCA40E1ull) result.add(S::Vertex,0,L::ForwardDp4,4); break;
     case 0x8B44D9063A1E8A39ull: if (ps == 0xB71DF948F4B82D89ull) result.add(S::Vertex,0,L::ForwardDp4,4); break;
@@ -144,7 +144,7 @@ inline FlatProjectionRecipes flatProjectionDrawRecipes(uint64_t vs, uint64_t ps)
     // Billboard VS reads CB0 only at instructions 5-7 for anchor xyw.
     // Its subsequent divide and depth occlusion samples must see the same
     // jittered camera anchor; the final screen quad is intentionally nonlinear.
-    case 0xB75A6FF2CA9FA5D6ull: if (ps == 0xCFABD28247E7DA9Eull) result.add(S::Vertex,0,L::ForwardDp4,4); break;
+    case 0xDBF16A9F9B1E37C7ull: if (ps == 0xCFABD28247E7DA9Eull) result.add(S::Vertex,0,L::ForwardDp4,4); break;
     // The direct depthless effect emits o2 = sum(coord * CB2[8..10])
     // + CB2[11], the same column convention at a different offset.
     // EC998602 (Epic 20260927_132414, EDHM chain) is the same radar
@@ -158,9 +158,9 @@ inline FlatProjectionRecipes flatProjectionDrawRecipes(uint64_t vs, uint64_t ps)
     default: break;
     }
     // Epic 6e9bde74 F10 capture. The first 18 VS blobs below form SV_Position from a
-    // scalar-weighted sum of CB1[270..273]. Their exact PS companions do not
+    // scalar-weighted sum of CB1[269..272]. Their exact PS companions do not
     // read those projection rows or a patchable inverse projection. Several
-    // read CB1[277..279] for view direction; those rows are not clip matrices.
+    // read CB1[276..278] for view direction; those rows are not clip matrices.
     if (result.count == 0) switch (vs) {
     case 0xA084ED9D2DBAC4CEull: if (ps == 0xB40B0462256E31C2ull) result.add(S::Vertex,1,L::ForwardColumns,269); break;
     case 0x432C0E037063CB72ull: if (ps == 0x4EBA794D13603735ull) result.add(S::Vertex,1,L::ForwardColumns,269); break;
@@ -174,7 +174,7 @@ inline FlatProjectionRecipes flatProjectionDrawRecipes(uint64_t vs, uint64_t ps)
     case 0x2046C2F60892FFB1ull: if (ps == 0x159BB11A8C0FBC9Bull) result.add(S::Vertex,1,L::ForwardColumns,269); break;
     case 0xF5096E66B0E96BB4ull: if (ps == 0x5A87AD6A0E752E0Aull) result.add(S::Vertex,1,L::ForwardColumns,269); break;
     case 0x212A6C03B44A14F0ull:
-        if (ps == 0x1B17001A2C27BEBFull || ps == 0x9A664735737E2667ull) result.add(S::Vertex,1,L::ForwardColumns,269); break;
+        if (ps == 0x1B17001A2C27BEBFull || ps == 0x8C6E6AD86810F715ull) result.add(S::Vertex,1,L::ForwardColumns,269); break;
     case 0x546345D9FD8EFEC5ull: if (ps == 0x5DFD210DE37D3310ull) result.add(S::Vertex,1,L::ForwardColumns,269); break;
     case 0xD18F501A6F2A6CF1ull: if (ps == 0x92FF8499ED345759ull) result.add(S::Vertex,1,L::ForwardColumns,269); break;
     case 0x89C7E90B3DD97430ull: if (ps == 0xBCDC9661DBA23078ull) result.add(S::Vertex,1,L::ForwardColumns,269); break;
@@ -190,7 +190,7 @@ inline FlatProjectionRecipes flatProjectionDrawRecipes(uint64_t vs, uint64_t ps)
     }
     // Epic 5c78c34d menu capture: complete VS/PS creation blobs. Each PS
     // companion was checked for an additional projection consumer. The
-    // clustered material reads CB1[277..279] only for orientation, the
+    // clustered material reads CB1[276..278] only for orientation, the
     // deferred lighting PS reconstructs from interpolated rays and depth,
     // the depth/alpha PS samples UV, and the reflective material reads
     // CB1[287..289] only for cube-map direction.
@@ -202,11 +202,11 @@ inline FlatProjectionRecipes flatProjectionDrawRecipes(uint64_t vs, uint64_t ps)
     default: break;
     }
     // Epic 85bf7652 automatic capture: the decal VS writes the same
-    // CB1[270..273] column sum to SV_Position and the clip-XYW varying
+    // CB1[269..272] column sum to SV_Position and the clip-XYW varying
     // used by its PS to sample depth. The PS reconstructs from interpolated
     // world position and view-axis CB1[278], not an inverse projection.
     // The skinned material VS instead writes four CB0[4..7] dot products;
-    // its PS consumes only material UVs and orientation CB1[277..279].
+    // its PS consumes only material UVs and orientation CB1[276..278].
     if (result.count == 0) switch (vs) {
     case 0x1A31088E387124E7ull: if (ps == 0xCCEFE0DF627878D7ull) result.add(S::Vertex,1,L::ForwardColumns,269); break;
     case 0x73947D5C6720B7D4ull: if (ps == 0xD18C4A0170526CEDull) result.add(S::Vertex,0,L::ForwardDp4,4); break;
@@ -219,7 +219,7 @@ inline FlatProjectionRecipes flatProjectionDrawRecipes(uint64_t vs, uint64_t ps)
     if (result.count == 0 && vs == 0x2D8263CC54D55398ull && ps == 0x89B662E266E5D73Eull)
         result.add(S::Vertex,0,L::ForwardDp4,4);
     // Epic 22fe85d2: three scene VS variants transform local CB0[9..11]
-    // position through CB1[270..273] into SV_Position. The fourth VS
+    // position through CB1[269..272] into SV_Position. The fourth VS
     // instead dots CB0[4..7]. Their PS companions use screen XY only for
     // pixel-grid noise; lighting-direction matrices remain unchanged.
     // A52E's inverse CB2[11..14] ray is identical to F8FA's instructions 0..4;
@@ -290,7 +290,7 @@ inline FlatProjectionRecipes flatProjectionDrawRecipes(uint64_t vs, uint64_t ps)
     // multi-row-temp; the bars: vs unclassified, slice-not-clean), so the draws carried no rows and the adapter would have left every
     // one in the scene as no-camera-rows. Vetted from the shader dumps (edvr_logs\shaders\ps_DBF1725726018F52.dxbc and
     // ps_869FFF43E875906E.dxbc, read with tools\dxbc_disasm.py): the vertex shaders are the same bytecode (the same hash) as the
-    // pairs reciped on the same lines, so the projection rows are the ones already established (cb1 270..273 for the dust, cb0
+    // pairs reciped on the same lines, so the projection rows are the ones already established (cb1 269..272 for the dust, cb0
     // 4..7 for the bars). PS 869FFF43 is `o0.xyz = v0.xyz * cb1[90].y; o0.w = v0.w`: colour only. PS DBF17257 reads the cb2
     // material rows, t0 and t1 at varying coordinates, and cb1[61].z and cb1[90].y only -- no SV_Position input, never cb1
     // 270..273, no depth output; its multi-row-temp is the material blend of the cb2 rows, as for the other reviewed
@@ -298,10 +298,10 @@ inline FlatProjectionRecipes flatProjectionDrawRecipes(uint64_t vs, uint64_t ps)
     // 2026-11-03: the supercruise orbit lines (vs C7FA0C0F with ps 6EEF165A) join them for the same reason. The generic classifier
     // refused the pair (vs not-forward, ps consumer vpos-consumer div-origin), so the draw had no camera rows. Vetted from the vertex
     // bytecode (tools\orbital_width_test\fixtures\vs_922068CF3AB866A7.dxbc) and the pixel dump (ps_6EEF165A350DA30F.dxbc, both read
-    // with tools\dxbc_disasm.py): the vertex shader (vs_5_0, one cb, CB1[332]) subtracts cb1[274] from the world position and projects
-    // it by the forward columns cb1[270..273] into r2; o2.zw = r2.zw and o2.xy = r2.xy + offset * r2.w, where the offset is a
-    // screen-space direction (steered by the view rotation rows cb1[277..279]) times the instance's half-width v1.w times 2 times
-    // cb1[331].zw (1/W, 1/H of the target). That offset does not read the jitter, so a jitter carried in rows 270..273 reaches o2
+    // with tools\dxbc_disasm.py): the vertex shader (vs_5_0, one cb, CB1[333]) subtracts cb1[275] from the world position and projects
+    // it by the forward columns cb1[269..272] into r2; o2.zw = r2.zw and o2.xy = r2.xy + offset * r2.w, where the offset is a
+    // screen-space direction (steered by the view rotation rows cb1[276..278]) times the instance's half-width v1.w times 2 times
+    // cb1[332].zw (1/W, 1/H of the target). That offset does not read the jitter, so a jitter carried in rows 269..272 reaches o2
     // unchanged. The pixel shader reads SV_Position.w only (`div r0.x, v1.x, v2.w`, the signed edge distance's perspective divide),
     // never its x or y or the target size, plus cb1[61].z, cb1[90].y, cb2[0..1] and t0 at fixed texels: colour only, no depth
     // output, so a layer of another size takes it as VR's does.
@@ -320,7 +320,7 @@ inline FlatProjectionRecipes flatProjectionDrawRecipes(uint64_t vs, uint64_t ps)
     case 0xC57D51F9B5CAC21Full: if (ps == 0) result.add(S::Vertex,1,L::ForwardColumns,269); break;
     // F167 consumes only material varyings and static lighting/orientation
     // rows; it has no SV_Position, phased forward rows or inverse camera.
-    // The same audited vertex suffix remains B1[270..273] forward columns.
+    // The same audited vertex suffix remains B1[269..272] forward columns.
     case 0xE409CC47AB266661ull: if (ps == 0x88D0953403630544ull || ps == 0x812B39C4590E5C01ull) result.add(S::Vertex,1,L::ForwardColumns,269); break;
     default: break;
     }
@@ -336,13 +336,13 @@ inline FlatProjectionRecipes flatProjectionDrawRecipes(uint64_t vs, uint64_t ps)
     case 0xD25C297596B6A0D6ull: if (ps == 0x33758387B70944A1ull) result.add(S::Vertex,0,L::ForwardDp4,4); break;
     case 0xA89938EF767C26BEull:
         if (ps == 0xA67821C901672FE2ull || ps == 0x61A9C0A713B726A2ull ||
-            ps == 0x818212B5F404C002ull) result.add(S::Vertex,1,L::ForwardColumns,269); break;
+            ps == 0x56DFF5FD25277EA9ull) result.add(S::Vertex,1,L::ForwardColumns,269); break;
     default: break;
     }
     // Epic 20260925_173622/193443 main-menu hangar under the EDHM chain
     // (d3d11_edhm.dll): mod-patched PS variants of already-mapped VS
     // families. Bytecode review (build/flat-audit-menu): each new PS is
-    // colour-only -- CB1[277..279] orientation dp3s, texcoord UVs, or integer
+    // colour-only -- CB1[276..278] orientation dp3s, texcoord UVs, or integer
     // pixel-grid reads; none consumes a projection matrix or derives a depth
     // UV from a clip varying. BE02's PS rebuilds position from a view-space
     // varying formed from CB2[2..4], not the patched CB2[10..13]. The EDHM
@@ -363,8 +363,8 @@ inline FlatProjectionRecipes flatProjectionDrawRecipes(uint64_t vs, uint64_t ps)
     // projective divides are LIGHT-space gobo projections (cb1[165..172]),
     // not camera rows.
     if (result.count == 0) switch (vs) {
-    case 0x546345D9FD8EFEC5ull: if (ps == 0xAFED1D4B087E18A9ull) result.add(S::Vertex,1,L::ForwardColumns,269); break;
-    case 0x4F5EDD992B016C8Dull: if (ps == 0x3B0B38CD96F53BC1ull) result.add(S::Vertex,1,L::ForwardColumns,269); break;
+    case 0x546345D9FD8EFEC5ull: if (ps == 0x5D76F1D90E099318ull) result.add(S::Vertex,1,L::ForwardColumns,269); break;
+    case 0x4F5EDD992B016C8Dull: if (ps == 0xA51D9F0C69EEEBCFull) result.add(S::Vertex,1,L::ForwardColumns,269); break;
     case 0x24DE25E496342EB8ull: if (ps == 0x3D8442D2FC1DCADDull) result.add(S::Vertex,2,L::ForwardDp4,10); break;
     case 0x0357BBB2DEE43C1Full: if (ps == 0x70E6FCA6CF692D2Aull) result.add(S::Vertex,2,L::ForwardDp4,10); break;
     default: break;
@@ -375,8 +375,8 @@ inline FlatProjectionRecipes flatProjectionDrawRecipes(uint64_t vs, uint64_t ps)
     // new PS is colour-only against its vetted companion -- identical cb row
     // profiles (lighting rows 227..262, orientation 277..279, direction
     // 297..299; never the clip rows), no depth output, no new textures, and
-    // EDHM's t120 reads are literal config/colour indices only. 7AA0/057F/
-    // 1AE6/9887 are stock tier variants whose single svPos use is the
+    // EDHM's t120 reads are literal config/colour indices only. 98B1/BDA2/
+    // 4757/3653 are stock tier variants whose single svPos use is the
     // companion's own integer tile divide; A857/A8A8 round svPos to the pixel
     // grid; 62FB is EDHM's HUD recolor tree over the 14-instruction stock
     // glare, sampling t0 at unchanged UV. 7F89 is the EDHM-patched E904 glare
@@ -384,10 +384,10 @@ inline FlatProjectionRecipes flatProjectionDrawRecipes(uint64_t vs, uint64_t ps)
     // SV_Position remains the cb0[4..7] dp4 idiom (cb0[9..11] only orients
     // the billboard in view space, a local transform, not a clip consumer).
     if (result.count == 0) switch (vs) {
-    case 0xDB14AF2F2F33D220ull: if (ps == 0x7AA0441EE0E88667ull) result.add(S::Vertex,1,L::ForwardColumns,269); break;
-    case 0xF5096E66B0E96BB4ull: if (ps == 0x057F8E2778A5AAEDull) result.add(S::Vertex,1,L::ForwardColumns,269); break;
-    case 0x2046C2F60892FFB1ull: if (ps == 0x1AE6AB9A94C0456Eull) result.add(S::Vertex,1,L::ForwardColumns,269); break;
-    case 0x4F35E78BB85BEEF8ull: if (ps == 0x988711D4745DC5C7ull) result.add(S::Vertex,1,L::ForwardColumns,269); break;
+    case 0xDB14AF2F2F33D220ull: if (ps == 0x98B178C1002F5CBCull) result.add(S::Vertex,1,L::ForwardColumns,269); break;
+    case 0xF5096E66B0E96BB4ull: if (ps == 0xBDA252C98F57C13Cull) result.add(S::Vertex,1,L::ForwardColumns,269); break;
+    case 0x2046C2F60892FFB1ull: if (ps == 0x4757660E153ACDE9ull) result.add(S::Vertex,1,L::ForwardColumns,269); break;
+    case 0x4F35E78BB85BEEF8ull: if (ps == 0x36534E1FE44A2373ull) result.add(S::Vertex,1,L::ForwardColumns,269); break;
     case 0x8F0406C30FE7F2DCull:
         if (ps == 0xA8570CC2875ECC7Cull || ps == 0xA8A8C196617726EAull) result.add(S::Vertex,1,L::ForwardColumns,269); break;
     case 0x7F894EB5B6BA82A1ull: if (ps == 0x095030F27D2C362Aull) result.add(S::Vertex,0,L::ForwardDp4,4); break;
