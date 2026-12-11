@@ -1,8 +1,8 @@
 # ED Unofficial Patch for Mac — working rules
 
-This is the repository's agent instruction file. `CLAUDE.md` imports it; do
-not duplicate instructions there. It is written for Claude Code working with
-the owner, a single developer, on a Mac.
+This is the repository's agent instruction file (`CLAUDE.md` imports it for
+Claude Code; do not duplicate instructions there). It is written for coding
+agents working with the owner, a single developer, on a Mac.
 
 ED Unofficial Patch for Mac is a flat-only macOS/CrossOver port of
 [ED Unofficial Patch](https://github.com/characterecho-sean/ed-unofficial-patch)
@@ -95,9 +95,15 @@ silently fixing them; no unrelated refactoring.
   again. The version (`git describe`) is baked in at compile time, so a
   build from uncommitted code is named `-dirty` and must not be flown; do
   not build dirty to check compilation and then build again clean.
-- `build.bat` (full build, tests, receipts) needs Windows and is not part of
-  routine work; say when a C++ test could not be run here. Never bypass or
-  forge build gates or receipts.
+- `build.bat` (full build, GPU tests, receipts) needs Windows and is not part
+  of routine work; say when a C++ test could not be run here. Pure-CPU C++
+  test rigs can be built and run locally under Wine with
+  `python3 tools/linux_toolchain.py run-rig <rig>`. Never bypass or forge
+  build gates or receipts.
+- Runtime HLSL: Elite build 337337 removed `d3dcompiler_47.dll`, so CrossOver
+  compiles runtime HLSL through Wine's `vkd3d-shader`. Validate shader edits
+  with `fxc.exe` under both `WINEDLLOVERRIDES=d3dcompiler_47=n` and
+  `d3dcompiler_47=b`.
 - DXMT: build in `~/git/forks/dxmt` (`build/<name>-x64` with `toolchains/wine`,
   `build/<name>-arm64ec` with the Wine build installed in `~/Library/Developer/Toolchains/wine-prefix`).
 - Run a tool's own `--self-test` when changing it. `edup_log.py --self-test`
@@ -108,9 +114,11 @@ silently fixing them; no unrelated refactoring.
 ## Git
 
 - Branch per piece of work; merge to `main` with `--no-ff` when approved.
+- Check `git status -sb` before committing or merging; use a `git worktree` if
+  another agent is active in the same checkout.
 - Never a bare `git stash`/`pop` (the stack is shared across worktrees).
-- Commits end with `Co-Authored-By: Claude <model> <noreply@anthropic.com>`
-  as the session's attribution says.
+- Commits end with the active agent's `Co-Authored-By` trailer, as the
+  session's attribution says.
 - **Versions:** builds are named by `git describe --exclude 'feature/*'`. The
   base tag is `v0.22.3-mfx` (upstream 0.22.0 plus its 0.22.1-0.22.3 fixes);
   releases are `macos-vX.Y.Z`, starting at `macos-v0.23.0`.
