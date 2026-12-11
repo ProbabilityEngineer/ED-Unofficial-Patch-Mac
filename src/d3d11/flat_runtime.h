@@ -275,4 +275,6 @@ struct FlatRuntimeDrawScope {
 };
 // Galaxy Map (6), System Map (7), or Orrery (8) open this frame (Status.json GuiFocus when seated, or map canvas draw on foot).
 bool flatRuntimeMapOpen();
+// Returns 6 (Galaxy Map), 7 (System Map), 8 (Orrery) when open this frame, or 0 when no map is open.
+uint32_t flatRuntimeMapFocus();
 } // namespace edvr

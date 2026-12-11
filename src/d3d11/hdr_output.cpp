@@ -102,6 +102,8 @@ struct State {
     // and what hdrrules::resolveNits made of them once the display was asked.
     float cfgScene = 0.0f, cfgMap = 0.0f, cfgUi = 0.0f, cfgPeak = 0.0f, cfgMapPeak = 0.0f;
     bool srgbDecode = true;      // advanced.hdr_gamma: srgb (default) | 2.2
+    int systemMapGamma = 1;      // advanced.hdr_system_map_gamma: 0=2.2, 1=srgb (default), 2=2.0, 3=1.8
+    int galaxyMapGamma = 0;      // advanced.hdr_galaxy_map_gamma: 0=2.2 (default), 1=srgb
     bool huePreserve = true;     // advanced.hdr_highlights: hue (default since 2026-11-16) | channel
     bool knee = true;            // advanced.hdr_rolloff: knee (default since 2026-11-29) | renodx | display
     bool displayMap = false;
@@ -193,6 +195,7 @@ struct State {
     // (2026-11-29): the peak follows the panel's potential headroom (hdrrules::applyAutoNits), of the display the window is on.
     bool autoScene = false, autoMap = true, autoUi = false, autoPeak = false, autoMapPeak = true;
     bool inMap = false;   // Status.json GuiFocus 6/7/8 (Galaxy/System/Orrery): maps use advanced.hdr_map_nits (auto = macOS SDR white)
+    uint32_t mapFocus = 0;   // 6 = Galaxy Map, 7 = System Map, 8 = Orrery, 0 = none (selects per-map gamma override)
     int edrScreenNoted = 0;
     // A new EDR reading takes effect once it has held for kEdrSettleMs (2026-11-29): while macOS ramps the brightness it reports passing
     // values (the F8 peak row flashed "1400 (... in use)" as the auto white jumped and the 1.25 x floor with it).
@@ -603,20 +606,48 @@ NitsMacros nitsMacros() {
     return m;
 }
 
+int activeGammaMode() {
+    if (g.mapFocus == 6u) return g.galaxyMapGamma;
+    if (g.mapFocus == 7u || g.mapFocus == 8u) return g.systemMapGamma;
+    return g.srgbDecode ? 1 : 0;
+}
+
+const char* gammaModeName(int mode) {
+    switch (mode) {
+        case 1: return "srgb";
+        case 2: return "2.0";
+        case 3: return "1.8";
+        default: return "2.2";
+    }
+}
+
 // edvrNits.w: 1 + 2 x hue-preserving highlights + 4 x the game's grading + 8 x the knee roll-off + 16 x the late release + 32 x scene
 // light, no curve + 64 x scene light log + 128 x auto fitted + 256 x highlight roll-off mode (bits 8..10: 0 off, 1 agx, 2 pbr,
-// 3 aces2, 4 luma) + 2048 x sRGB output decode (hdr_output_shaders.h; 0 would mean "as compiled").
+// 3 aces2, 4 luma) + 2048 x gamma mode (bits 11..12: 0=2.2, 1=sRGB, 2=2.0, 3=1.8) (hdr_output_shaders.h; 0 would mean "as compiled").
 float liveFlags() {
     const bool autoFitted = g.release == 3 && g.autoRel.fitted;
     return 1.0f + (g.huePreserve ? 2.0f : 0.0f) + (g.grading ? 4.0f : 0.0f) + (g.knee ? 8.0f : 0.0f) +
            (g.release == 1 || (g.release == 3 && !autoFitted) ? 16.0f : 0.0f) + (g.release == 2 ? 32.0f : 0.0f) + (autoFitted ? 128.0f : 0.0f) +
-           (g.scene.on && g.scene.uav ? 64.0f : 0.0f) + (g.srgbDecode ? 2048.0f : 0.0f);
+           (g.scene.on && g.scene.uav ? 64.0f : 0.0f) + static_cast<float>(activeGammaMode() * 2048);
 }
 
 bool srgbDecodeOf(const Config& cfg, std::string* rawOut = nullptr) {
     const std::string v = cfg.getString("advanced.hdr_gamma", "srgb");
     if (rawOut) *rawOut = v;
     return _stricmp(v.c_str(), "2.2") != 0;
+}
+
+int systemMapGammaOf(const Config& cfg) {
+    const std::string v = cfg.getString("advanced.hdr_system_map_gamma", "srgb");
+    if (_stricmp(v.c_str(), "2.2") == 0) return 0;
+    if (_stricmp(v.c_str(), "2.0") == 0) return 2;
+    if (_stricmp(v.c_str(), "1.8") == 0) return 3;
+    return 1;   // srgb (default)
+}
+
+int galaxyMapGammaOf(const Config& cfg) {
+    const std::string v = cfg.getString("advanced.hdr_galaxy_map_gamma", "2.2");
+    return _stricmp(v.c_str(), "srgb") == 0 ? 1 : 0;   // 2.2 (default)
 }
 
 // The scene-light buffer, made the first time advanced.hdr_scene_log is on. False (said once) when D3D refuses it.
@@ -1291,6 +1322,8 @@ void refreshSettings(ID3D11DeviceContext* context) {
     const bool displayMap = rolloffDisplay(cfg) && !g.displayMapRefused;
     const int release = releaseOf(cfg);
     const bool srgbDecode = srgbDecodeOf(cfg);
+    const int systemMapGamma = systemMapGammaOf(cfg);
+    const int galaxyMapGamma = galaxyMapGammaOf(cfg);
     const float hudPeak = hudPeakOf(cfg);
     if (hudPeak != g.hudPeak) {
         g.hudPeak = hudPeak;
@@ -1303,10 +1336,12 @@ void refreshSettings(ID3D11DeviceContext* context) {
     if (autoScene == g.autoScene && autoMap == g.autoMap && autoUi == g.autoUi && scene == g.cfgScene && mapScene == g.cfgMap &&
         ui == g.cfgUi && peak == g.cfgPeak && mapPeak == g.cfgMapPeak && hue == g.huePreserve && grading == g.grading &&
         knee == g.knee && displayMap == g.displayMap && release == g.release && uiFollows == g.uiFollowsScene &&
-        srgbDecode == g.srgbDecode)
+        srgbDecode == g.srgbDecode && systemMapGamma == g.systemMapGamma && galaxyMapGamma == g.galaxyMapGamma)
         return;
     g.release = release;
     g.srgbDecode = srgbDecode;
+    g.systemMapGamma = systemMapGamma;
+    g.galaxyMapGamma = galaxyMapGamma;
     g.uiFollowsScene = uiFollows;
     g.displayMap = displayMap;
     g.autoPeak = peak <= 0.0f;
@@ -1345,17 +1380,18 @@ void refreshSettings(ID3D11DeviceContext* context) {
                     : knee   ? "from a knee at 75% of the peak"
                              : "on RenoDX's shoulder from mid grey",
                     hue ? "AgX (preserving hue)" : "per channel",
-                    srgbDecode ? "srgb" : "2.2",
+                    gammaModeName(activeGammaMode()),
                     grading ? "applied" : "off");
 }
 
 // True when a map (Galaxy 6, System 7, Orrery 8) is open this frame — uses flatRuntimeMapOpen() in flat (which covers both
 // Status.json GuiFocus and the on-foot map canvas fallback, since journalWatchActive() is VR-only and returns false in flat).
-bool isMapGuiFocus() {
-    if (runtimeFlatProfile()) return flatRuntimeMapOpen();
+uint32_t mapGuiFocus() {
+    if (runtimeFlatProfile()) return flatRuntimeMapFocus();
     uint32_t guiFocus = 0;
-    return journalGuiFocus(&guiFocus) && (guiFocus == 6u || guiFocus == 7u || guiFocus == 8u);
+    return (journalGuiFocus(&guiFocus) && (guiFocus == 6u || guiFocus == 7u || guiFocus == 8u)) ? guiFocus : 0u;
 }
+bool isMapGuiFocus() { return mapGuiFocus() != 0u; }
 
 // The auto whites, from the EDR thread's latest reading, checked every frame. Logs a change of 1% or more, at most every 2 s, and says once
 // why auto cannot follow (no DXMT, no usable reading yet).
@@ -1435,8 +1471,11 @@ void refreshAutoWhite(ID3D11DeviceContext* context) {
 // Maps (Galaxy/System/Orrery) use advanced.hdr_map_nits (default auto = macOS SDR white) so lowering HDR scene white to 203-300
 // nits does not dim maps, while still letting the user pick a separate map brightness on F8.
 void refreshMapWhite(ID3D11DeviceContext* context) {
-    const bool inMap = isMapGuiFocus();
-    if (inMap == g.inMap) return;
+    const uint32_t focus = mapGuiFocus();
+    if (focus == g.mapFocus) return;
+    const int prevGamma = activeGammaMode();
+    g.mapFocus = focus;
+    const bool inMap = focus != 0u;
     g.inMap = inMap;
     const bool effAutoScene = inMap ? g.autoMap : g.autoScene;
     const float effCfgScene = inMap ? g.cfgMap : g.cfgScene;
@@ -1454,12 +1493,14 @@ void refreshMapWhite(ID3D11DeviceContext* context) {
     if (g.displayMap) next.peak = hdrrules::displayMapPeakNits(effCfgPeak, next.scene);
     applyAutoRelease(&next, g.edr);
     if (g.uiFollowsScene) next.ui = next.scene;
-    if (next.scene == g.nits.scene && next.ui == g.nits.ui && next.peak == g.nits.peak) return;
+    const int nextGamma = activeGammaMode();
+    if (nextGamma == prevGamma && next.scene == g.nits.scene && next.ui == g.nits.ui && next.peak == g.nits.peak) return;
     g.nits = next;
     uploadNits(context);
-    Log::get().note("hdr: map brightness: %s -> scene white %.1f%s, UI white %.1f, peak %.0f%s nits",
-                    inMap ? "map open (using HDR map white/peak)" : "map closed (restored HDR scene white/peak)",
-                    g.nits.scene, effAutoScene ? " (auto)" : "", g.nits.ui, g.nits.peak, effAutoPeak ? " (auto)" : "");
+    Log::get().note("hdr: map brightness: %s -> scene white %.1f%s, UI white %.1f, peak %.0f%s nits, gamma %s",
+                    focus == 6u ? "galaxy map open" : (focus == 7u || focus == 8u) ? "system map open" : "map closed",
+                    g.nits.scene, effAutoScene ? " (auto)" : "", g.nits.ui, g.nits.peak, effAutoPeak ? " (auto)" : "",
+                    gammaModeName(nextGamma));
 }
 
 // The display's peak luminance as DXGI reports it (DXMT: the panel's potential
@@ -2003,6 +2044,8 @@ void hdrOutputStartup() {
     g.calibMode = calibrationModeOf(cfg);
     std::string gamma;
     g.srgbDecode = srgbDecodeOf(cfg, &gamma);
+    g.systemMapGamma = systemMapGammaOf(cfg);
+    g.galaxyMapGamma = galaxyMapGammaOf(cfg);
     const std::string widen = cfg.getString("advanced.hdr_widen", "auto");
     g.widenMode = rules::parseWidenMode(widen.c_str(), &g.widenMask);
     if (g.on && g.widenMode == rules::WidenMode::List)

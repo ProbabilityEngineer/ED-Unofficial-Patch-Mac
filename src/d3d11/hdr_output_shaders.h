@@ -918,31 +918,35 @@ cbuffer edvrHdrNits : register(b13) { float4 edvrNits; };
 #define OUTDECODE_SRGB 1
 #endif
 
-float3 decodeOut(float3 e) {
+// Output decode mode in edvrNits.w bits 11..12: 0 = gamma 2.2, 1 = sRGB, 2 = gamma 2.0, 3 = gamma 1.8 (all continue at 2.2 above 1.0).
+uint gammaModeLive() {
 #ifdef EDVR_LIVE_NITS
     const uint lf = (uint)(edvrNits.w + 0.5);
-    const bool useSrgb = lf != 0u ? (lf & 2048u) != 0u : OUTDECODE_SRGB != 0;
+    return lf != 0u ? ((lf >> 11u) & 3u) : (OUTDECODE_SRGB != 0 ? 1u : 0u);
 #else
-    const bool useSrgb = OUTDECODE_SRGB != 0;
+    return OUTDECODE_SRGB != 0 ? 1u : 0u;
 #endif
-    if (useSrgb) {
+}
+
+float3 decodeOut(float3 e) {
+    const uint gm = gammaModeLive();
+    if (gm == 1u) {
         float3 srgb = (e <= 0.04045) ? e / 12.92 : pow(max((e + 0.055) / 1.055, 1e-12), 2.4);
         return (e <= 1.0) ? srgb : pow(e, DISPLAY_GAMMA);
     }
+    if (gm == 2u) return (e <= 1.0) ? pow(e, 2.0) : pow(e, DISPLAY_GAMMA);
+    if (gm == 3u) return (e <= 1.0) ? pow(e, 1.8) : pow(e, DISPLAY_GAMMA);
     return pow(e, DISPLAY_GAMMA);
 }
 
 float3 encodeOut(float3 l) {
-#ifdef EDVR_LIVE_NITS
-    const uint lf = (uint)(edvrNits.w + 0.5);
-    const bool useSrgb = lf != 0u ? (lf & 2048u) != 0u : OUTDECODE_SRGB != 0;
-#else
-    const bool useSrgb = OUTDECODE_SRGB != 0;
-#endif
-    if (useSrgb) {
+    const uint gm = gammaModeLive();
+    if (gm == 1u) {
         float3 srgb = (l <= 0.0031308) ? l * 12.92 : 1.055 * pow(max(l, 1e-12), 1.0 / 2.4) - 0.055;
         return (l <= 1.0) ? srgb : pow(l, 1.0 / DISPLAY_GAMMA);
     }
+    if (gm == 2u) return (l <= 1.0) ? pow(l, 1.0 / 2.0) : pow(l, 1.0 / DISPLAY_GAMMA);
+    if (gm == 3u) return (l <= 1.0) ? pow(l, 1.0 / 1.8) : pow(l, 1.0 / DISPLAY_GAMMA);
     return pow(l, 1.0 / DISPLAY_GAMMA);
 }
 
@@ -1000,14 +1004,18 @@ float3 decodeDisplay(float3 encoded) {
     float3 a = abs(encoded);
 #ifdef EDVR_LIVE_NITS
     const uint lf = (uint)(edvrNits.w + 0.5);
-    const bool useSrgb = lf != 0u ? (lf & 2048u) != 0u : OUTDECODE_SRGB != 0;
+    const uint gm = lf != 0u ? ((lf >> 11u) & 3u) : (OUTDECODE_SRGB != 0 ? 1u : 0u);
 #else
-    const bool useSrgb = OUTDECODE_SRGB != 0;
+    const uint gm = OUTDECODE_SRGB != 0 ? 1u : 0u;
 #endif
     float3 lin;
-    if (useSrgb) {
+    if (gm == 1u) {
         float3 srgb = (a <= 0.04045) ? a / 12.92 : pow(max((a + 0.055) / 1.055, 1e-12), 2.4);
         lin = (a <= 1.0) ? srgb : pow(a, DISPLAY_GAMMA);
+    } else if (gm == 2u) {
+        lin = (a <= 1.0) ? pow(a, 2.0) : pow(a, DISPLAY_GAMMA);
+    } else if (gm == 3u) {
+        lin = (a <= 1.0) ? pow(a, 1.8) : pow(a, DISPLAY_GAMMA);
     } else {
         lin = pow(a, DISPLAY_GAMMA);
     }

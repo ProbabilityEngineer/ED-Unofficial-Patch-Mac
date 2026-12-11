@@ -3927,6 +3927,10 @@ void flatRuntimeBeforePresent() {
     if (owner()) gpuFrameClose(state());
 }
 bool flatRuntimeMapOpen() { return flatRuntimeMapOpenFrame(); }
+uint32_t flatRuntimeMapFocus() {
+    const MapFocusWatch& w = mapFocusWatch();
+    return flatUiMapFamiliesOpen(w.frameKnown, w.frameFocus) ? w.frameFocus : 0u;
+}
 // fix.hdr's output transform (hdr_output.cpp, hdrOutputBeforePresent): a timestamp pair around its encode, which runs
 // after the frame span above has closed, so it opens its own disjoint scope like any span with none to borrow. Owner
 // thread and the runtime's own immediate context only (the timer is read back on it in gpuPoll); anything else, or
