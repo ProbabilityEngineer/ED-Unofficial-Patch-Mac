@@ -416,7 +416,14 @@ float3 applyHighlightMode(float3 preY, float3 rolledY, float peakRatio, uint fla
         } else {
             v = doKnee ? kneeRolloff(v, peakRatio) : anchoredShoulder(v, peakRatio, ANCHOR, SHOULDER_COMPRESSION);
         }
-        float3 outRgb = max(mul(kAgxOutset, v), 0.0);
+        // Blend from exact inverse outset at <= 1.0 (SDR untouched) to inset-space at peak, then pull intense
+        // over-peak sources (e.g. M/K stars) smoothly toward peak white so their luminance exceeds dimmer scatter.
+        const float vMax = max(max(v.r, v.g), v.b);
+        const float tOut = saturate((vMax - 1.0) / max(peakRatio - 1.0, 0.25));
+        float3 outRgb = lerp(max(mul(kAgxOutset, v), 0.0), v, tOut);
+        const float outMax0 = max(max(outRgb.r, outRgb.g), outRgb.b);
+        const float gWhite = 1.0 - 1.0 / (0.08 * max(prePeak - outMax0, 0.0) + 1.0);
+        outRgb = lerp(outRgb, outMax0.xxx, gWhite);
         const float outMax = max(max(outRgb.r, outRgb.g), outRgb.b);
         if (outMax > peakRatio && outMax > 0.0) outRgb *= peakRatio / outMax;
         return outRgb;
@@ -721,6 +728,81 @@ float3 anchoredShoulder(float3 color, float peak, float anchor, float strength) 
     float3 denom = mad(dist, flat_weight, shoulder_range);
     return mad(shoulder_range, dist / denom, color - dist);
 }
+)HLSL"
+R"HLSL(
+#ifdef EDVR_LIVE_NITS
+float3 mapOklabChromaRolloff(float3 rgb, float chromaScale) {
+    if (chromaScale >= 0.9999) return rgb;
+    float3 c = max(rgb, 0.0);
+    float l = 0.4122214708 * c.r + 0.5363325363 * c.g + 0.0514459929 * c.b;
+    float m = 0.2119034982 * c.r + 0.6806995451 * c.g + 0.1073969566 * c.b;
+    float s = 0.0883024619 * c.r + 0.2817188376 * c.g + 0.6299787005 * c.b;
+    float l_ = pow(max(l, 0.0), 1.0 / 3.0);
+    float m_ = pow(max(m, 0.0), 1.0 / 3.0);
+    float s_ = pow(max(s, 0.0), 1.0 / 3.0);
+    float L = 0.2104542553 * l_ + 0.7936177850 * m_ - 0.0040720468 * s_;
+    float a = (1.9779984951 * l_ - 2.4285922050 * m_ + 0.4505937099 * s_) * chromaScale;
+    float b = (0.0259040371 * l_ + 0.7827717662 * m_ - 0.8086757660 * s_) * chromaScale;
+    float l2 = L + 0.3963377774 * a + 0.2158037573 * b;
+    float m2 = L - 0.1055613458 * a - 0.0638541728 * b;
+    float s2 = L - 0.0894841775 * a - 1.2914855480 * b;
+    float l3 = l2 * l2 * l2, m3 = m2 * m2 * m2, s3 = s2 * s2 * s2;
+    float3 outRgb = float3(
+        +4.0767416621 * l3 - 3.3077115913 * m3 + 0.2309699292 * s3,
+        -1.2684380046 * l3 + 2.6097574011 * m3 - 0.3413193965 * s3,
+        -0.0041960863 * l3 - 0.7034186147 * m3 + 1.7076147010 * s3);
+    return max(outRgb, 0.0);
+}
+float3 mapApplyHighlightMode(float3 preY, float3 rolledY, float peakRatio, uint flags, bool doKnee) {
+    const uint mode = (flags >> 8u) & 7u;
+    if (mode == 0u) return rolledY;
+    const float prePeak = max(max(preY.r, preY.g), preY.b);
+    if (!(prePeak > 1.0)) return rolledY;
+    if (mode == 1u) {
+        static const float3x3 kAgxInset = float3x3(
+            0.8424790623, 0.0784336000, 0.0792237451,
+            0.0423282423, 0.8784686365, 0.0791661275,
+            0.0423756549, 0.0784336000, 0.8791429738);
+        static const float3x3 kAgxOutset = float3x3(
+             1.1968790051, -0.0980208811, -0.0990297441,
+            -0.0528968518,  1.1519031299, -0.0989611768,
+            -0.0529716355, -0.0980434501,  1.1510736726);
+        float3 v = mul(kAgxInset, max(preY, 0.0));
+        v = doKnee ? kneeRolloff(v, peakRatio) : anchoredShoulder(v, peakRatio, ANCHOR, SHOULDER_COMPRESSION);
+        const float vMax = max(max(v.r, v.g), v.b);
+        const float tOut = saturate((vMax - 1.0) / max(peakRatio - 1.0, 0.25));
+        float3 outRgb = lerp(max(mul(kAgxOutset, v), 0.0), v, tOut);
+        const float outMax0 = max(max(outRgb.r, outRgb.g), outRgb.b);
+        const float gWhite = 1.0 - 1.0 / (0.08 * max(prePeak - outMax0, 0.0) + 1.0);
+        outRgb = lerp(outRgb, outMax0.xxx, gWhite);
+        const float outMax = max(max(outRgb.r, outRgb.g), outRgb.b);
+        if (outMax > peakRatio && outMax > 0.0) outRgb *= peakRatio / outMax;
+        return outRgb;
+    }
+    const float rolledPeak = max(max(rolledY.r, rolledY.g), rolledY.b);
+    if (mode == 2u) {
+        const float g = 1.0 - 1.0 / (0.15 * max(prePeak - rolledPeak, 0.0) + 1.0);
+        return lerp(rolledY, rolledPeak.xxx, g);
+    }
+    if (mode == 3u) {
+        const float k0 = max(1.0, 0.60 * peakRatio);
+        if (!(rolledPeak > k0)) return rolledY;
+        const float t = saturate((rolledPeak - k0) / max(peakRatio - k0, 0.25));
+        float3 outRgb = mapOklabChromaRolloff(rolledY, 1.0 - 0.55 * t * t);
+        const float outMax = max(max(outRgb.r, outRgb.g), outRgb.b);
+        if (outMax > peakRatio && outMax > 0.0) outRgb *= peakRatio / outMax;
+        return outRgb;
+    }
+    if (mode == 4u) {
+        const float k0 = max(1.0, 0.75 * peakRatio);
+        if (!(rolledPeak > k0)) return rolledY;
+        const float t = saturate((rolledPeak - k0) / max(peakRatio - k0, 0.25));
+        const float Y = dot(rolledY, float3(0.2126, 0.7152, 0.0722));
+        return lerp(rolledY, Y.xxx, 0.55 * t * t);
+    }
+    return rolledY;
+}
+#endif
 // The whole pass on one pixel's samples: scene (t0, with its alpha) and bloom (t1).
 float4 mapTone(float4 scene, float3 bloom) {
     const float E = cb2[2].x;
@@ -761,6 +843,7 @@ float4 mapTone(float4 scene, float3 bloom) {
     const bool doKnee = HDR_TONE_KNEE != 0;
 #endif
     float3 y = pow(g, DISPLAY_GAMMA);
+    const float3 preY = y;
     if (doHue) {
         const float peakChannel = max(max(y.r, y.g), y.b);
         if (doKnee) {
@@ -768,6 +851,9 @@ float4 mapTone(float4 scene, float3 bloom) {
         } else {
             y *= peakChannel > ANCHOR ? anchoredShoulder(peakChannel.xxx, PEAK_RATIO, ANCHOR, SHOULDER_COMPRESSION).x / peakChannel : 1.0;
         }
+#ifdef EDVR_LIVE_NITS
+        y = mapApplyHighlightMode(preY, y, PEAK_RATIO, liveFlags, doKnee);
+#endif
     } else {
         y = doKnee ? kneeRolloff(y, PEAK_RATIO) : anchoredShoulder(y, PEAK_RATIO, ANCHOR, SHOULDER_COMPRESSION);
     }
