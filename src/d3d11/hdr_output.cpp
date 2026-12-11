@@ -204,6 +204,9 @@ struct State {
     // The same nits with edvrRelease.w = hudPeak, bound instead of nitsCb for the cockpit HUD's own tone re-issue (advanced.hdr_hud_peak,
     // 2026-12-02; uiLayerHudToneStep). Null, or hudPeak 0: the HUD's re-issue reads nitsCb, as the scene's tone does.
     ID3D11Buffer* nitsHudCb = nullptr;
+    // The same nits with edvrRelease.w = -1, bound instead of nitsCb when ps 9270C355389DA302 (MapTone) runs outside a map (e.g. the
+    // spinning-ship loading screen, census 2026-12-11): runs Elite's vanilla SDR curve so the loading hologram stays orange.
+    ID3D11Buffer* nitsMapSdrCb = nullptr;
     float hudPeak = 1.0f;        // advanced.hdr_hud_peak in scene whites; 0 = off (the HUD takes the scene's curve)
     hdrrules::EdrReading edr;
     bool edrEverUsable = false;
@@ -226,7 +229,7 @@ State g;
 // copyByTarget (2026-11-29): output copies recognised by their target, the swapchain's backbuffer, where the flat runtime did not name
 // the draw (stood down, as at a window size that does not fit, or paused): without it those frames showed the scene unscaled at UI
 // white between the runtime's probe frames, and the picture flashed.
-struct NitsBindCounts { uint64_t hudTone = 0, tone = 0, toneNoBloom = 0, toneMap = 0, toneShop = 0, copy = 0, copyByContext = 0, copyOther = 0, copyIdentity = 0, copyByTarget = 0; uint64_t sinceMs = 0; } g_nitsBinds;
+struct NitsBindCounts { uint64_t hudTone = 0, tone = 0, toneNoBloom = 0, toneMap = 0, toneMapSdr = 0, toneShop = 0, copy = 0, copyByContext = 0, copyOther = 0, copyIdentity = 0, copyByTarget = 0; uint64_t sinceMs = 0; } g_nitsBinds;
 
 // ---- macOS EDR, from DXMT's winemetal.dll ---------------------------------
 // The read costs ~0.9 ms (flight 2026-11-16: DXMT builds a ColorSync profile per call), so it runs on its own thread every 50 ms
@@ -777,6 +780,8 @@ void uploadNits(ID3D11DeviceContext* context) {
     if (g.nitsCb) context->UpdateSubresource(g.nitsCb, 0, nullptr, v, 0, 0);
     v[7] = g.hudPeak;
     if (g.nitsHudCb) context->UpdateSubresource(g.nitsHudCb, 0, nullptr, v, 0, 0);
+    v[7] = -1.0f;
+    if (g.nitsMapSdrCb) context->UpdateSubresource(g.nitsMapSdrCb, 0, nullptr, v, 0, 0);
 }
 
 // Scene white is auto when it says so or is not set at all (2026-11-18: the unset default follows macOS's SDR white; 261, the
@@ -2236,6 +2241,10 @@ void hdrOutputAttach(ID3D11Device* device) {
             else
                 Log::get().note("hdr: cockpit HUD: the scene's curve (advanced.hdr_hud_peak off)");
         }
+        hv[7] = -1.0f;
+        if (g.nitsCb && FAILED(device->CreateBuffer(&bd, &hudInit, &g.nitsMapSdrCb))) {
+            g.nitsMapSdrCb = nullptr;
+        }
     }
     Log::get().note("hdr: brightness: scene white %.0f nits%s, UI white %.0f nits%s, peak %.0f "
                     "nits (%s; the display reports %.0f on output %u); shadows decoded with %s; "
@@ -2597,7 +2606,16 @@ bool hdrOutputNitsBind(ID3D11DeviceContext* ctx, ID3D11Buffer** saved, bool outp
     // The cockpit HUD's own tone re-issue (fix.ui_quality's HUD layer) reads the HUD's buffer: the same nits and its cap.
     const bool hudTone = ps != g.copyPs && ps != g.toneMapPs && ps != g.toneShopPs && g.nitsHudCb && g.hudPeak > 0.0f && uiLayerHudToneStep();
     if (hudTone) ++g_nitsBinds.hudTone;
-    ID3D11Buffer* nits = hudTone ? g.nitsHudCb : g.nitsCb;
+    // MapTone (ps 9270C355389DA302) is also used by the spinning-ship loading screen (census 2026-12-11): only apply HDR map tone when
+    // Status.json reports a map (Galaxy 6, System 7, Orrery 8), or when the journal watcher is off. Outside a map, run vanilla SDR curve.
+    bool mapSdr = false;
+    if (ps == g.toneMapPs && g.nitsMapSdrCb && journalWatchActive()) {
+        uint32_t guiFocus = 0;
+        const bool inMap = journalFlatGuiFocus(&guiFocus) && (guiFocus == 6u || guiFocus == 7u || guiFocus == 8u);
+        mapSdr = !inMap;
+        if (mapSdr) ++g_nitsBinds.toneMapSdr;
+    }
+    ID3D11Buffer* nits = hudTone ? g.nitsHudCb : mapSdr ? g.nitsMapSdrCb : g.nitsCb;
     ctx->PSSetConstantBuffers(kNitsSlot, 1, &nits);
     if (g.scene.on && !hudTone && g.scene.uav && ps != g.copyPs && ps != g.toneMapPs) {
         // Beside the tone target, at u1 (one render target, so slot 1 is free), as ED-UP's own bind: the flat runtime's OM hook passes it through.
@@ -2732,7 +2750,7 @@ void hdrOutputBeforePresent(IDXGISwapChain* swapChain, ID3D11DeviceContext* cont
         const uint64_t now = GetTickCount64();
         if (!g_nitsBinds.sinceMs) g_nitsBinds.sinceMs = now;
         if (now - g_nitsBinds.sinceMs >= 30000) {
-            Log::get().note("hdr: live nits over %.0f s: bound for %llu tone, %llu tone (no bloom), %llu map tone, %llu shop preview tone and %llu final-copy draws (%llu of them "
+            Log::get().note("hdr: live nits over %.0f s: bound for %llu tone, %llu tone (no bloom), %llu map tone (%llu SDR), %llu shop preview tone and %llu final-copy draws (%llu of them "
                             "found by the bound shader where the binding shadow missed; %llu output copies drew a shader that is not ED-UP's "
                             "copy; %llu other draws of the copy replacement left unscaled; %llu output copies known by their target, the "
                             "backbuffer; %llu of the tone draws were the cockpit HUD's re-issue, with its cap, advanced.hdr_hud_peak). A tone replacement drawn without them uses the "
@@ -2740,6 +2758,7 @@ void hdrOutputBeforePresent(IDXGISwapChain* swapChain, ID3D11DeviceContext* cont
                             "hdr_ui_nits) is not applied.",
                             double(now - g_nitsBinds.sinceMs) / 1000.0, (unsigned long long)g_nitsBinds.tone,
                             (unsigned long long)g_nitsBinds.toneNoBloom, (unsigned long long)g_nitsBinds.toneMap,
+                            (unsigned long long)g_nitsBinds.toneMapSdr,
                             (unsigned long long)g_nitsBinds.toneShop,
                             (unsigned long long)g_nitsBinds.copy,
                             (unsigned long long)g_nitsBinds.copyByContext, (unsigned long long)g_nitsBinds.copyOther,
@@ -2776,6 +2795,7 @@ void hdrOutputShutdown() {
     if (g.copyPs) { g.copyPs->Release(); g.copyPs = nullptr; }
     if (g.nitsCb) { g.nitsCb->Release(); g.nitsCb = nullptr; }
     if (g.nitsHudCb) { g.nitsHudCb->Release(); g.nitsHudCb = nullptr; }
+    if (g.nitsMapSdrCb) { g.nitsMapSdrCb->Release(); g.nitsMapSdrCb = nullptr; }
     if (g.scene.uav) { g.scene.uav->Release(); g.scene.uav = nullptr; }
     if (g.scene.buf) { g.scene.buf->Release(); g.scene.buf = nullptr; }
     if (g.scene.stage) { g.scene.stage->Release(); g.scene.stage = nullptr; }

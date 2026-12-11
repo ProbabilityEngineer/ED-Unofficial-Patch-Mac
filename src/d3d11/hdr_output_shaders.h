@@ -733,6 +733,19 @@ float4 mapTone(float4 scene, float3 bloom) {
     x = clamp(x, 0.0, cap) * cb2[7].x;
     const float alpha = clamp(s.a, 0.0, cap);
 
+#ifdef EDVR_LIVE_NITS
+    // Non-map screens that share ps 9270C355389DA302 (the loading screen's spinning ship/SRV/character hologram, census 2026-12-11
+    // 21:04:54) bind nitsMapSdrCb with edvrRelease.w < 0: run the game's vanilla SDR curve and saturate so the hologram keeps its
+    // orange colour instead of releasing R above 0.3 and shifting coral/pink through AgX.
+    if (edvrRelease.w < 0.0) {
+        float3 hSdr = max(mapCurve(x), 0.0);
+        float3 gSdr = saturate(pow(hSdr, cb2[9].z) * cb2[10].y + cb2[9].y);
+        const float lSdr = dot(gSdr, float3(0.308600008, 0.609399974, 0.0820000023));
+        gSdr = max(cb2[10].z * (gSdr - lSdr) + lSdr, 0.0) * cb2[10].x;
+        return float4(min(gSdr, FP16_HEADROOM), alpha);
+    }
+#endif
+
     // The curve to the release, then its tangent there: same value, same slope, rising without a ceiling. edvrNits.w (live flags, as
     // the world's tone reads them): 16 late, 128 auto fitted.
 #ifdef EDVR_LIVE_NITS
