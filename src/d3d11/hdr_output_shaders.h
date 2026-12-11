@@ -321,48 +321,37 @@ float3 autoReleaseCurve(float3 x, bool hue) {
     const float3 power = edvrRelease.y * pow(max(x / xr, 1e-6), edvrRelease.z);
     return x > edvrRelease.x ? power : vanilla;
 }
-// Auto, hue: the brightest channel's roll-off. The identity up to K (SDR white, or 80% of the room on a display with less than 1.25
-// whites above it), then rising with slope 1 at K, monotonically, to the peak P exactly where Vivid's curve puts 100 x mid grey (M);
-// above that the clip to the peak follows. The rational form DXMT's EETF uses above a raised knee. Channel ratios are kept: the
-// caller scales all three by roll-off / m.
+// ST 2084 PQ helpers for perceptual highlight roll-off (autoHueRolloff).
+float hdrPqFromNits(float nits) {
+    const float y = pow(max(nits, 0.0) / 10000.0, 0.1593017578125);
+    return pow((0.8359375 + 18.8515625 * y) / (1.0 + 18.6875 * y), 78.84375);
+}
+float hdrNitsFromPq(float e) {
+    const float ep = pow(max(e, 0.0), 1.0 / 78.84375);
+    const float num = max(ep - 0.8359375, 0.0);
+    return 10000.0 * pow(num / max(18.8515625 - 18.6875 * ep, 1e-9), 1.0 / 0.1593017578125);
+}
+// Auto, hue: perceptual PQ-space highlight roll-off. Identity up to K (SDR white, or 80% of peak on a display with less than 1.25x
+// headroom), then rising with slope 1 in PQ at K, monotonically, to peak P at 100 x mid grey (AUTO_HUE_LEVEL); clamped at P above.
 #define AUTO_HUE_LEVEL (INFLECTION_SLOPE * 99.0 * INFLECTION_X + INFLECTION_Y)
-float autoHueRolloff(float m, float P) {
+float autoHueRolloff(float m, float P, float sceneNits) {
     const float K = min(1.0, 0.8 * P);
     if (!(m > K)) return m;
-    const float s = (AUTO_HUE_LEVEL - K) / max(P - K, 1e-6);
-    if (s <= 1.0) return m;
+    const float S = max(sceneNits, 1.0);
+    const float ek = hdrPqFromNits(K * S);
+    const float ep = hdrPqFromNits(P * S);
+    const float emax = hdrPqFromNits(AUTO_HUE_LEVEL * S);
+    const float em = hdrPqFromNits(m * S);
+    const float s = (emax - ek) / max(ep - ek, 1e-6);
+    if (s <= 1.0) return min(m, P);
     const float a = 1.0 / (s - 1.0);
-    const float T = (m - K) / (AUTO_HUE_LEVEL - K);
-    return K + (P - K) * T * (1.0 + a) / (T + a);
+    const float T = (em - ek) / max(emax - ek, 1e-6);
+    const float eout = ek + (ep - ek) * T * (1.0 + a) / (T + a);
+    return min(hdrNitsFromPq(eout) / S, P);
 }
 #endif
 )HLSL"
 R"HLSL(
-// Perceptual OKLab chroma scaling (exact D65 linear BT.709 <-> OKLab, keeping lightness L and OKLab hue fixed).
-// Used by the ACES 2.0-style peak-gated chroma roll-off mode (advanced.hdr_chroma_rolloff = aces2).
-float3 oklabChromaRolloff(float3 rgb, float chromaScale) {
-    if (chromaScale >= 0.9999) return rgb;
-    float3 c = max(rgb, 0.0);
-    float l = 0.4122214708 * c.r + 0.5363325363 * c.g + 0.0514459929 * c.b;
-    float m = 0.2119034982 * c.r + 0.6806995451 * c.g + 0.1073969566 * c.b;
-    float s = 0.0883024619 * c.r + 0.2817188376 * c.g + 0.6299787005 * c.b;
-    float l_ = pow(max(l, 0.0), 1.0 / 3.0);
-    float m_ = pow(max(m, 0.0), 1.0 / 3.0);
-    float s_ = pow(max(s, 0.0), 1.0 / 3.0);
-    float L = 0.2104542553 * l_ + 0.7936177850 * m_ - 0.0040720468 * s_;
-    float a = (1.9779984951 * l_ - 2.4285922050 * m_ + 0.4505937099 * s_) * chromaScale;
-    float b = (0.0259040371 * l_ + 0.7827717662 * m_ - 0.8086757660 * s_) * chromaScale;
-    float l2 = L + 0.3963377774 * a + 0.2158037573 * b;
-    float m2 = L - 0.1055613458 * a - 0.0638541728 * b;
-    float s2 = L - 0.0894841775 * a - 1.2914855480 * b;
-    float l3 = l2 * l2 * l2, m3 = m2 * m2 * m2, s3 = s2 * s2 * s2;
-    float3 outRgb = float3(
-        +4.0767416621 * l3 - 3.3077115913 * m3 + 0.2309699292 * s3,
-        -1.2684380046 * l3 + 2.6097574011 * m3 - 0.3413193965 * s3,
-        -0.0041960863 * l3 - 0.7034186147 * m3 + 1.7076147010 * s3);
-    return max(outRgb, 0.0);
-}
-
 // RenoDX ApplyAnchoredCInfinityShoulder from common.hlsli: identity through the
 // anchor and its derivative, then approaching peak monotonically and concave
 // down. Per channel, so hue is preserved.
@@ -387,72 +376,41 @@ float3 kneeRolloff(float3 x, float peak) {
 )HLSL"
 R"HLSL(
 #ifdef EDVR_LIVE_NITS
-// HDR highlight path-to-white candidates (advanced.hdr_chroma_rolloff, liveFlags bits 8..10):
-//   0 = off   (pure hue-preserving roll-off, current behaviour)
-//   1 = agx   (Blender 4.0 / Troy Sobotka BT.709 AgX inset -> per-channel peak roll-off -> exact inverse outset; identity <= 1.0)
-//   2 = pbr   (Khronos PBR Neutral HDR path-to-white, d = 0.15 toward rolled peak; identity <= 1.0)
-//   3 = aces2 (ACES 2.0-style peak-gated OKLab-LCh chroma compression above 60% of peak; identity <= 60% peak)
-//   4 = luma  (peak-only BT.709 luminance-preserving desaturation above 75% of peak; identity <= 75% peak)
-float3 applyHighlightMode(float3 preY, float3 rolledY, float peakRatio, uint flags, bool autoRel, bool doKnee) {
-    const uint mode = (flags >> 8u) & 7u;
-    if (mode == 0u) return rolledY;
+// Baked-in AgX highlight path-to-white above scene white (SDR <= 1.0 is bit-exact identity).
+// Stage 1 shapes highlight colour in display-independent headroom (agxCeil >= 3.0) so low-headroom displays (DisplayHDR 400)
+// and lowered peak caps do not wash moderate highlights out to white; Stage 2 fits the peak channel to peakRatio in PQ/knee space.
+float3 applyAgxHighlights(float3 preY, float peakRatio, float sceneNits, bool autoRel, bool doKnee) {
     const float prePeak = max(max(preY.r, preY.g), preY.b);
-    if (!(prePeak > 1.0)) return rolledY;
-    if (mode == 1u) {
-        // AgX BT.709 inset matrix and its exact inverse (outset) so SDR <= 1.0 is bit-exact identity.
-        static const float3x3 kAgxInset = float3x3(
-            0.8424790623, 0.0784336000, 0.0792237451,
-            0.0423282423, 0.8784686365, 0.0791661275,
-            0.0423756549, 0.0784336000, 0.8791429738);
-        static const float3x3 kAgxOutset = float3x3(
-             1.1968790051, -0.0980208811, -0.0990297441,
-            -0.0528968518,  1.1519031299, -0.0989611768,
-            -0.0529716355, -0.0980434501,  1.1510736726);
-        float3 v = mul(kAgxInset, max(preY, 0.0));
-        if (autoRel) {
-            v = float3(min(autoHueRolloff(v.r, peakRatio), peakRatio),
-                       min(autoHueRolloff(v.g, peakRatio), peakRatio),
-                       min(autoHueRolloff(v.b, peakRatio), peakRatio));
-        } else {
-            v = doKnee ? kneeRolloff(v, peakRatio) : anchoredShoulder(v, peakRatio, ANCHOR, SHOULDER_COMPRESSION);
-        }
-        // Blend from exact inverse outset at <= 1.0 (SDR untouched) to inset-space at peak, then pull intense
-        // over-peak sources (e.g. M/K stars) smoothly toward peak white so their luminance exceeds dimmer scatter.
-        const float vMax = max(max(v.r, v.g), v.b);
-        const float tOut = saturate((vMax - 1.0) / max(peakRatio - 1.0, 0.25));
-        float3 outRgb = lerp(max(mul(kAgxOutset, v), 0.0), v, tOut);
-        const float outMax0 = max(max(outRgb.r, outRgb.g), outRgb.b);
-        const float gWhite = 1.0 - 1.0 / (0.08 * max(prePeak - outMax0, 0.0) + 1.0);
-        outRgb = lerp(outRgb, outMax0.xxx, gWhite);
-        const float outMax = max(max(outRgb.r, outRgb.g), outRgb.b);
-        if (outMax > peakRatio && outMax > 0.0) outRgb *= peakRatio / outMax;
-        return outRgb;
+    if (!(prePeak > 1.0)) return preY;
+    static const float3x3 kAgxInset = float3x3(
+        0.8424790623, 0.0784336000, 0.0792237451,
+        0.0423282423, 0.8784686365, 0.0791661275,
+        0.0423756549, 0.0784336000, 0.8791429738);
+    static const float3x3 kAgxOutset = float3x3(
+         1.1968790051, -0.0980208811, -0.0990297441,
+        -0.0528968518,  1.1519031299, -0.0989611768,
+        -0.0529716355, -0.0980434501,  1.1510736726);
+    const float agxCeil = max(peakRatio, 3.0);
+    float3 v = mul(kAgxInset, max(preY, 0.0));
+    if (autoRel) {
+        v = float3(autoHueRolloff(v.r, agxCeil, sceneNits),
+                   autoHueRolloff(v.g, agxCeil, sceneNits),
+                   autoHueRolloff(v.b, agxCeil, sceneNits));
+    } else {
+        v = doKnee ? kneeRolloff(v, agxCeil) : anchoredShoulder(v, agxCeil, ANCHOR, SHOULDER_COMPRESSION);
     }
-    const float rolledPeak = max(max(rolledY.r, rolledY.g), rolledY.b);
-    if (mode == 2u) {
-        // Khronos PBR Neutral HDR path-to-white (d = 0.15 toward rolledPeak).
-        const float g = 1.0 - 1.0 / (0.15 * max(prePeak - rolledPeak, 0.0) + 1.0);
-        return lerp(rolledY, rolledPeak.xxx, g);
-    }
-    if (mode == 3u) {
-        // ACES 2.0-style peak-gated OKLab chroma compression (only above 60% of peak, quadratic ease-in).
-        const float k0 = max(1.0, 0.60 * peakRatio);
-        if (!(rolledPeak > k0)) return rolledY;
-        const float t = saturate((rolledPeak - k0) / max(peakRatio - k0, 0.25));
-        float3 outRgb = oklabChromaRolloff(rolledY, 1.0 - 0.55 * t * t);
-        const float outMax = max(max(outRgb.r, outRgb.g), outRgb.b);
-        if (outMax > peakRatio && outMax > 0.0) outRgb *= peakRatio / outMax;
-        return outRgb;
-    }
-    if (mode == 4u) {
-        // Peak-only BT.709 luminance-preserving desaturation (only above 75% of peak, quadratic ease-in).
-        const float k0 = max(1.0, 0.75 * peakRatio);
-        if (!(rolledPeak > k0)) return rolledY;
-        const float t = saturate((rolledPeak - k0) / max(peakRatio - k0, 0.25));
-        const float Y = dot(rolledY, float3(0.2126, 0.7152, 0.0722));
-        return lerp(rolledY, Y.xxx, 0.55 * t * t);
-    }
-    return rolledY;
+    const float vMax = max(max(v.r, v.g), v.b);
+    const float tOut = saturate((vMax - 1.0) / max(agxCeil - 1.0, 0.25));
+    float3 outRgb = lerp(max(mul(kAgxOutset, v), 0.0), v, tOut);
+    const float outMax0 = max(max(outRgb.r, outRgb.g), outRgb.b);
+    const float gWhite = 1.0 - 1.0 / (0.08 * max(prePeak - outMax0, 0.0) + 1.0);
+    outRgb = lerp(outRgb, outMax0.xxx, gWhite);
+    const float targetPeak = autoRel ? autoHueRolloff(prePeak, peakRatio, sceneNits)
+                           : doKnee ? kneeRolloff(prePeak.xxx, peakRatio).x
+                                    : anchoredShoulder(prePeak.xxx, peakRatio, ANCHOR, SHOULDER_COMPRESSION).x;
+    const float outMax = max(max(outRgb.r, outRgb.g), outRgb.b);
+    if (outMax > 0.0) outRgb *= targetPeak / outMax;
+    return outRgb;
 }
 #endif
 
@@ -559,15 +517,18 @@ float4 m(float3 v0 : TEXCOORD1) : SV_Target {
 #endif
 #ifdef EDVR_LIVE_NITS
     const float3 preY = y;
+    const float liveSceneNits = edvrNits.x > 0.0 ? edvrNits.x : DIFFUSE_WHITE_NITS;
     if (autoRel) {
         // Auto fits the display itself. channel: its curve reaches the peak at the level it keeps, so only the clip is left, per
-        // channel. hue: Vivid's curve came through, and its brightest channel is rolled off here to reach the peak at 100 x mid grey,
-        // all three scaled alike. DXMT is told the display's own peak, so its mapping passes the picture through.
+        // channel. hue: Vivid's curve came through, rolled off in PQ space with AgX highlight path-to-white (HUD re-issue stays pure hue).
         if (doHue) {
-            const float peakChannel = max(max(y.r, y.g), y.b);
-            const float rolled = min(autoHueRolloff(peakChannel, PEAK_RATIO), PEAK_RATIO);
-            y *= peakChannel > 0.0 ? rolled / peakChannel : 1.0;
-            if (edvrRelease.w <= 0.0) y = applyHighlightMode(preY, y, PEAK_RATIO, liveFlags, true, doKnee);
+            if (edvrRelease.w <= 0.0) {
+                y = applyAgxHighlights(preY, PEAK_RATIO, liveSceneNits, true, doKnee);
+            } else {
+                const float peakChannel = max(max(y.r, y.g), y.b);
+                const float rolled = autoHueRolloff(peakChannel, PEAK_RATIO, liveSceneNits);
+                y *= peakChannel > 0.0 ? rolled / peakChannel : 1.0;
+            }
         } else {
             y = min(y, PEAK_RATIO);
         }
@@ -575,18 +536,22 @@ float4 m(float3 v0 : TEXCOORD1) : SV_Target {
 #endif
     if (doHue) {
         // Below ANCHOR the shoulder is the identity, so only highlights change.
-        float peakChannel = max(max(y.r, y.g), y.b);
-        if (doKnee) {
-            float rolledPeak = kneeRolloff(peakChannel.xxx, PEAK_RATIO).x;
-            y *= (peakChannel > KNEE_FRACTION * PEAK_RATIO) ? rolledPeak / peakChannel : 1.0;
-        } else {
-            float shoulderedPeak = anchoredShoulder(peakChannel.xxx, PEAK_RATIO, ANCHOR,
-                                                    SHOULDER_COMPRESSION).x;
-            y *= (peakChannel > ANCHOR) ? shoulderedPeak / peakChannel : 1.0;
-        }
 #ifdef EDVR_LIVE_NITS
-        if (edvrRelease.w <= 0.0) y = applyHighlightMode(preY, y, PEAK_RATIO, liveFlags, false, doKnee);
+        if (edvrRelease.w <= 0.0) {
+            y = applyAgxHighlights(preY, PEAK_RATIO, liveSceneNits, false, doKnee);
+        } else
 #endif
+        {
+            float peakChannel = max(max(y.r, y.g), y.b);
+            if (doKnee) {
+                float rolledPeak = kneeRolloff(peakChannel.xxx, PEAK_RATIO).x;
+                y *= (peakChannel > KNEE_FRACTION * PEAK_RATIO) ? rolledPeak / peakChannel : 1.0;
+            } else {
+                float shoulderedPeak = anchoredShoulder(peakChannel.xxx, PEAK_RATIO, ANCHOR,
+                                                        SHOULDER_COMPRESSION).x;
+                y *= (peakChannel > ANCHOR) ? shoulderedPeak / peakChannel : 1.0;
+            }
+        }
     } else {
         y = doKnee ? kneeRolloff(y, PEAK_RATIO) : anchoredShoulder(y, PEAK_RATIO, ANCHOR, SHOULDER_COMPRESSION);
     }
@@ -731,76 +696,31 @@ float3 anchoredShoulder(float3 color, float peak, float anchor, float strength) 
 )HLSL"
 R"HLSL(
 #ifdef EDVR_LIVE_NITS
-float3 mapOklabChromaRolloff(float3 rgb, float chromaScale) {
-    if (chromaScale >= 0.9999) return rgb;
-    float3 c = max(rgb, 0.0);
-    float l = 0.4122214708 * c.r + 0.5363325363 * c.g + 0.0514459929 * c.b;
-    float m = 0.2119034982 * c.r + 0.6806995451 * c.g + 0.1073969566 * c.b;
-    float s = 0.0883024619 * c.r + 0.2817188376 * c.g + 0.6299787005 * c.b;
-    float l_ = pow(max(l, 0.0), 1.0 / 3.0);
-    float m_ = pow(max(m, 0.0), 1.0 / 3.0);
-    float s_ = pow(max(s, 0.0), 1.0 / 3.0);
-    float L = 0.2104542553 * l_ + 0.7936177850 * m_ - 0.0040720468 * s_;
-    float a = (1.9779984951 * l_ - 2.4285922050 * m_ + 0.4505937099 * s_) * chromaScale;
-    float b = (0.0259040371 * l_ + 0.7827717662 * m_ - 0.8086757660 * s_) * chromaScale;
-    float l2 = L + 0.3963377774 * a + 0.2158037573 * b;
-    float m2 = L - 0.1055613458 * a - 0.0638541728 * b;
-    float s2 = L - 0.0894841775 * a - 1.2914855480 * b;
-    float l3 = l2 * l2 * l2, m3 = m2 * m2 * m2, s3 = s2 * s2 * s2;
-    float3 outRgb = float3(
-        +4.0767416621 * l3 - 3.3077115913 * m3 + 0.2309699292 * s3,
-        -1.2684380046 * l3 + 2.6097574011 * m3 - 0.3413193965 * s3,
-        -0.0041960863 * l3 - 0.7034186147 * m3 + 1.7076147010 * s3);
-    return max(outRgb, 0.0);
-}
-float3 mapApplyHighlightMode(float3 preY, float3 rolledY, float peakRatio, uint flags, bool doKnee) {
-    const uint mode = (flags >> 8u) & 7u;
-    if (mode == 0u) return rolledY;
+float3 mapApplyAgxHighlights(float3 preY, float peakRatio, bool doKnee) {
     const float prePeak = max(max(preY.r, preY.g), preY.b);
-    if (!(prePeak > 1.0)) return rolledY;
-    if (mode == 1u) {
-        static const float3x3 kAgxInset = float3x3(
-            0.8424790623, 0.0784336000, 0.0792237451,
-            0.0423282423, 0.8784686365, 0.0791661275,
-            0.0423756549, 0.0784336000, 0.8791429738);
-        static const float3x3 kAgxOutset = float3x3(
-             1.1968790051, -0.0980208811, -0.0990297441,
-            -0.0528968518,  1.1519031299, -0.0989611768,
-            -0.0529716355, -0.0980434501,  1.1510736726);
-        float3 v = mul(kAgxInset, max(preY, 0.0));
-        v = doKnee ? kneeRolloff(v, peakRatio) : anchoredShoulder(v, peakRatio, ANCHOR, SHOULDER_COMPRESSION);
-        const float vMax = max(max(v.r, v.g), v.b);
-        const float tOut = saturate((vMax - 1.0) / max(peakRatio - 1.0, 0.25));
-        float3 outRgb = lerp(max(mul(kAgxOutset, v), 0.0), v, tOut);
-        const float outMax0 = max(max(outRgb.r, outRgb.g), outRgb.b);
-        const float gWhite = 1.0 - 1.0 / (0.08 * max(prePeak - outMax0, 0.0) + 1.0);
-        outRgb = lerp(outRgb, outMax0.xxx, gWhite);
-        const float outMax = max(max(outRgb.r, outRgb.g), outRgb.b);
-        if (outMax > peakRatio && outMax > 0.0) outRgb *= peakRatio / outMax;
-        return outRgb;
-    }
-    const float rolledPeak = max(max(rolledY.r, rolledY.g), rolledY.b);
-    if (mode == 2u) {
-        const float g = 1.0 - 1.0 / (0.15 * max(prePeak - rolledPeak, 0.0) + 1.0);
-        return lerp(rolledY, rolledPeak.xxx, g);
-    }
-    if (mode == 3u) {
-        const float k0 = max(1.0, 0.60 * peakRatio);
-        if (!(rolledPeak > k0)) return rolledY;
-        const float t = saturate((rolledPeak - k0) / max(peakRatio - k0, 0.25));
-        float3 outRgb = mapOklabChromaRolloff(rolledY, 1.0 - 0.55 * t * t);
-        const float outMax = max(max(outRgb.r, outRgb.g), outRgb.b);
-        if (outMax > peakRatio && outMax > 0.0) outRgb *= peakRatio / outMax;
-        return outRgb;
-    }
-    if (mode == 4u) {
-        const float k0 = max(1.0, 0.75 * peakRatio);
-        if (!(rolledPeak > k0)) return rolledY;
-        const float t = saturate((rolledPeak - k0) / max(peakRatio - k0, 0.25));
-        const float Y = dot(rolledY, float3(0.2126, 0.7152, 0.0722));
-        return lerp(rolledY, Y.xxx, 0.55 * t * t);
-    }
-    return rolledY;
+    if (!(prePeak > 1.0)) return preY;
+    static const float3x3 kAgxInset = float3x3(
+        0.8424790623, 0.0784336000, 0.0792237451,
+        0.0423282423, 0.8784686365, 0.0791661275,
+        0.0423756549, 0.0784336000, 0.8791429738);
+    static const float3x3 kAgxOutset = float3x3(
+         1.1968790051, -0.0980208811, -0.0990297441,
+        -0.0528968518,  1.1519031299, -0.0989611768,
+        -0.0529716355, -0.0980434501,  1.1510736726);
+    const float agxCeil = max(peakRatio, 3.0);
+    float3 v = mul(kAgxInset, max(preY, 0.0));
+    v = doKnee ? kneeRolloff(v, agxCeil) : anchoredShoulder(v, agxCeil, ANCHOR, SHOULDER_COMPRESSION);
+    const float vMax = max(max(v.r, v.g), v.b);
+    const float tOut = saturate((vMax - 1.0) / max(agxCeil - 1.0, 0.25));
+    float3 outRgb = lerp(max(mul(kAgxOutset, v), 0.0), v, tOut);
+    const float outMax0 = max(max(outRgb.r, outRgb.g), outRgb.b);
+    const float gWhite = 1.0 - 1.0 / (0.08 * max(prePeak - outMax0, 0.0) + 1.0);
+    outRgb = lerp(outRgb, outMax0.xxx, gWhite);
+    const float targetPeak = doKnee ? kneeRolloff(prePeak.xxx, peakRatio).x
+                                    : anchoredShoulder(prePeak.xxx, peakRatio, ANCHOR, SHOULDER_COMPRESSION).x;
+    const float outMax = max(max(outRgb.r, outRgb.g), outRgb.b);
+    if (outMax > 0.0) outRgb *= targetPeak / outMax;
+    return outRgb;
 }
 #endif
 // The whole pass on one pixel's samples: scene (t0, with its alpha) and bloom (t1).
@@ -843,16 +763,16 @@ float4 mapTone(float4 scene, float3 bloom) {
     const bool doKnee = HDR_TONE_KNEE != 0;
 #endif
     float3 y = pow(g, DISPLAY_GAMMA);
-    const float3 preY = y;
     if (doHue) {
+#ifdef EDVR_LIVE_NITS
+        y = mapApplyAgxHighlights(y, PEAK_RATIO, doKnee);
+#else
         const float peakChannel = max(max(y.r, y.g), y.b);
         if (doKnee) {
             y *= peakChannel > KNEE_FRACTION * PEAK_RATIO ? kneeRolloff(peakChannel.xxx, PEAK_RATIO).x / peakChannel : 1.0;
         } else {
             y *= peakChannel > ANCHOR ? anchoredShoulder(peakChannel.xxx, PEAK_RATIO, ANCHOR, SHOULDER_COMPRESSION).x / peakChannel : 1.0;
         }
-#ifdef EDVR_LIVE_NITS
-        y = mapApplyHighlightMode(preY, y, PEAK_RATIO, liveFlags, doKnee);
 #endif
     } else {
         y = doKnee ? kneeRolloff(y, PEAK_RATIO) : anchoredShoulder(y, PEAK_RATIO, ANCHOR, SHOULDER_COMPRESSION);

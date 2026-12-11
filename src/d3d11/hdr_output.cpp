@@ -102,7 +102,6 @@ struct State {
     // and what hdrrules::resolveNits made of them once the display was asked.
     float cfgScene = 0.0f, cfgUi = 0.0f, cfgPeak = 0.0f;
     bool srgbDecode = true;      // advanced.hdr_gamma: srgb (default) | 2.2
-    int chromaRolloff = 0;       // advanced.hdr_chroma_rolloff: 0 off (default), 1 agx, 2 pbr, 3 aces2, 4 luma
     bool huePreserve = true;     // advanced.hdr_highlights: hue (default since 2026-11-16) | channel
     bool knee = true;            // advanced.hdr_rolloff: knee (default since 2026-11-29) | renodx | display
     bool displayMap = false;
@@ -607,27 +606,7 @@ float liveFlags() {
     const bool autoFitted = g.release == 3 && g.autoRel.fitted;
     return 1.0f + (g.huePreserve ? 2.0f : 0.0f) + (g.grading ? 4.0f : 0.0f) + (g.knee ? 8.0f : 0.0f) +
            (g.release == 1 || (g.release == 3 && !autoFitted) ? 16.0f : 0.0f) + (g.release == 2 ? 32.0f : 0.0f) + (autoFitted ? 128.0f : 0.0f) +
-           (g.scene.on && g.scene.uav ? 64.0f : 0.0f) +
-           static_cast<float>((g.chromaRolloff & 7) * 256) + (g.srgbDecode ? 2048.0f : 0.0f);
-}
-
-int chromaRolloffOf(const Config& cfg) {
-    const std::string v = cfg.getString("advanced.hdr_chroma_rolloff", "off");
-    if (_stricmp(v.c_str(), "agx") == 0) return 1;
-    if (_stricmp(v.c_str(), "pbr") == 0) return 2;
-    if (_stricmp(v.c_str(), "aces2") == 0) return 3;
-    if (_stricmp(v.c_str(), "luma") == 0) return 4;
-    return 0;
-}
-
-const char* chromaRolloffName(int m) {
-    switch (m) {
-        case 1: return "agx";
-        case 2: return "pbr (Khronos PBR Neutral)";
-        case 3: return "aces2 (peak OKLab)";
-        case 4: return "luma (peak luminance)";
-        default: return "off";
-    }
+           (g.scene.on && g.scene.uav ? 64.0f : 0.0f) + (g.srgbDecode ? 2048.0f : 0.0f);
 }
 
 bool srgbDecodeOf(const Config& cfg, std::string* rawOut = nullptr) {
@@ -735,23 +714,30 @@ int releaseOf(const Config& cfg) {
 const char* releaseName(int r) { return r == 0 ? "mid grey" : r == 2 ? "scene light (no curve)" : r == 3 ? "auto (the display's headroom)" : "60% white"; }
 
 // advanced.hdr_release = auto (2026-12-02): the peak becomes the display's own (100 x macOS's potential EDR headroom, or DXGI's
-// MaxLuminance without a reading), so DXMT, told that peak, passes the picture through; the release and the power above it are
-// fitted to peak / scene white (hdrrules::autoRelease). Any other choice leaves the nits as they are. Said when it moves by 1% of white.
+// MaxLuminance without a reading), or advanced.hdr_peak_nits when set as a lower ceiling (clamped to [1.25 x scene, displayPeak]),
+// so DXMT passes the picture through and ED-UP's PQ-space AgX roll-off fits highlights to that peak. Any other choice leaves the nits as they are.
 void applyAutoRelease(hdrrules::HdrNits* n, const hdrrules::EdrReading& r) {
     if (g.release != 3) {
         g.autoRel = hdrrules::AutoRelease{};
         return;
     }
-    const float peak = hdrrules::edrUsable(r) ? 100.0f * r.potential : g.displayPeak;
+    const float dispPeak = hdrrules::edrUsable(r) ? 100.0f * r.potential : g.displayPeak;
+    float peak = dispPeak;
+    if (g.cfgPeak > 0.0f) {
+        float capped = hdrrules::clampNits(g.cfgPeak, hdrrules::kMinPeakNits, hdrrules::kMaxPeakNits);
+        if (n->scene > 0.0f && capped < hdrrules::peakFloorNits(n->scene)) capped = hdrrules::peakFloorNits(n->scene);
+        if (dispPeak > 0.0f && capped > dispPeak) capped = dispPeak;
+        peak = capped;
+    }
     if (peak > 0.0f) n->peak = peak;
     const hdrrules::AutoRelease prev = g.autoRel;
     g.autoRel = (peak > 0.0f && n->scene > 0.0f) ? hdrrules::autoRelease(peak / n->scene) : hdrrules::AutoRelease{};
     if (g.autoRel.fitted != prev.fitted || std::fabs(g.autoRel.yr - prev.yr) >= 0.01f) {
         if (g.autoRel.fitted && g.huePreserve) {
-            // hdr_highlights = hue (the default): the shader's autoHueRolloff, not the fitted power (only channel uses that).
+            // hdr_highlights = hue (the default): PQ-space autoHueRolloff + baked-in AgX highlight path-to-white.
             const float headroom = peak / n->scene;
-            Log::get().note("hdr: highlights from auto (hue): the display's headroom %.2f (peak %.0f / scene white %.0f nits): Vivid's "
-                            "curve up to %.0f%% of white, then the brightest channel rolls off, colour kept, to the peak at %.0f x mid grey",
+            Log::get().note("hdr: highlights from auto (hue + AgX): headroom %.2f (peak %.0f / scene white %.0f nits): Vivid's "
+                            "curve up to %.0f%% of white, then PQ-space AgX roll-off to the peak at %.0f x mid grey",
                             headroom, peak, n->scene, 100.0f * std::min(1.0f, 0.8f * headroom), hdrrules::kAutoLevelMidGreys);
         } else if (g.autoRel.fitted)
             Log::get().note("hdr: highlights from auto (channel): the display's headroom %.2f (peak %.0f / scene white %.0f nits): Elite's "
@@ -1284,7 +1270,6 @@ void refreshSettings(ID3D11DeviceContext* context) {
     const bool knee = rolloffKnee(cfg);
     const bool displayMap = rolloffDisplay(cfg) && !g.displayMapRefused;
     const int release = releaseOf(cfg);
-    const int chromaRolloff = chromaRolloffOf(cfg);
     const bool srgbDecode = srgbDecodeOf(cfg);
     const float hudPeak = hudPeakOf(cfg);
     if (hudPeak != g.hudPeak) {
@@ -1297,10 +1282,9 @@ void refreshSettings(ID3D11DeviceContext* context) {
     }
     if (autoScene == g.autoScene && autoUi == g.autoUi && scene == g.cfgScene && ui == g.cfgUi && peak == g.cfgPeak &&
         hue == g.huePreserve && grading == g.grading && knee == g.knee && displayMap == g.displayMap && release == g.release &&
-        uiFollows == g.uiFollowsScene && chromaRolloff == g.chromaRolloff && srgbDecode == g.srgbDecode)
+        uiFollows == g.uiFollowsScene && srgbDecode == g.srgbDecode)
         return;
     g.release = release;
-    g.chromaRolloff = chromaRolloff;
     g.srgbDecode = srgbDecode;
     g.uiFollowsScene = uiFollows;
     g.displayMap = displayMap;
@@ -1326,13 +1310,12 @@ void refreshSettings(ID3D11DeviceContext* context) {
     g.notedUi = g.nits.ui;
     uploadNits(context);
     Log::get().note("hdr: settings changed (live): scene white %.1f%s, UI white %.1f%s, peak %.0f nits; highlights rolled off %s, %s; "
-                    "path-to-white %s, transfer %s; the game's display grading %s",
+                    "transfer %s; the game's display grading %s",
                     g.nits.scene, autoScene ? " (auto)" : "", g.nits.ui, autoUi ? " (auto)" : "", g.nits.peak,
                     displayMap ? "from a knee at 75% of the content peak; DXMT maps the content to the display (HDR10 metadata)"
                     : knee   ? "from a knee at 75% of the peak"
                              : "on RenoDX's shoulder from mid grey",
-                    hue ? "preserving hue" : "per channel",
-                    chromaRolloffName(chromaRolloff),
+                    hue ? "AgX (preserving hue)" : "per channel",
                     srgbDecode ? "srgb" : "2.2",
                     grading ? "applied" : "off");
 }
@@ -1946,7 +1929,6 @@ void hdrOutputStartup() {
     g.calibMode = calibrationModeOf(cfg);
     std::string gamma;
     g.srgbDecode = srgbDecodeOf(cfg, &gamma);
-    g.chromaRolloff = chromaRolloffOf(cfg);
     const std::string widen = cfg.getString("advanced.hdr_widen", "auto");
     g.widenMode = rules::parseWidenMode(widen.c_str(), &g.widenMask);
     if (g.on && g.widenMode == rules::WidenMode::List)
@@ -2039,8 +2021,8 @@ bool hdrOutputAutoNits(float* white, float* peak) {
     }
     if (!hdrrules::edrUsable(r)) return false;
     if (white) *white = hdrrules::clampNits(hdrrules::edrSdrWhiteNits(r), hdrrules::kMinWhiteNits, hdrrules::kMaxWhiteNits);
-    // Display maps (advanced.hdr_rolloff = display): auto is the content's ceiling, not the display's peak.
-    if (peak) *peak = g.displayMap ? hdrrules::displayMapPeakNits(0.0f, white ? *white : 0.0f) : hdrrules::edrPeakNits(r);
+    // Display maps (advanced.hdr_rolloff = display) with non-Auto release: auto is the content's ceiling; Auto uses the display's peak.
+    if (peak) *peak = (g.displayMap && g.release != 3) ? hdrrules::displayMapPeakNits(0.0f, white ? *white : 0.0f) : hdrrules::edrPeakNits(r);
     return true;
 }
 

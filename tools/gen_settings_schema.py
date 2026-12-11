@@ -203,8 +203,7 @@ MENU_ADVANCED_EXCEPTIONS = ('advanced.flat_cpu_timing', 'advanced.flat_refusal_v
                             'advanced.hdr_scene_nits', 'advanced.hdr_ui_nits', 'advanced.hdr_peak_nits',
                             'advanced.hdr_rolloff', 'advanced.hdr_calibration', 'advanced.hdr_release', 'advanced.hdr_hud_peak',
                             'advanced.hdr_probe', 'advanced.haze_count',
-                            'advanced.hdr_scene_log', 'advanced.hdr_gamma',
-                            'advanced.hdr_chroma_rolloff')
+                            'advanced.hdr_scene_log', 'advanced.hdr_gamma')
 # Settings that were taken off every menu on purpose, and must stay off.
 #
 # The three field-of-view trims were [fix] rows on the Performance page until

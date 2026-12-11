@@ -91,12 +91,12 @@ inline constexpr FlatPageRow kFlatVisualRows[] = {
     // HDR whites (2026-11-18): auto (macOS's SDR white, live) or a value in nits; advanced.hdr_*_nits, live (hdr_output.cpp refreshSettings).
     // Dimmed unless HDR is running (menu.cpp hdrWhiteRowDisabled), so also until the restart after HDR output is switched on.
     {"advanced", "hdr_scene_nits", FlatRowRead::Allowlist},
-    // HDR UI white: a row until 2026-12-01; it follows scene white now (an ini override remains).
-    // HDR peak and HDR highlight curve: rows until 2026-12-01. ED-UP now picks the curve (DXMT maps the display where it can, the knee
-    // otherwise) and the peak (a 4000-nit content ceiling, or the display's peak for the knee); both keys stay as ini overrides.
-    // HDR highlights (2026-12-01; "HDR highlights from" until 2026-12-02): advanced.hdr_release; since 2026-12-02 Auto (fitted to the display) or Vivid (midgrey, RenoDX's), late
-    // and scene ini only; live, dimmed like the whites.
+    // HDR peak (live): Auto (display peak) or a nit cap; respected in Auto as a ceiling so bright stars can be dialled down.
+    {"advanced", "hdr_peak_nits", FlatRowRead::Allowlist},
+    // HDR highlights: advanced.hdr_release, Auto (PQ-space AgX fitted to display/peak) or Vivid (4000-nit ceiling + DXMT EETF); live.
     {"advanced", "hdr_release", FlatRowRead::Allowlist},
+    // HDR gamma: advanced.hdr_gamma, sRGB (matches macOS SDR) or Gamma 2.2 (Elite's shader math); live.
+    {"advanced", "hdr_gamma", FlatRowRead::Allowlist},
     // HDR calibration patterns (2026-11-29): advanced.hdr_calibration, off | peak | sdr | probe; live, dimmed like the whites.
     {"advanced", "hdr_calibration", FlatRowRead::Allowlist},
     // HDR probe (2026-12-02): advanced.hdr_probe, the centre probe as an on/off switch; live. Shown only while advanced.hdr_probe_row is on
@@ -124,9 +124,6 @@ inline constexpr FlatPageRow kFlatDebugRows[] = {
     {"advanced", "haze_count", FlatRowRead::Allowlist},
     // HDR scene light in the log (2026-12-02): advanced.hdr_scene_log, the 30 s "hdr scene light" line. Live, off by default. After haze_count: edvr.ini order.
     {"advanced", "hdr_scene_log", FlatRowRead::Allowlist},
-    // HDR A/B switches (live, Debug tab): transfer curve (sRGB / Gamma 2.2) and highlight path-to-white candidates.
-    {"advanced", "hdr_gamma", FlatRowRead::Allowlist},
-    {"advanced", "hdr_chroma_rolloff", FlatRowRead::Allowlist},
 };
 inline constexpr size_t kFlatDebugRowCount = sizeof(kFlatDebugRows) / sizeof(kFlatDebugRows[0]);
 // The generated page name the Debug rows carry (the `menu debug` token).

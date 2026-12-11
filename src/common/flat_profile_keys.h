@@ -156,8 +156,6 @@ inline bool flatProfileReadsKey(const char* key) {
         std::strcmp(key, "advanced.hdr_peak_nits") == 0 ||
         // fix.hdr's shadow decode (hdr_output.cpp): srgb | 2.2, srgb by default. Live.
         std::strcmp(key, "advanced.hdr_gamma") == 0 ||
-        // fix.hdr's HDR highlight path-to-white mode (hdr_output.cpp): off | agx | pbr | aces2 | luma, off by default. Live.
-        std::strcmp(key, "advanced.hdr_chroma_rolloff") == 0 ||
         // fix.hdr's highlight roll-off (hdr_output.cpp): channel | hue, channel by default. Unlisted, getString answers "off",
         // which is neither, so hue could never be chosen from a flat file.
         std::strcmp(key, "advanced.hdr_highlights") == 0 ||

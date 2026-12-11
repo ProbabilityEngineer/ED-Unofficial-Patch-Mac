@@ -112,7 +112,7 @@ constexpr int kVisibleRows = 9;
 // At 9 the Visual tab's two HDR white rows (its 10th and 11th) were below the window with nothing saying so. 16 from 2026-12-02 to
 // 2026-12-04, while HDR HUD highlights was the Visual tab's 15th row; 14 again since that row went. 16 since 2026-12-10, when the
 // Visual tab gained the two dust rows.
-constexpr int kFlatVisibleRows = 16;
+constexpr int kFlatVisibleRows = 18;
 // The fade, in and out.
 constexpr uint64_t kFadeMs = 150;
 // (Hold-to-repeat's timings and the tracker live in menu_keys.h now, so
@@ -759,7 +759,8 @@ const char* stationWindowDistanceRefusal() { return "Window 3D distance is inact
 bool isHdrWhiteRow(const MenuRowDef& d) {
     return strcmp(d.section, "advanced") == 0 &&
            (strcmp(d.key, "hdr_scene_nits") == 0 || strcmp(d.key, "hdr_ui_nits") == 0 || strcmp(d.key, "hdr_peak_nits") == 0 ||
-            strcmp(d.key, "hdr_rolloff") == 0 || strcmp(d.key, "hdr_calibration") == 0);
+            strcmp(d.key, "hdr_rolloff") == 0 || strcmp(d.key, "hdr_calibration") == 0 ||
+            strcmp(d.key, "hdr_release") == 0 || strcmp(d.key, "hdr_gamma") == 0);
 }
 
 bool hdrWhiteRowDisabled() { return !hdrOutputOn(); }
@@ -1391,7 +1392,8 @@ std::string displayValue(const MenuRowDef& d, const std::string& v) {
             return menuFormatNumber(d, atof(v.c_str()));
         case MenuKind::Choice: {
             // The HDR whites' and peak's Auto shows the value it gives (choicesOf labels it, 2026-11-29); unset reads as Auto.
-            if (isHdrWhiteRow(d) && strcmp(d.key, "hdr_rolloff") != 0 && strcmp(d.key, "hdr_calibration") != 0) {
+            if (strcmp(d.section, "advanced") == 0 &&
+                (strcmp(d.key, "hdr_scene_nits") == 0 || strcmp(d.key, "hdr_ui_nits") == 0 || strcmp(d.key, "hdr_peak_nits") == 0)) {
                 if (v.empty() || _stricmp(v.c_str(), "auto") == 0) {
                     for (const ChoiceItem& c : choicesOf(d))
                         if (_stricmp(c.value.c_str(), "auto") == 0) return c.label;
