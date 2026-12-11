@@ -152,6 +152,7 @@ inline bool flatProfileReadsKey(const char* key) {
         // fix.hdr's brightness in nits (hdr_output.cpp, hdrrules::resolveNits): scene white, interface white and peak, read once
         // at startup. Unlisted, getFloat would never see the file and HDR would keep its defaults whatever the user wrote.
         std::strcmp(key, "advanced.hdr_scene_nits") == 0 ||
+        std::strcmp(key, "advanced.hdr_map_nits") == 0 ||
         std::strcmp(key, "advanced.hdr_ui_nits") == 0 ||
         std::strcmp(key, "advanced.hdr_peak_nits") == 0 ||
         // fix.hdr's shadow decode (hdr_output.cpp): srgb | 2.2, srgb by default. Live.

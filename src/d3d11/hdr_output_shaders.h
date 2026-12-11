@@ -696,7 +696,32 @@ float3 anchoredShoulder(float3 color, float peak, float anchor, float strength) 
 )HLSL"
 R"HLSL(
 #ifdef EDVR_LIVE_NITS
-float3 mapApplyAgxHighlights(float3 preY, float peakRatio, bool doKnee) {
+float mapPqFromNits(float nits) {
+    const float y = pow(max(nits, 0.0) / 10000.0, 0.1593017578125);
+    return pow((0.8359375 + 18.8515625 * y) / (1.0 + 18.6875 * y), 78.84375);
+}
+float mapNitsFromPq(float e) {
+    const float ep = pow(max(e, 0.0), 1.0 / 78.84375);
+    const float num = max(ep - 0.8359375, 0.0);
+    return 10000.0 * pow(num / max(18.8515625 - 18.6875 * ep, 1e-9), 1.0 / 0.1593017578125);
+}
+#define MAP_AUTO_HUE_LEVEL 14.0
+float mapAutoHueRolloff(float m, float P, float sceneNits) {
+    const float K = min(1.0, 0.8 * P);
+    if (!(m > K)) return m;
+    const float S = max(sceneNits, 1.0);
+    const float ek = mapPqFromNits(K * S);
+    const float ep = mapPqFromNits(P * S);
+    const float emax = mapPqFromNits(MAP_AUTO_HUE_LEVEL * S);
+    const float em = mapPqFromNits(m * S);
+    const float s = (emax - ek) / max(ep - ek, 1e-6);
+    if (s <= 1.0) return min(m, P);
+    const float a = 1.0 / (s - 1.0);
+    const float T = (em - ek) / max(emax - ek, 1e-6);
+    const float eout = ek + (ep - ek) * T * (1.0 + a) / (T + a);
+    return min(mapNitsFromPq(eout) / S, P);
+}
+float3 mapApplyAgxHighlights(float3 preY, float peakRatio, float sceneNits, bool autoRel, bool doKnee) {
     const float prePeak = max(max(preY.r, preY.g), preY.b);
     if (!(prePeak > 1.0)) return preY;
     static const float3x3 kAgxInset = float3x3(
@@ -709,14 +734,21 @@ float3 mapApplyAgxHighlights(float3 preY, float peakRatio, bool doKnee) {
         -0.0529716355, -0.0980434501,  1.1510736726);
     const float agxCeil = max(peakRatio, 3.0);
     float3 v = mul(kAgxInset, max(preY, 0.0));
-    v = doKnee ? kneeRolloff(v, agxCeil) : anchoredShoulder(v, agxCeil, ANCHOR, SHOULDER_COMPRESSION);
+    if (autoRel) {
+        v = float3(mapAutoHueRolloff(v.r, agxCeil, sceneNits),
+                   mapAutoHueRolloff(v.g, agxCeil, sceneNits),
+                   mapAutoHueRolloff(v.b, agxCeil, sceneNits));
+    } else {
+        v = doKnee ? kneeRolloff(v, agxCeil) : anchoredShoulder(v, agxCeil, ANCHOR, SHOULDER_COMPRESSION);
+    }
     const float vMax = max(max(v.r, v.g), v.b);
     const float tOut = saturate((vMax - 1.0) / max(agxCeil - 1.0, 0.25));
     float3 outRgb = lerp(max(mul(kAgxOutset, v), 0.0), v, tOut);
     const float outMax0 = max(max(outRgb.r, outRgb.g), outRgb.b);
     const float gWhite = 1.0 - 1.0 / (0.08 * max(prePeak - outMax0, 0.0) + 1.0);
     outRgb = lerp(outRgb, outMax0.xxx, gWhite);
-    const float targetPeak = doKnee ? kneeRolloff(prePeak.xxx, peakRatio).x
+    const float targetPeak = autoRel ? mapAutoHueRolloff(prePeak, peakRatio, sceneNits)
+                           : doKnee ? kneeRolloff(prePeak.xxx, peakRatio).x
                                     : anchoredShoulder(prePeak.xxx, peakRatio, ANCHOR, SHOULDER_COMPRESSION).x;
     const float outMax = max(max(outRgb.r, outRgb.g), outRgb.b);
     if (outMax > 0.0) outRgb *= targetPeak / outMax;
@@ -775,10 +807,14 @@ float4 mapTone(float4 scene, float3 bloom) {
     const bool doHue = HDR_TONE_HUE_PRESERVE != 0;
     const bool doKnee = HDR_TONE_KNEE != 0;
 #endif
-    float3 y = pow(g, DISPLAY_GAMMA);
+    // Decode SDR [0..1] with gamma 2.2, then continue on its C1 tangent (slope 2.2) above 1.0 so
+    // map highlights grow linearly instead of exploding by g^2.2 (which made a single solar flare
+    // ~6.4x brighter than the rest of the star body).
+    float3 y = g <= 1.0 ? pow(g, DISPLAY_GAMMA) : 1.0 + DISPLAY_GAMMA * (g - 1.0);
     if (doHue) {
 #ifdef EDVR_LIVE_NITS
-        y = mapApplyAgxHighlights(y, PEAK_RATIO, doKnee);
+        const bool autoRel = (liveFlags & 128u) != 0u;
+        y = mapApplyAgxHighlights(y, PEAK_RATIO, DIFFUSE_WHITE_NITS, autoRel, doKnee);
 #else
         const float peakChannel = max(max(y.r, y.g), y.b);
         if (doKnee) {

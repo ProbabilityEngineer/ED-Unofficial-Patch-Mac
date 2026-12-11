@@ -758,7 +758,7 @@ const char* stationWindowDistanceRefusal() { return "Window 3D distance is inact
 // build) leaves them dimmed too. The hint says which of the three it is.
 bool isHdrWhiteRow(const MenuRowDef& d) {
     return strcmp(d.section, "advanced") == 0 &&
-           (strcmp(d.key, "hdr_scene_nits") == 0 || strcmp(d.key, "hdr_ui_nits") == 0 || strcmp(d.key, "hdr_peak_nits") == 0 ||
+           (strcmp(d.key, "hdr_scene_nits") == 0 || strcmp(d.key, "hdr_map_nits") == 0 || strcmp(d.key, "hdr_ui_nits") == 0 || strcmp(d.key, "hdr_peak_nits") == 0 ||
             strcmp(d.key, "hdr_rolloff") == 0 || strcmp(d.key, "hdr_calibration") == 0 ||
             strcmp(d.key, "hdr_release") == 0 || strcmp(d.key, "hdr_gamma") == 0);
 }
@@ -1303,7 +1303,7 @@ std::vector<ChoiceItem> choicesOf(const MenuRowDef& d) {
     // The HDR scene white, UI white and peak rows (2026-11-29): Auto carries the value it gives now ("Auto (283)") and sits among the
     // numbers where that value falls, so stepping the row passes through it in order. Where there is no EDR reading it stays first.
     if (strcmp(d.section, "advanced") == 0 &&
-        (strcmp(d.key, "hdr_scene_nits") == 0 || strcmp(d.key, "hdr_ui_nits") == 0 || strcmp(d.key, "hdr_peak_nits") == 0)) {
+        (strcmp(d.key, "hdr_scene_nits") == 0 || strcmp(d.key, "hdr_map_nits") == 0 || strcmp(d.key, "hdr_ui_nits") == 0 || strcmp(d.key, "hdr_peak_nits") == 0)) {
         float white = 0.0f, peak = 0.0f;
         size_t autoAt = out.size();
         for (size_t i = 0; i < out.size(); ++i)
@@ -1335,7 +1335,7 @@ std::vector<ChoiceItem> choicesOf(const MenuRowDef& d) {
         // - HDR scene white: only offer choices <= displayPeak / 1.25 (so there is always >= 1.25x headroom; Auto always stays).
         float dispWhite = 0.0f, dispPeak = 0.0f;
         const bool hasDisp = hdrOutputAutoNits(&dispWhite, &dispPeak) && dispPeak > 0.0f;
-        if (strcmp(d.key, "hdr_scene_nits") == 0 && hasDisp) {
+        if ((strcmp(d.key, "hdr_scene_nits") == 0 || strcmp(d.key, "hdr_map_nits") == 0) && hasDisp) {
             const float maxScene = dispPeak / hdrrules::kMinPeakOverScene;
             out.erase(std::remove_if(out.begin(), out.end(),
                                      [&](const ChoiceItem& c) {
@@ -1410,7 +1410,7 @@ std::string displayValue(const MenuRowDef& d, const std::string& v) {
         case MenuKind::Choice: {
             // The HDR whites' and peak's Auto shows the value it gives (choicesOf labels it, 2026-11-29); unset reads as Auto.
             if (strcmp(d.section, "advanced") == 0 &&
-                (strcmp(d.key, "hdr_scene_nits") == 0 || strcmp(d.key, "hdr_ui_nits") == 0 || strcmp(d.key, "hdr_peak_nits") == 0)) {
+                (strcmp(d.key, "hdr_scene_nits") == 0 || strcmp(d.key, "hdr_map_nits") == 0 || strcmp(d.key, "hdr_ui_nits") == 0 || strcmp(d.key, "hdr_peak_nits") == 0)) {
                 if (v.empty() || _stricmp(v.c_str(), "auto") == 0) {
                     for (const ChoiceItem& c : choicesOf(d))
                         if (_stricmp(c.value.c_str(), "auto") == 0) return c.label;
