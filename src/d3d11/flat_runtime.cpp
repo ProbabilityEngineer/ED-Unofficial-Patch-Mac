@@ -3926,6 +3926,7 @@ void flatRuntimeBeforePresent() {
     // The census's whole-frame GPU span ends here, just before the real Present.
     if (owner()) gpuFrameClose(state());
 }
+bool flatRuntimeMapOpen() { return flatRuntimeMapOpenFrame(); }
 // fix.hdr's output transform (hdr_output.cpp, hdrOutputBeforePresent): a timestamp pair around its encode, which runs
 // after the frame span above has closed, so it opens its own disjoint scope like any span with none to borrow. Owner
 // thread and the runtime's own immediate context only (the timer is read back on it in gpuPoll); anything else, or

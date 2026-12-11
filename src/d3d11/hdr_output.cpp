@@ -1326,11 +1326,12 @@ void refreshSettings(ID3D11DeviceContext* context) {
                     grading ? "applied" : "off");
 }
 
-// True when Status.json says a map (Galaxy 6, System 7, Orrery 8) is open.
+// True when a map (Galaxy 6, System 7, Orrery 8) is open this frame — uses flatRuntimeMapOpen() in flat (which covers both
+// Status.json GuiFocus and the on-foot map canvas fallback, since journalWatchActive() is VR-only and returns false in flat).
 bool isMapGuiFocus() {
-    if (!journalWatchActive()) return false;
+    if (runtimeFlatProfile()) return flatRuntimeMapOpen();
     uint32_t guiFocus = 0;
-    return journalFlatGuiFocus(&guiFocus) && (guiFocus == 6u || guiFocus == 7u || guiFocus == 8u);
+    return journalGuiFocus(&guiFocus) && (guiFocus == 6u || guiFocus == 7u || guiFocus == 8u);
 }
 
 // The auto whites, from the EDR thread's latest reading, checked every frame. Logs a change of 1% or more, at most every 2 s, and says once
@@ -2641,9 +2642,9 @@ bool hdrOutputNitsBind(ID3D11DeviceContext* ctx, ID3D11Buffer** saved, bool outp
     const bool hudTone = ps != g.copyPs && ps != g.toneMapPs && ps != g.toneShopPs && g.nitsHudCb && g.hudPeak > 0.0f && uiLayerHudToneStep();
     if (hudTone) ++g_nitsBinds.hudTone;
     // MapTone (ps 9270C355389DA302) is also used by the spinning-ship loading screen (census 2026-12-11): only apply HDR map tone when
-    // Status.json reports a map (Galaxy 6, System 7, Orrery 8), or when the journal watcher is off. Outside a map, run vanilla SDR curve.
+    // a map (Galaxy 6, System 7, Orrery 8) is open. Outside a map, run vanilla SDR curve so the loading hologram keeps its orange colour.
     bool mapSdr = false;
-    if (ps == g.toneMapPs && g.nitsMapSdrCb && journalWatchActive()) {
+    if (ps == g.toneMapPs && g.nitsMapSdrCb) {
         mapSdr = !isMapGuiFocus();
         if (mapSdr) ++g_nitsBinds.toneMapSdr;
     }

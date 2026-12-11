@@ -273,4 +273,6 @@ struct FlatRuntimeDrawScope {
     // binds H for this draw. Declines quietly (the copy route then serves the frame) and never leaves H half-written.
     void treatHdr(const FlatMonoFrame& selected, uint32_t srvSlot);
 };
+// Galaxy Map (6), System Map (7), or Orrery (8) open this frame (Status.json GuiFocus when seated, or map canvas draw on foot).
+bool flatRuntimeMapOpen();
 } // namespace edvr
