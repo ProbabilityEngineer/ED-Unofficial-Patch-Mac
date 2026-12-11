@@ -1330,16 +1330,33 @@ std::vector<ChoiceItem> choicesOf(const MenuRowDef& d) {
             }
             out.insert(out.begin() + static_cast<std::ptrdiff_t>(at), item);
         }
-        // The peak row offers only peaks that run as chosen (2026-11-29): one below 1.25 x the scene white in use runs as that, so it
-        // is not a choice. Auto always stays.
-        float scene = 0.0f, ui = 0.0f, live = 0.0f;
-        if (strcmp(d.key, "hdr_peak_nits") == 0 && hdrOutputLiveNits(&scene, &ui, &live)) {
-            const float floorNits = scene * 1.25f;
+        // Live display-capability filtering across monitors:
+        // - HDR peak: only offer choices within [1.25 x scene white, displayPeak] (Auto always stays).
+        // - HDR scene white: only offer choices <= displayPeak / 1.25 (so there is always >= 1.25x headroom; Auto always stays).
+        float dispWhite = 0.0f, dispPeak = 0.0f;
+        const bool hasDisp = hdrOutputAutoNits(&dispWhite, &dispPeak) && dispPeak > 0.0f;
+        if (strcmp(d.key, "hdr_scene_nits") == 0 && hasDisp) {
+            const float maxScene = dispPeak / hdrrules::kMinPeakOverScene;
             out.erase(std::remove_if(out.begin(), out.end(),
                                      [&](const ChoiceItem& c) {
                                          if (_stricmp(c.value.c_str(), "auto") == 0) return false;
                                          const float v = static_cast<float>(atof(c.value.c_str()));
-                                         return v > 0.0f && v + 0.5f < floorNits;
+                                         return v > 0.0f && v > maxScene + 0.5f;
+                                     }),
+                      out.end());
+        }
+        float scene = 0.0f, ui = 0.0f, live = 0.0f;
+        if (strcmp(d.key, "hdr_peak_nits") == 0) {
+            const bool hasLive = hdrOutputLiveNits(&scene, &ui, &live);
+            const float floorNits = hasLive ? scene * hdrrules::kMinPeakOverScene : 0.0f;
+            out.erase(std::remove_if(out.begin(), out.end(),
+                                     [&](const ChoiceItem& c) {
+                                         if (_stricmp(c.value.c_str(), "auto") == 0) return false;
+                                         const float v = static_cast<float>(atof(c.value.c_str()));
+                                         if (!(v > 0.0f)) return false;
+                                         if (hasLive && v + 0.5f < floorNits) return true;
+                                         if (hasDisp && v > dispPeak + 0.5f) return true;
+                                         return false;
                                      }),
                       out.end());
         }
