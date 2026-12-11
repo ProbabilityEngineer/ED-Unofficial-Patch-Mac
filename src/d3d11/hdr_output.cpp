@@ -192,6 +192,7 @@ struct State {
     // advanced.hdr_scene_nits / hdr_ui_nits = auto (2026-11-16): the white follows macOS's SDR white; hdr_peak_nits = auto
     // (2026-11-29): the peak follows the panel's potential headroom (hdrrules::applyAutoNits), of the display the window is on.
     bool autoScene = false, autoUi = false, autoPeak = false;
+    bool inMap = false;   // Status.json GuiFocus 6/7/8 (Galaxy/System/Orrery): maps align to macOS SDR white automatically
     int edrScreenNoted = 0;
     // A new EDR reading takes effect once it has held for kEdrSettleMs (2026-11-29): while macOS ramps the brightness it reports passing
     // values (the F8 peak row flashed "1400 (... in use)" as the auto white jumped and the 1.25 x floor with it).
@@ -1303,7 +1304,7 @@ void refreshSettings(ID3D11DeviceContext* context) {
     g.grading = grading;
     g.knee = knee;
     g.baseNits = hdrrules::resolveNits(scene, ui, peak, g.displayPeak);
-    g.nits = hdrrules::applyAutoNits(g.baseNits, autoScene, autoUi, g.autoPeak, g.edr);
+    g.nits = hdrrules::applyAutoNits(g.baseNits, g.autoScene || g.inMap, g.autoUi, g.autoPeak, g.edr);
     if (displayMap) g.nits.peak = hdrrules::displayMapPeakNits(peak, g.nits.scene);
     applyAutoRelease(&g.nits, g.edr);
     if (uiFollows) g.nits.ui = g.nits.scene;
@@ -1325,10 +1326,17 @@ void refreshSettings(ID3D11DeviceContext* context) {
                     grading ? "applied" : "off");
 }
 
+// True when Status.json says a map (Galaxy 6, System 7, Orrery 8) is open.
+bool isMapGuiFocus() {
+    if (!journalWatchActive()) return false;
+    uint32_t guiFocus = 0;
+    return journalFlatGuiFocus(&guiFocus) && (guiFocus == 6u || guiFocus == 7u || guiFocus == 8u);
+}
+
 // The auto whites, from the EDR thread's latest reading, checked every frame. Logs a change of 1% or more, at most every 2 s, and says once
 // why auto cannot follow (no DXMT, no usable reading yet).
 void refreshAutoWhite(ID3D11DeviceContext* context) {
-    if (!g.autoScene && !g.autoUi && !g.autoPeak) return;
+    if (!g.autoScene && !g.autoUi && !g.autoPeak && !g.inMap) return;
     const int state = g_edrState.load(std::memory_order_acquire);
     if (state == 0) return;
     const ULONGLONG now = GetTickCount64();
@@ -1376,7 +1384,7 @@ void refreshAutoWhite(ID3D11DeviceContext* context) {
                         : screen == 3 ? "a monitor that is not the primary, but winemetal names no secondary display"
                                       : "the primary monitor");
     }
-    hdrrules::HdrNits next = hdrrules::applyAutoNits(g.baseNits, g.autoScene, g.autoUi, g.autoPeak, r);
+    hdrrules::HdrNits next = hdrrules::applyAutoNits(g.baseNits, g.autoScene || g.inMap, g.autoUi, g.autoPeak, r);
     if (g.displayMap) next.peak = hdrrules::displayMapPeakNits(g.cfgPeak, next.scene);
     applyAutoRelease(&next, r);
     if (g.uiFollowsScene) next.ui = next.scene;
@@ -1395,6 +1403,32 @@ void refreshAutoWhite(ID3D11DeviceContext* context) {
                         r.current, r.potential, r.reference, hdrrules::edrSdrWhiteNits(r), g.nits.scene, g.autoScene ? " (auto)" : "",
                         g.nits.ui, g.autoUi ? " (auto)" : "", g.nits.peak, g.autoPeak ? " (auto: 100 x potential)" : "");
     }
+}
+
+// Maps (Galaxy/System/Orrery) are mostly SDR-range UI/icons with no auto-exposure lift, so lowering HDR scene white to 203-300 nits
+// makes them much darker than in-game. Align maps automatically to macOS SDR white (same as Auto) while a map is open.
+void refreshMapWhite(ID3D11DeviceContext* context) {
+    const bool inMap = isMapGuiFocus();
+    if (inMap == g.inMap) return;
+    g.inMap = inMap;
+    if (g.autoScene) return;   // already following macOS SDR white
+    if (inMap && g_edrState.load(std::memory_order_acquire) == 1) {
+        hdrrules::EdrReading latest;
+        latest.current = g_edrCurrent.load(std::memory_order_relaxed);
+        latest.potential = g_edrPotential.load(std::memory_order_relaxed);
+        latest.reference = g_edrReference.load(std::memory_order_relaxed);
+        if (hdrrules::edrUsable(latest)) g.edr = latest;
+    }
+    hdrrules::HdrNits next = hdrrules::applyAutoNits(g.baseNits, g.autoScene || g.inMap, g.autoUi, g.autoPeak, g.edr);
+    if (g.displayMap) next.peak = hdrrules::displayMapPeakNits(g.cfgPeak, next.scene);
+    applyAutoRelease(&next, g.edr);
+    if (g.uiFollowsScene) next.ui = next.scene;
+    if (next.scene == g.nits.scene && next.ui == g.nits.ui && next.peak == g.nits.peak) return;
+    g.nits = next;
+    uploadNits(context);
+    Log::get().note("hdr: map brightness: %s -> scene white %.1f, UI white %.1f, peak %.0f nits",
+                    inMap ? "map open (aligned to macOS SDR white)" : "map closed (restored HDR scene white)",
+                    g.nits.scene, g.nits.ui, g.nits.peak);
 }
 
 // The display's peak luminance as DXGI reports it (DXMT: the panel's potential
@@ -2610,9 +2644,7 @@ bool hdrOutputNitsBind(ID3D11DeviceContext* ctx, ID3D11Buffer** saved, bool outp
     // Status.json reports a map (Galaxy 6, System 7, Orrery 8), or when the journal watcher is off. Outside a map, run vanilla SDR curve.
     bool mapSdr = false;
     if (ps == g.toneMapPs && g.nitsMapSdrCb && journalWatchActive()) {
-        uint32_t guiFocus = 0;
-        const bool inMap = journalFlatGuiFocus(&guiFocus) && (guiFocus == 6u || guiFocus == 7u || guiFocus == 8u);
-        mapSdr = !inMap;
+        mapSdr = !isMapGuiFocus();
         if (mapSdr) ++g_nitsBinds.toneMapSdr;
     }
     ID3D11Buffer* nits = hudTone ? g.nitsHudCb : mapSdr ? g.nitsMapSdrCb : g.nitsCb;
@@ -2745,6 +2777,7 @@ void hdrOutputBeforePresent(IDXGISwapChain* swapChain, ID3D11DeviceContext* cont
     // After this frame's encode, so a whole frame (tone, copy, encode) uses one white; the next frame starts with the new one.
     refreshSettings(context);
     refreshAutoWhite(context);
+    refreshMapWhite(context);
     sceneLightTick(context);
     {
         const uint64_t now = GetTickCount64();
