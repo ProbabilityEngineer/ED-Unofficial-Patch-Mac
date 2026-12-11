@@ -124,6 +124,10 @@ inline constexpr FlatPageRow kFlatDebugRows[] = {
     {"advanced", "haze_count", FlatRowRead::Allowlist},
     // HDR scene light in the log (2026-12-02): advanced.hdr_scene_log, the 30 s "hdr scene light" line. Live, off by default. After haze_count: edvr.ini order.
     {"advanced", "hdr_scene_log", FlatRowRead::Allowlist},
+    // HDR A/B evaluation switches (live, Debug tab): transfer curve, OKLab highlight chroma roll-off, unified map Auto curve.
+    {"advanced", "hdr_gamma", FlatRowRead::Allowlist},
+    {"advanced", "hdr_chroma_rolloff", FlatRowRead::Allowlist},
+    {"advanced", "hdr_map_curve", FlatRowRead::Allowlist},
 };
 inline constexpr size_t kFlatDebugRowCount = sizeof(kFlatDebugRows) / sizeof(kFlatDebugRows[0]);
 // The generated page name the Debug rows carry (the `menu debug` token).

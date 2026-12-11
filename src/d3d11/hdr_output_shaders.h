@@ -336,6 +336,53 @@ float autoHueRolloff(float m, float P) {
     return K + (P - K) * T * (1.0 + a) / (T + a);
 }
 #endif
+)HLSL"
+R"HLSL(
+// Perceptual path-to-white in OKLab (exact D65 linear BT.709 <-> OKLab, keeping lightness L and OKLab hue fixed while
+// gently reducing chroma above scene white 1.0; SDR <= 1.0 is untouched). Controlled live by advanced.hdr_chroma_rolloff
+// (liveFlags bit 256 enabled, bit 512 strong).
+float3 oklabChromaRolloff(float3 rgb, float chromaScale) {
+    if (chromaScale >= 0.9999) return rgb;
+    float3 c = max(rgb, 0.0);
+    float l = 0.4122214708 * c.r + 0.5363325363 * c.g + 0.0514459929 * c.b;
+    float m = 0.2119034982 * c.r + 0.6806995451 * c.g + 0.1073969566 * c.b;
+    float s = 0.0883024619 * c.r + 0.2817188376 * c.g + 0.6299787005 * c.b;
+    float l_ = pow(max(l, 0.0), 1.0 / 3.0);
+    float m_ = pow(max(m, 0.0), 1.0 / 3.0);
+    float s_ = pow(max(s, 0.0), 1.0 / 3.0);
+    float L = 0.2104542553 * l_ + 0.7936177850 * m_ - 0.0040720468 * s_;
+    float a = (1.9779984951 * l_ - 2.4285922050 * m_ + 0.4505937099 * s_) * chromaScale;
+    float b = (0.0259040371 * l_ + 0.7827717662 * m_ - 0.8086757660 * s_) * chromaScale;
+    float l2 = L + 0.3963377774 * a + 0.2158037573 * b;
+    float m2 = L - 0.1055613458 * a - 0.0638541728 * b;
+    float s2 = L - 0.0894841775 * a - 1.2914855480 * b;
+    float l3 = l2 * l2 * l2, m3 = m2 * m2 * m2, s3 = s2 * s2 * s2;
+    float3 outRgb = float3(
+        +4.0767416621 * l3 - 3.3077115913 * m3 + 0.2309699292 * s3,
+        -1.2684380046 * l3 + 2.6097574011 * m3 - 0.3413193965 * s3,
+        -0.0041960863 * l3 - 0.7034186147 * m3 + 1.7076147010 * s3);
+    return max(outRgb, 0.0);
+}
+float3 applyChromaRolloff(float3 y, float prePeak, float peakRatio, uint flags) {
+    if ((flags & 256u) == 0u || !(prePeak > 1.0)) return y;
+    const float rolled = max(max(y.r, y.g), y.b);
+    const float t = saturate((rolled - 1.0) / max(peakRatio - 1.0, 0.25));
+    const float comp = saturate(1.0 - rolled / max(prePeak, 1e-6));
+    const float u = max(t, comp);
+    const float floorChroma = (flags & 512u) != 0u ? 0.15 : 0.45;
+    float3 outRgb = oklabChromaRolloff(y, lerp(1.0, floorChroma, u));
+    const float outMax = max(max(outRgb.r, outRgb.g), outRgb.b);
+    if (outMax > peakRatio && outMax > 0.0) outRgb *= peakRatio / outMax;
+    return outRgb;
+}
+float3 encodeSceneDisplay(float3 y, uint flags) {
+    float3 c = max(y, 0.0);
+    if ((flags & 4096u) != 0u) {
+        float3 srgb = (c <= 0.0031308) ? c * 12.92 : 1.055 * pow(max(c, 1e-12), 1.0 / 2.4) - 0.055;
+        return (c <= 1.0) ? srgb : pow(c, 1.0 / DISPLAY_GAMMA);
+    }
+    return pow(c, 1.0 / DISPLAY_GAMMA);
+}
 
 // RenoDX ApplyAnchoredCInfinityShoulder from common.hlsli: identity through the
 // anchor and its derivative, then approaching peak monotonically and concave
@@ -461,6 +508,7 @@ float4 m(float3 v0 : TEXCOORD1) : SV_Target {
         y = max(signPow(gameGrading(signPow(y, 1.0 / DISPLAY_GAMMA)), DISPLAY_GAMMA), 0.0);
 #endif
 #ifdef EDVR_LIVE_NITS
+    const float prePeak = max(max(y.r, y.g), y.b);
     if (autoRel) {
         // Auto fits the display itself. channel: its curve reaches the peak at the level it keeps, so only the clip is left, per
         // channel. hue: Vivid's curve came through, and its brightest channel is rolled off here to reach the peak at 100 x mid grey,
@@ -469,6 +517,7 @@ float4 m(float3 v0 : TEXCOORD1) : SV_Target {
             const float peakChannel = max(max(y.r, y.g), y.b);
             const float rolled = min(autoHueRolloff(peakChannel, PEAK_RATIO), PEAK_RATIO);
             y *= peakChannel > 0.0 ? rolled / peakChannel : 1.0;
+            if (edvrRelease.w <= 0.0) y = applyChromaRolloff(y, prePeak, PEAK_RATIO, liveFlags);
         } else {
             y = min(y, PEAK_RATIO);
         }
@@ -485,6 +534,9 @@ float4 m(float3 v0 : TEXCOORD1) : SV_Target {
                                                     SHOULDER_COMPRESSION).x;
             y *= (peakChannel > ANCHOR) ? shoulderedPeak / peakChannel : 1.0;
         }
+#ifdef EDVR_LIVE_NITS
+        if (edvrRelease.w <= 0.0) y = applyChromaRolloff(y, prePeak, PEAK_RATIO, liveFlags);
+#endif
     } else {
         y = doKnee ? kneeRolloff(y, PEAK_RATIO) : anchoredShoulder(y, PEAK_RATIO, ANCHOR, SHOULDER_COMPRESSION);
     }
@@ -536,7 +588,11 @@ float4 m(float3 v0 : TEXCOORD1) : SV_Target {
     // mid-grey that Elite meant as 0.21 of white arrives as 0.5 of white.
     // The single decode to linear happens once, at Present, in the OUTDECODE
     // pass (OUTPUT_DECODE in src/edhdr.cpp) - RenoDX's FinalizeOutput slot.
+#ifdef EDVR_LIVE_NITS
+    y = encodeSceneDisplay(y, liveFlags);
+#else
     y = pow(max(y, 0.0), 1.0 / DISPLAY_GAMMA);
+#endif
     return float4(y, 1.0);
 })HLSL";
 
@@ -626,6 +682,58 @@ float3 anchoredShoulder(float3 color, float peak, float anchor, float strength) 
     float3 denom = mad(dist, flat_weight, shoulder_range);
     return mad(shoulder_range, dist / denom, color - dist);
 }
+#define MAP_AUTO_HUE_LEVEL (1.95752308422 * 99.0 * 0.119121851127 + 0.163979921774)
+float mapAutoHueRolloff(float m, float P) {
+    const float K = min(1.0, 0.8 * P);
+    if (!(m > K)) return m;
+    const float s = (MAP_AUTO_HUE_LEVEL - K) / max(P - K, 1e-6);
+    if (s <= 1.0) return m;
+    const float a = 1.0 / (s - 1.0);
+    const float T = (m - K) / (MAP_AUTO_HUE_LEVEL - K);
+    return K + (P - K) * T * (1.0 + a) / (T + a);
+}
+float3 oklabChromaRolloff(float3 rgb, float chromaScale) {
+    if (chromaScale >= 0.9999) return rgb;
+    float3 c = max(rgb, 0.0);
+    float l = 0.4122214708 * c.r + 0.5363325363 * c.g + 0.0514459929 * c.b;
+    float m = 0.2119034982 * c.r + 0.6806995451 * c.g + 0.1073969566 * c.b;
+    float s = 0.0883024619 * c.r + 0.2817188376 * c.g + 0.6299787005 * c.b;
+    float l_ = pow(max(l, 0.0), 1.0 / 3.0);
+    float m_ = pow(max(m, 0.0), 1.0 / 3.0);
+    float s_ = pow(max(s, 0.0), 1.0 / 3.0);
+    float L = 0.2104542553 * l_ + 0.7936177850 * m_ - 0.0040720468 * s_;
+    float a = (1.9779984951 * l_ - 2.4285922050 * m_ + 0.4505937099 * s_) * chromaScale;
+    float b = (0.0259040371 * l_ + 0.7827717662 * m_ - 0.8086757660 * s_) * chromaScale;
+    float l2 = L + 0.3963377774 * a + 0.2158037573 * b;
+    float m2 = L - 0.1055613458 * a - 0.0638541728 * b;
+    float s2 = L - 0.0894841775 * a - 1.2914855480 * b;
+    float l3 = l2 * l2 * l2, m3 = m2 * m2 * m2, s3 = s2 * s2 * s2;
+    float3 outRgb = float3(
+        +4.0767416621 * l3 - 3.3077115913 * m3 + 0.2309699292 * s3,
+        -1.2684380046 * l3 + 2.6097574011 * m3 - 0.3413193965 * s3,
+        -0.0041960863 * l3 - 0.7034186147 * m3 + 1.7076147010 * s3);
+    return max(outRgb, 0.0);
+}
+float3 applyChromaRolloff(float3 y, float prePeak, float peakRatio, uint flags) {
+    if ((flags & 256u) == 0u || !(prePeak > 1.0)) return y;
+    const float rolled = max(max(y.r, y.g), y.b);
+    const float t = saturate((rolled - 1.0) / max(peakRatio - 1.0, 0.25));
+    const float comp = saturate(1.0 - rolled / max(prePeak, 1e-6));
+    const float u = max(t, comp);
+    const float floorChroma = (flags & 512u) != 0u ? 0.15 : 0.45;
+    float3 outRgb = oklabChromaRolloff(y, lerp(1.0, floorChroma, u));
+    const float outMax = max(max(outRgb.r, outRgb.g), outRgb.b);
+    if (outMax > peakRatio && outMax > 0.0) outRgb *= peakRatio / outMax;
+    return outRgb;
+}
+float3 encodeSceneDisplay(float3 y, uint flags) {
+    float3 c = max(y, 0.0);
+    if ((flags & 4096u) != 0u) {
+        float3 srgb = (c <= 0.0031308) ? c * 12.92 : 1.055 * pow(max(c, 1e-12), 1.0 / 2.4) - 0.055;
+        return (c <= 1.0) ? srgb : pow(c, 1.0 / DISPLAY_GAMMA);
+    }
+    return pow(c, 1.0 / DISPLAY_GAMMA);
+}
 
 // The whole pass on one pixel's samples: scene (t0, with its alpha) and bloom (t1).
 float4 mapTone(float4 scene, float3 bloom) {
@@ -638,12 +746,17 @@ float4 mapTone(float4 scene, float3 bloom) {
     const float alpha = clamp(s.a, 0.0, cap);
 
     // The curve to the release, then its tangent there: same value, same slope, rising without a ceiling. edvrNits.w (live flags, as
-    // the world's tone reads them): 16 late, 128 auto fitted; neither (and not unbound) is midgrey or scene light, Vivid.
+    // the world's tone reads them): 16 late, 128 auto fitted, 1024 unified map Auto (midgrey + flight's autoHueRolloff).
 #ifdef EDVR_LIVE_NITS
     const uint releaseFlags = (uint)(edvrNits.w + 0.5);
-    const float releaseY = releaseFlags == 0 ? MAP_RELEASE_Y : (releaseFlags & 128) != 0 ? MAP_RELEASE_AUTO
-                         : (releaseFlags & 16) != 0 ? MAP_RELEASE_LATE : MAP_RELEASE_MIDGREY;
+    const bool autoMap = (releaseFlags & 128u) != 0u;
+    const bool mapUnified = (releaseFlags & 1024u) != 0u;
+    const float releaseY = releaseFlags == 0u ? MAP_RELEASE_Y
+                         : autoMap ? (mapUnified ? MAP_RELEASE_MIDGREY : MAP_RELEASE_AUTO)
+                         : (releaseFlags & 16u) != 0u ? MAP_RELEASE_LATE : MAP_RELEASE_MIDGREY;
 #else
+    const bool autoMap = false;
+    const bool mapUnified = false;
     const float releaseY = MAP_RELEASE_Y;
 #endif
     const float xr = mapRelease(releaseY);
@@ -656,27 +769,33 @@ float4 mapTone(float4 scene, float3 bloom) {
     const float l = dot(g, float3(0.308600008, 0.609399974, 0.0820000023));
     g = max(cb2[10].z * (g - l) + l, 0.0);
 
-    // Highlights to the display's peak, in scene whites, as the world's tone does (advanced.hdr_highlights, hdr_rolloff).
+    // Highlights to the display's peak, in scene whites, as the world's tone does (advanced.hdr_highlights, hdr_rolloff, hdr_map_curve).
 #ifdef EDVR_LIVE_NITS
-    const uint liveFlags = (uint)(edvrNits.w + 0.5);
-    const bool doHue = liveFlags != 0 ? (liveFlags & 2) != 0 : HDR_TONE_HUE_PRESERVE != 0;
-    const bool doKnee = liveFlags != 0 ? (liveFlags & 8) != 0 : HDR_TONE_KNEE != 0;
+    const uint liveFlags = releaseFlags;
+    const bool doHue = liveFlags != 0u ? (liveFlags & 2u) != 0u : HDR_TONE_HUE_PRESERVE != 0;
+    const bool doKnee = liveFlags != 0u ? (liveFlags & 8u) != 0u : HDR_TONE_KNEE != 0;
 #else
+    const uint liveFlags = 0u;
     const bool doHue = HDR_TONE_HUE_PRESERVE != 0;
     const bool doKnee = HDR_TONE_KNEE != 0;
 #endif
     float3 y = pow(g, DISPLAY_GAMMA);
+    const float prePeak = max(max(y.r, y.g), y.b);
     if (doHue) {
-        const float peakChannel = max(max(y.r, y.g), y.b);
-        if (doKnee)
-            y *= peakChannel > KNEE_FRACTION * PEAK_RATIO ? kneeRolloff(peakChannel.xxx, PEAK_RATIO).x / peakChannel : 1.0;
-        else
-            y *= peakChannel > ANCHOR ? anchoredShoulder(peakChannel.xxx, PEAK_RATIO, ANCHOR, SHOULDER_COMPRESSION).x / peakChannel : 1.0;
+        if (autoMap && mapUnified) {
+            const float rolled = min(mapAutoHueRolloff(prePeak, PEAK_RATIO), PEAK_RATIO);
+            y *= prePeak > 0.0 ? rolled / prePeak : 1.0;
+        } else if (doKnee) {
+            y *= prePeak > KNEE_FRACTION * PEAK_RATIO ? kneeRolloff(prePeak.xxx, PEAK_RATIO).x / prePeak : 1.0;
+        } else {
+            y *= prePeak > ANCHOR ? anchoredShoulder(prePeak.xxx, PEAK_RATIO, ANCHOR, SHOULDER_COMPRESSION).x / prePeak : 1.0;
+        }
+        y = applyChromaRolloff(y, prePeak, PEAK_RATIO, liveFlags);
     } else {
         y = doKnee ? kneeRolloff(y, PEAK_RATIO) : anchoredShoulder(y, PEAK_RATIO, ANCHOR, SHOULDER_COMPRESSION);
     }
     // Back to the game's display encoding, where the world's tone replacement leaves its image too, and its output scale.
-    g = pow(max(y, 0.0), 1.0 / DISPLAY_GAMMA) * cb2[10].x;
+    g = encodeSceneDisplay(y, liveFlags) * cb2[10].x;
     return float4(min(g, FP16_HEADROOM), alpha);
 }
 
@@ -768,21 +887,31 @@ cbuffer edvrHdrNits : register(b13) { float4 edvrNits; };
 #endif
 
 float3 decodeOut(float3 e) {
-#if OUTDECODE_SRGB
-    float3 srgb = (e <= 0.04045) ? e / 12.92 : pow((e + 0.055) / 1.055, 2.4);
-    return (e <= 1.0) ? srgb : pow(e, DISPLAY_GAMMA);
+#ifdef EDVR_LIVE_NITS
+    const uint lf = (uint)(edvrNits.w + 0.5);
+    const bool useSrgb = lf != 0u ? (lf & 2048u) != 0u : OUTDECODE_SRGB != 0;
 #else
-    return pow(e, DISPLAY_GAMMA);
+    const bool useSrgb = OUTDECODE_SRGB != 0;
 #endif
+    if (useSrgb) {
+        float3 srgb = (e <= 0.04045) ? e / 12.92 : pow(max((e + 0.055) / 1.055, 1e-12), 2.4);
+        return (e <= 1.0) ? srgb : pow(e, DISPLAY_GAMMA);
+    }
+    return pow(e, DISPLAY_GAMMA);
 }
 
 float3 encodeOut(float3 l) {
-#if OUTDECODE_SRGB
-    float3 srgb = (l <= 0.0031308) ? l * 12.92 : 1.055 * pow(l, 1.0 / 2.4) - 0.055;
-    return (l <= 1.0) ? srgb : pow(l, 1.0 / DISPLAY_GAMMA);
+#ifdef EDVR_LIVE_NITS
+    const uint lf = (uint)(edvrNits.w + 0.5);
+    const bool useSrgb = lf != 0u ? (lf & 2048u) != 0u : OUTDECODE_SRGB != 0;
 #else
-    return pow(l, 1.0 / DISPLAY_GAMMA);
+    const bool useSrgb = OUTDECODE_SRGB != 0;
 #endif
+    if (useSrgb) {
+        float3 srgb = (l <= 0.0031308) ? l * 12.92 : 1.055 * pow(max(l, 1e-12), 1.0 / 2.4) - 0.055;
+        return (l <= 1.0) ? srgb : pow(l, 1.0 / DISPLAY_GAMMA);
+    }
+    return pow(l, 1.0 / DISPLAY_GAMMA);
 }
 
 float4 m(float2 v0 : TEXCOORD0) : SV_Target {
@@ -837,12 +966,19 @@ cbuffer edvrHdrNits : register(b13) { float4 edvrNits; };
 
 float3 decodeDisplay(float3 encoded) {
     float3 a = abs(encoded);
-#if OUTDECODE_SRGB
-    float3 srgb = (a <= 0.04045) ? a / 12.92 : pow((a + 0.055) / 1.055, 2.4);
-    float3 lin = (a <= 1.0) ? srgb : pow(a, DISPLAY_GAMMA);
+#ifdef EDVR_LIVE_NITS
+    const uint lf = (uint)(edvrNits.w + 0.5);
+    const bool useSrgb = lf != 0u ? (lf & 2048u) != 0u : OUTDECODE_SRGB != 0;
 #else
-    float3 lin = pow(a, DISPLAY_GAMMA);
+    const bool useSrgb = OUTDECODE_SRGB != 0;
 #endif
+    float3 lin;
+    if (useSrgb) {
+        float3 srgb = (a <= 0.04045) ? a / 12.92 : pow(max((a + 0.055) / 1.055, 1e-12), 2.4);
+        lin = (a <= 1.0) ? srgb : pow(a, DISPLAY_GAMMA);
+    } else {
+        lin = pow(a, DISPLAY_GAMMA);
+    }
     return sign(encoded) * lin;
 }
 

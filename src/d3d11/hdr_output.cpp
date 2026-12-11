@@ -101,7 +101,10 @@ struct State {
     // advanced.hdr_scene_nits / hdr_ui_nits / hdr_peak_nits as read (0 = unset),
     // and what hdrrules::resolveNits made of them once the display was asked.
     float cfgScene = 0.0f, cfgUi = 0.0f, cfgPeak = 0.0f;
-    bool srgbDecode = true;      // advanced.hdr_gamma: srgb (default) | 2.2
+    bool srgbDecode = true;      // advanced.hdr_gamma: srgb (default) | srgb-matched | 2.2
+    bool srgbSceneEncode = false; // advanced.hdr_gamma == srgb-matched (scene encodes sRGB <= 1.0 too)
+    int chromaRolloff = 0;       // advanced.hdr_chroma_rolloff: 0 off (default), 1 mild, 2 strong
+    bool mapUnified = false;     // advanced.hdr_map_curve: false split (0.30 + knee, default), true unified (flight Auto)
     bool huePreserve = true;     // advanced.hdr_highlights: hue (default since 2026-11-16) | channel
     bool knee = true;            // advanced.hdr_rolloff: knee (default since 2026-11-29) | renodx | display
     bool displayMap = false;
@@ -600,11 +603,41 @@ NitsMacros nitsMacros() {
 }
 
 // edvrNits.w: 1 + 2 x hue-preserving highlights + 4 x the game's grading + 8 x the knee roll-off + 16 x the late release + 32 x scene
-// light, no curve (hdr_output_shaders.h; 0 would mean "as compiled").
+// light, no curve + 64 x scene light log + 128 x auto fitted + 256 x OKLab chroma roll-off + 512 x strong chroma roll-off +
+// 1024 x unified map Auto + 2048 x sRGB output decode + 4096 x sRGB scene encode (hdr_output_shaders.h; 0 would mean "as compiled").
 float liveFlags() {
     const bool autoFitted = g.release == 3 && g.autoRel.fitted;
     return 1.0f + (g.huePreserve ? 2.0f : 0.0f) + (g.grading ? 4.0f : 0.0f) + (g.knee ? 8.0f : 0.0f) +
-           (g.release == 1 || (g.release == 3 && !autoFitted) ? 16.0f : 0.0f) + (g.release == 2 ? 32.0f : 0.0f) + (autoFitted ? 128.0f : 0.0f) + (g.scene.on && g.scene.uav ? 64.0f : 0.0f);
+           (g.release == 1 || (g.release == 3 && !autoFitted) ? 16.0f : 0.0f) + (g.release == 2 ? 32.0f : 0.0f) + (autoFitted ? 128.0f : 0.0f) +
+           (g.scene.on && g.scene.uav ? 64.0f : 0.0f) +
+           (g.chromaRolloff > 0 ? 256.0f : 0.0f) + (g.chromaRolloff == 2 ? 512.0f : 0.0f) +
+           (g.mapUnified ? 1024.0f : 0.0f) + (g.srgbDecode ? 2048.0f : 0.0f) + (g.srgbSceneEncode ? 4096.0f : 0.0f);
+}
+
+int chromaRolloffOf(const Config& cfg) {
+    const std::string v = cfg.getString("advanced.hdr_chroma_rolloff", "off");
+    if (_stricmp(v.c_str(), "strong") == 0) return 2;
+    if (_stricmp(v.c_str(), "mild") == 0) return 1;
+    return 0;
+}
+
+bool mapUnifiedOf(const Config& cfg) {
+    return _stricmp(cfg.getString("advanced.hdr_map_curve", "split").c_str(), "unified") == 0;
+}
+
+void gammaModeOf(const Config& cfg, bool* srgbDecodeOut, bool* srgbSceneEncodeOut, std::string* rawOut = nullptr) {
+    const std::string v = cfg.getString("advanced.hdr_gamma", "srgb");
+    if (rawOut) *rawOut = v;
+    if (_stricmp(v.c_str(), "2.2") == 0) {
+        *srgbDecodeOut = false;
+        *srgbSceneEncodeOut = false;
+    } else if (_stricmp(v.c_str(), "srgb-matched") == 0) {
+        *srgbDecodeOut = true;
+        *srgbSceneEncodeOut = true;
+    } else {
+        *srgbDecodeOut = true;
+        *srgbSceneEncodeOut = false;
+    }
 }
 
 // The scene-light buffer, made the first time advanced.hdr_scene_log is on. False (said once) when D3D refuses it.
@@ -1255,6 +1288,10 @@ void refreshSettings(ID3D11DeviceContext* context) {
     const bool knee = rolloffKnee(cfg);
     const bool displayMap = rolloffDisplay(cfg) && !g.displayMapRefused;
     const int release = releaseOf(cfg);
+    const int chromaRolloff = chromaRolloffOf(cfg);
+    const bool mapUnified = mapUnifiedOf(cfg);
+    bool srgbDecode = true, srgbSceneEncode = false;
+    gammaModeOf(cfg, &srgbDecode, &srgbSceneEncode);
     const float hudPeak = hudPeakOf(cfg);
     if (hudPeak != g.hudPeak) {
         g.hudPeak = hudPeak;
@@ -1266,9 +1303,14 @@ void refreshSettings(ID3D11DeviceContext* context) {
     }
     if (autoScene == g.autoScene && autoUi == g.autoUi && scene == g.cfgScene && ui == g.cfgUi && peak == g.cfgPeak &&
         hue == g.huePreserve && grading == g.grading && knee == g.knee && displayMap == g.displayMap && release == g.release &&
-        uiFollows == g.uiFollowsScene)
+        uiFollows == g.uiFollowsScene && chromaRolloff == g.chromaRolloff && mapUnified == g.mapUnified &&
+        srgbDecode == g.srgbDecode && srgbSceneEncode == g.srgbSceneEncode)
         return;
     g.release = release;
+    g.chromaRolloff = chromaRolloff;
+    g.mapUnified = mapUnified;
+    g.srgbDecode = srgbDecode;
+    g.srgbSceneEncode = srgbSceneEncode;
     g.uiFollowsScene = uiFollows;
     g.displayMap = displayMap;
     g.autoPeak = peak <= 0.0f;
@@ -1293,12 +1335,16 @@ void refreshSettings(ID3D11DeviceContext* context) {
     g.notedUi = g.nits.ui;
     uploadNits(context);
     Log::get().note("hdr: settings changed (live): scene white %.1f%s, UI white %.1f%s, peak %.0f nits; highlights rolled off %s, %s; "
-                    "the game's display grading %s",
+                    "chroma %s, map Auto %s, transfer %s; the game's display grading %s",
                     g.nits.scene, autoScene ? " (auto)" : "", g.nits.ui, autoUi ? " (auto)" : "", g.nits.peak,
                     displayMap ? "from a knee at 75% of the content peak; DXMT maps the content to the display (HDR10 metadata)"
                     : knee   ? "from a knee at 75% of the peak"
                              : "on RenoDX's shoulder from mid grey",
-                    hue ? "preserving hue" : "per channel", grading ? "applied" : "off");
+                    hue ? "preserving hue" : "per channel",
+                    chromaRolloff == 2 ? "strong (OKLab)" : chromaRolloff == 1 ? "mild (OKLab)" : "off",
+                    mapUnified ? "unified (flight)" : "split (0.30 + knee)",
+                    !srgbDecode ? "2.2" : srgbSceneEncode ? "srgb-matched" : "srgb",
+                    grading ? "applied" : "off");
 }
 
 // The auto whites, from the EDR thread's latest reading, checked every frame. Logs a change of 1% or more, at most every 2 s, and says once
@@ -1908,8 +1954,10 @@ void hdrOutputStartup() {
     g.cfgPeak = configuredPeakNits(cfg);
     g.autoPeak = g.cfgPeak <= 0.0f;
     g.calibMode = calibrationModeOf(cfg);
-    const std::string gamma = cfg.getString("advanced.hdr_gamma", "srgb");
-    g.srgbDecode = _stricmp(gamma.c_str(), "2.2") != 0;
+    std::string gamma;
+    gammaModeOf(cfg, &g.srgbDecode, &g.srgbSceneEncode, &gamma);
+    g.chromaRolloff = chromaRolloffOf(cfg);
+    g.mapUnified = mapUnifiedOf(cfg);
     const std::string widen = cfg.getString("advanced.hdr_widen", "auto");
     g.widenMode = rules::parseWidenMode(widen.c_str(), &g.widenMask);
     if (g.on && g.widenMode == rules::WidenMode::List)
@@ -1970,9 +2018,9 @@ void hdrOutputStartup() {
     if (g.on && g.huePreserve && _stricmp(highlights.c_str(), "hue") != 0)
         Log::get().note("hdr: advanced.hdr_highlights \"%s\" is not a value this reads; using "
                         "hue (hue, channel)", highlights.c_str());
-    if (g.on && g.srgbDecode && _stricmp(gamma.c_str(), "srgb") != 0)
+    if (g.on && g.srgbDecode && !g.srgbSceneEncode && _stricmp(gamma.c_str(), "srgb") != 0)
         Log::get().note("hdr: advanced.hdr_gamma \"%s\" is not a value this reads; using srgb "
-                        "(srgb, 2.2)", gamma.c_str());
+                        "(srgb, srgb-matched, 2.2)", gamma.c_str());
     if (!g.on) {
         if (_stricmp(mode.c_str(), "off") != 0)
             Log::get().note("hdr: \"%s\" is not a value this reads; HDR is off (on, off)",
