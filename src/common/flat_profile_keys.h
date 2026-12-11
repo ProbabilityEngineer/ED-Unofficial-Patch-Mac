@@ -155,6 +155,7 @@ inline bool flatProfileReadsKey(const char* key) {
         std::strcmp(key, "advanced.hdr_map_nits") == 0 ||
         std::strcmp(key, "advanced.hdr_ui_nits") == 0 ||
         std::strcmp(key, "advanced.hdr_peak_nits") == 0 ||
+        std::strcmp(key, "advanced.hdr_map_peak_nits") == 0 ||
         // fix.hdr's shadow decode (hdr_output.cpp): srgb | 2.2, srgb by default. Live.
         std::strcmp(key, "advanced.hdr_gamma") == 0 ||
         // fix.hdr's highlight roll-off (hdr_output.cpp): channel | hue, channel by default. Unlisted, getString answers "off",

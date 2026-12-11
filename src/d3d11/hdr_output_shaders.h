@@ -652,9 +652,9 @@ cbuffer edvrHdrNits : register(b13) { float4 edvrNits; float4 edvrRelease; };
 // Vivid (midgrey) at mid grey, as the world's tone releases there, so more of the map rises above SDR.
 #define MAP_RELEASE_LATE 0.6
 #define MAP_RELEASE_MIDGREY 0.163979921774
-// Auto (2026-12-09): 30% of white, chosen on the System Map by eye (a live test key, 0.164 to 0.6): at 60% the curve's shoulder
-// had already faded the map's colours (washed out), at mid grey they were oversaturated. Flight's Auto releases at mid grey.
-#define MAP_RELEASE_AUTO 0.3
+// Auto (2026-12-11): mid grey (0.164), matching flight's Auto release so System Map stars stretch further into HDR;
+// map peak can be capped independently with advanced.hdr_map_peak_nits.
+#define MAP_RELEASE_AUTO MAP_RELEASE_MIDGREY
 #ifndef MAP_RELEASE_Y
 #define MAP_RELEASE_Y MAP_RELEASE_LATE
 #endif

@@ -98,9 +98,9 @@ constexpr DXGI_FORMAT kWideFloat = DXGI_FORMAT_R16G16B16A16_FLOAT;
 struct State {
     bool on = false;
     bool wantPq = true;          // advanced.hdr_encode
-    // advanced.hdr_scene_nits / hdr_map_nits / hdr_ui_nits / hdr_peak_nits as read (0 = unset),
+    // advanced.hdr_scene_nits / hdr_map_nits / hdr_ui_nits / hdr_peak_nits / hdr_map_peak_nits as read (0 = unset),
     // and what hdrrules::resolveNits made of them once the display was asked.
-    float cfgScene = 0.0f, cfgMap = 0.0f, cfgUi = 0.0f, cfgPeak = 0.0f;
+    float cfgScene = 0.0f, cfgMap = 0.0f, cfgUi = 0.0f, cfgPeak = 0.0f, cfgMapPeak = 0.0f;
     bool srgbDecode = true;      // advanced.hdr_gamma: srgb (default) | 2.2
     bool huePreserve = true;     // advanced.hdr_highlights: hue (default since 2026-11-16) | channel
     bool knee = true;            // advanced.hdr_rolloff: knee (default since 2026-11-29) | renodx | display
@@ -191,7 +191,7 @@ struct State {
 
     // advanced.hdr_scene_nits / hdr_ui_nits = auto (2026-11-16): the white follows macOS's SDR white; hdr_peak_nits = auto
     // (2026-11-29): the peak follows the panel's potential headroom (hdrrules::applyAutoNits), of the display the window is on.
-    bool autoScene = false, autoMap = true, autoUi = false, autoPeak = false;
+    bool autoScene = false, autoMap = true, autoUi = false, autoPeak = false, autoMapPeak = true;
     bool inMap = false;   // Status.json GuiFocus 6/7/8 (Galaxy/System/Orrery): maps use advanced.hdr_map_nits (auto = macOS SDR white)
     int edrScreenNoted = 0;
     // A new EDR reading takes effect once it has held for kEdrSettleMs (2026-11-29): while macOS ramps the brightness it reports passing
@@ -727,8 +727,9 @@ void applyAutoRelease(hdrrules::HdrNits* n, const hdrrules::EdrReading& r) {
     }
     const float dispPeak = hdrrules::edrUsable(r) ? 100.0f * r.potential : g.displayPeak;
     float peak = dispPeak;
-    if (g.cfgPeak > 0.0f) {
-        float capped = hdrrules::clampNits(g.cfgPeak, hdrrules::kMinPeakNits, hdrrules::kMaxPeakNits);
+    const float effCfgPeak = g.inMap ? g.cfgMapPeak : g.cfgPeak;
+    if (effCfgPeak > 0.0f) {
+        float capped = hdrrules::clampNits(effCfgPeak, hdrrules::kMinPeakNits, hdrrules::kMaxPeakNits);
         if (n->scene > 0.0f && capped < hdrrules::peakFloorNits(n->scene)) capped = hdrrules::peakFloorNits(n->scene);
         if (dispPeak > 0.0f && capped > dispPeak) capped = dispPeak;
         peak = capped;
@@ -802,6 +803,11 @@ bool mapNitsAuto(const Config& cfg) {
 float configuredPeakNits(const Config& cfg) {
     if (_stricmp(cfg.getString("advanced.hdr_peak_nits", "").c_str(), "auto") == 0) return 0.0f;
     return cfg.getFloat("advanced.hdr_peak_nits", 0.0f);
+}
+
+float configuredMapPeakNits(const Config& cfg) {
+    if (_stricmp(cfg.getString("advanced.hdr_map_peak_nits", "").c_str(), "auto") == 0) return 0.0f;
+    return cfg.getFloat("advanced.hdr_map_peak_nits", 0.0f);
 }
 
 // advanced.hdr_calibration: off | peak | sdr | probe (anything else reads as off). advanced.hdr_probe = on (the HDR probe row, 2026-12-02)
@@ -1278,6 +1284,7 @@ void refreshSettings(ID3D11DeviceContext* context) {
     const float mapScene = autoMap ? 0.0f : cfg.getFloat("advanced.hdr_map_nits", 0.0f);
     const float ui = uiFollows ? 0.0f : cfg.getFloat("advanced.hdr_ui_nits", 0.0f);
     const float peak = configuredPeakNits(cfg);
+    const float mapPeak = configuredMapPeakNits(cfg);
     const bool hue = _stricmp(cfg.getString("advanced.hdr_highlights", "hue").c_str(), "channel") != 0;
     const bool grading = _stricmp(cfg.getString("advanced.hdr_grading", "game").c_str(), "off") != 0;
     const bool knee = rolloffKnee(cfg);
@@ -1294,14 +1301,16 @@ void refreshSettings(ID3D11DeviceContext* context) {
             Log::get().note("hdr: settings changed (live): cockpit HUD on the scene's curve (advanced.hdr_hud_peak off)");
     }
     if (autoScene == g.autoScene && autoMap == g.autoMap && autoUi == g.autoUi && scene == g.cfgScene && mapScene == g.cfgMap &&
-        ui == g.cfgUi && peak == g.cfgPeak && hue == g.huePreserve && grading == g.grading && knee == g.knee &&
-        displayMap == g.displayMap && release == g.release && uiFollows == g.uiFollowsScene && srgbDecode == g.srgbDecode)
+        ui == g.cfgUi && peak == g.cfgPeak && mapPeak == g.cfgMapPeak && hue == g.huePreserve && grading == g.grading &&
+        knee == g.knee && displayMap == g.displayMap && release == g.release && uiFollows == g.uiFollowsScene &&
+        srgbDecode == g.srgbDecode)
         return;
     g.release = release;
     g.srgbDecode = srgbDecode;
     g.uiFollowsScene = uiFollows;
     g.displayMap = displayMap;
     g.autoPeak = peak <= 0.0f;
+    g.autoMapPeak = mapPeak <= 0.0f;
     g.autoScene = autoScene;
     g.autoMap = autoMap;
     g.autoUi = autoUi;
@@ -1309,17 +1318,20 @@ void refreshSettings(ID3D11DeviceContext* context) {
     g.cfgMap = mapScene;
     g.cfgUi = ui;
     g.cfgPeak = peak;
+    g.cfgMapPeak = mapPeak;
     g.huePreserve = hue;
     g.grading = grading;
     g.knee = knee;
     const bool effAutoScene = g.inMap ? g.autoMap : g.autoScene;
     const float effCfgScene = g.inMap ? g.cfgMap : g.cfgScene;
-    g.baseNits = hdrrules::resolveNits(effCfgScene, ui, peak, g.displayPeak);
-    g.nits = hdrrules::applyAutoNits(g.baseNits, effAutoScene, g.autoUi, g.autoPeak, g.edr);
-    if (displayMap) g.nits.peak = hdrrules::displayMapPeakNits(peak, g.nits.scene);
+    const bool effAutoPeak = g.inMap ? g.autoMapPeak : g.autoPeak;
+    const float effCfgPeak = g.inMap ? g.cfgMapPeak : g.cfgPeak;
+    g.baseNits = hdrrules::resolveNits(effCfgScene, ui, effCfgPeak, g.displayPeak);
+    g.nits = hdrrules::applyAutoNits(g.baseNits, effAutoScene, g.autoUi, effAutoPeak, g.edr);
+    if (displayMap) g.nits.peak = hdrrules::displayMapPeakNits(effCfgPeak, g.nits.scene);
     applyAutoRelease(&g.nits, g.edr);
     if (uiFollows) g.nits.ui = g.nits.scene;
-    if (autoScene || autoMap || autoUi || g.autoPeak) {
+    if (autoScene || autoMap || autoUi || g.autoPeak || g.autoMapPeak) {
         hdrrules::EdrReading probe;
         if (readEdr(&probe)) startEdrThread();
     }
@@ -1349,7 +1361,9 @@ bool isMapGuiFocus() {
 // why auto cannot follow (no DXMT, no usable reading yet).
 void refreshAutoWhite(ID3D11DeviceContext* context) {
     const bool effAutoScene = g.inMap ? g.autoMap : g.autoScene;
-    if (!effAutoScene && !g.autoUi && !g.autoPeak) return;
+    const bool effAutoPeak = g.inMap ? g.autoMapPeak : g.autoPeak;
+    const float effCfgPeak = g.inMap ? g.cfgMapPeak : g.cfgPeak;
+    if (!effAutoScene && !g.autoUi && !effAutoPeak) return;
     const int state = g_edrState.load(std::memory_order_acquire);
     if (state == 0) return;
     const ULONGLONG now = GetTickCount64();
@@ -1397,8 +1411,8 @@ void refreshAutoWhite(ID3D11DeviceContext* context) {
                         : screen == 3 ? "a monitor that is not the primary, but winemetal names no secondary display"
                                       : "the primary monitor");
     }
-    hdrrules::HdrNits next = hdrrules::applyAutoNits(g.baseNits, effAutoScene, g.autoUi, g.autoPeak, r);
-    if (g.displayMap) next.peak = hdrrules::displayMapPeakNits(g.cfgPeak, next.scene);
+    hdrrules::HdrNits next = hdrrules::applyAutoNits(g.baseNits, effAutoScene, g.autoUi, effAutoPeak, r);
+    if (g.displayMap) next.peak = hdrrules::displayMapPeakNits(effCfgPeak, next.scene);
     applyAutoRelease(&next, r);
     if (g.uiFollowsScene) next.ui = next.scene;
     if (next.scene == g.nits.scene && next.ui == g.nits.ui && next.peak == g.nits.peak) return;
@@ -1426,24 +1440,26 @@ void refreshMapWhite(ID3D11DeviceContext* context) {
     g.inMap = inMap;
     const bool effAutoScene = inMap ? g.autoMap : g.autoScene;
     const float effCfgScene = inMap ? g.cfgMap : g.cfgScene;
-    if (effAutoScene && g_edrState.load(std::memory_order_acquire) == 1) {
+    const bool effAutoPeak = inMap ? g.autoMapPeak : g.autoPeak;
+    const float effCfgPeak = inMap ? g.cfgMapPeak : g.cfgPeak;
+    if ((effAutoScene || effAutoPeak) && g_edrState.load(std::memory_order_acquire) == 1) {
         hdrrules::EdrReading latest;
         latest.current = g_edrCurrent.load(std::memory_order_relaxed);
         latest.potential = g_edrPotential.load(std::memory_order_relaxed);
         latest.reference = g_edrReference.load(std::memory_order_relaxed);
         if (hdrrules::edrUsable(latest)) g.edr = latest;
     }
-    g.baseNits = hdrrules::resolveNits(effCfgScene, g.cfgUi, g.cfgPeak, g.displayPeak);
-    hdrrules::HdrNits next = hdrrules::applyAutoNits(g.baseNits, effAutoScene, g.autoUi, g.autoPeak, g.edr);
-    if (g.displayMap) next.peak = hdrrules::displayMapPeakNits(g.cfgPeak, next.scene);
+    g.baseNits = hdrrules::resolveNits(effCfgScene, g.cfgUi, effCfgPeak, g.displayPeak);
+    hdrrules::HdrNits next = hdrrules::applyAutoNits(g.baseNits, effAutoScene, g.autoUi, effAutoPeak, g.edr);
+    if (g.displayMap) next.peak = hdrrules::displayMapPeakNits(effCfgPeak, next.scene);
     applyAutoRelease(&next, g.edr);
     if (g.uiFollowsScene) next.ui = next.scene;
     if (next.scene == g.nits.scene && next.ui == g.nits.ui && next.peak == g.nits.peak) return;
     g.nits = next;
     uploadNits(context);
-    Log::get().note("hdr: map brightness: %s -> scene white %.1f%s, UI white %.1f, peak %.0f nits",
-                    inMap ? "map open (using HDR map white)" : "map closed (restored HDR scene white)",
-                    g.nits.scene, effAutoScene ? " (auto)" : "", g.nits.ui, g.nits.peak);
+    Log::get().note("hdr: map brightness: %s -> scene white %.1f%s, UI white %.1f, peak %.0f%s nits",
+                    inMap ? "map open (using HDR map white/peak)" : "map closed (restored HDR scene white/peak)",
+                    g.nits.scene, effAutoScene ? " (auto)" : "", g.nits.ui, g.nits.peak, effAutoPeak ? " (auto)" : "");
 }
 
 // The display's peak luminance as DXGI reports it (DXMT: the panel's potential
@@ -1982,6 +1998,8 @@ void hdrOutputStartup() {
     g.cfgUi = g.uiFollowsScene ? 0.0f : cfg.getFloat("advanced.hdr_ui_nits", 0.0f);
     g.cfgPeak = configuredPeakNits(cfg);
     g.autoPeak = g.cfgPeak <= 0.0f;
+    g.cfgMapPeak = configuredMapPeakNits(cfg);
+    g.autoMapPeak = g.cfgMapPeak <= 0.0f;
     g.calibMode = calibrationModeOf(cfg);
     std::string gamma;
     g.srgbDecode = srgbDecodeOf(cfg, &gamma);
@@ -2233,7 +2251,7 @@ void hdrOutputAttach(ID3D11Device* device) {
     g.cfgGeneration = Config::get().generation();
     g.baseNits = hdrrules::resolveNits(g.cfgScene, g.cfgUi, g.cfgPeak, displayPeak);
     g.nits = g.baseNits;
-    if (g.autoScene || g.autoMap || g.autoUi || g.autoPeak) {
+    if (g.autoScene || g.autoMap || g.autoUi || g.autoPeak || g.autoMapPeak) {
         hdrrules::EdrReading r;
         const bool dxmt = readEdr(&r);
         char autoKeys[128] = {};

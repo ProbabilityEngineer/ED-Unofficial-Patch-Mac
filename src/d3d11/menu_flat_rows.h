@@ -91,10 +91,12 @@ inline constexpr FlatPageRow kFlatVisualRows[] = {
     // HDR whites (2026-11-18): auto (macOS's SDR white, live) or a value in nits; advanced.hdr_*_nits, live (hdr_output.cpp refreshSettings).
     // Dimmed unless HDR is running (menu.cpp hdrWhiteRowDisabled), so also until the restart after HDR output is switched on.
     {"advanced", "hdr_scene_nits", FlatRowRead::Allowlist},
-    // HDR map white (live): Auto (macOS SDR white) or a nit value used while System/Galaxy/Orrery map is open.
-    {"advanced", "hdr_map_nits", FlatRowRead::Allowlist},
     // HDR peak (live): Auto (display peak) or a nit cap; filtered live to what the active display can do.
     {"advanced", "hdr_peak_nits", FlatRowRead::Allowlist},
+    // HDR map white (live): Auto (macOS SDR white) or a nit value used while System/Galaxy/Orrery map is open.
+    {"advanced", "hdr_map_nits", FlatRowRead::Allowlist},
+    // HDR map peak (live): Auto (display peak) or a nit cap used while System/Galaxy/Orrery map is open.
+    {"advanced", "hdr_map_peak_nits", FlatRowRead::Allowlist},
     // HDR gamma: advanced.hdr_gamma, sRGB (matches macOS SDR) or Gamma 2.2 (Elite's shader math); live.
     {"advanced", "hdr_gamma", FlatRowRead::Allowlist},
     // HDR probe (2026-12-02): advanced.hdr_probe, the centre probe as an on/off switch; live. Shown only while advanced.hdr_probe_row is on

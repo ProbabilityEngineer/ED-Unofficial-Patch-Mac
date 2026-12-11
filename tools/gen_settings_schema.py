@@ -200,7 +200,8 @@ MENU_ROW_SECTIONS = ('fix', 'visual', 'menu')
 # developer tier loses nothing by their having no row of their own there. Their page is `debug`, which only the flat panel builds.
 # The HDR whites (2026-11-18, ed-metalfx): auto or a value in nits, rows of the flat Visual tab, live.
 MENU_ADVANCED_EXCEPTIONS = ('advanced.flat_cpu_timing', 'advanced.flat_refusal_view',
-                            'advanced.hdr_scene_nits', 'advanced.hdr_map_nits', 'advanced.hdr_ui_nits', 'advanced.hdr_peak_nits',
+                            'advanced.hdr_scene_nits', 'advanced.hdr_map_nits', 'advanced.hdr_ui_nits',
+                            'advanced.hdr_peak_nits', 'advanced.hdr_map_peak_nits',
                             'advanced.hdr_rolloff', 'advanced.hdr_calibration', 'advanced.hdr_release', 'advanced.hdr_hud_peak',
                             'advanced.hdr_probe', 'advanced.haze_count',
                             'advanced.hdr_scene_log', 'advanced.hdr_gamma')
