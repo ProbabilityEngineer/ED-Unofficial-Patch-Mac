@@ -5144,6 +5144,7 @@ void STDMETHODCALLTYPE hookedEnd(ID3D11DeviceContext* self,
     g_state->realEnd(self, async);
     flatRuntimeObserveReplayQuery([&] { return foreignContext(self); },
                                   [&] { flatRuntimeReplayQueryEnd(self, async); });
+    flatRuntimeStartupTimestampFallback(self, async);
 }
 
 // F100: native on foot's marker tee, called by every draw thunk below while the probe's machinery is live (owner context, the game's bindings).

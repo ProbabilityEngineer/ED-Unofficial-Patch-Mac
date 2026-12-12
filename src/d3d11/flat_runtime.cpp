@@ -1544,6 +1544,8 @@ FlatReplayQueryKindCache& replayQueryKindCache() noexcept {
 }
 std::atomic<uint64_t> g_replayQueryObservedBegins{0u};
 std::atomic<uint64_t> g_replayQueryObservedEnds{0u};
+std::atomic<bool> g_startupSeen3dScene{false};
+std::atomic<bool> g_startupTimestampDone{false};
 
 FlatReplayQueryTracker::Kind replayQueryKind(ID3D11Asynchronous* async) {
     if (!async) return FlatReplayQueryTracker::Kind::Unknown;
@@ -4374,6 +4376,7 @@ static bool nameSourceFree(State& s, const FlatMonoFrame& sel) {
     if(!sel.selected() || !sel.sourceFree) return false;
     if(s.namedDepth) return s.namedDepth==sel.depth && s.namedConstants==sel.sceneConstants;
     s.namedDepth=sel.depth;s.namedConstants=sel.sceneConstants;s.namedWorldQ=s.prefix.sequence;s.namedVs=s.namedPs=0;
+    g_startupSeen3dScene.store(true, std::memory_order_relaxed);
     static_assert(sizeof(sel.camera)==kFlatCameraBytes,"the selected camera is the 96 bytes of rows 270..275");
     std::memcpy(s.namedCamera,sel.camera,sizeof(sel.camera));
     const auto reference=flatDomainWorldReference(sel.camera);
@@ -5834,6 +5837,65 @@ void flatRuntimeReplayQueryEnd(ID3D11DeviceContext* ctx, ID3D11Asynchronous* asy
         }
         if(note.start||note.escape||note.ignored||note.stale)replayQueryWriteNote(note);
     }
+}
+
+static bool probeTimestampDistinct(ID3D11DeviceContext* ctx) {
+    Ptr<ID3D11Device> dev;
+    ctx->GetDevice(&dev);
+    if (!dev) return false;
+    D3D11_QUERY_DESC qd{};
+    qd.Query = D3D11_QUERY_TIMESTAMP;
+    Ptr<ID3D11Query> q1, q2;
+    if (FAILED(dev->CreateQuery(&qd, &q1)) || FAILED(dev->CreateQuery(&qd, &q2)))
+        return false;
+    ctx->End(q1.Get());
+    ctx->End(q2.Get());
+    ctx->Flush();
+    uint64_t t1 = 0, t2 = 0;
+    bool got1 = false, got2 = false;
+    for (int i = 0; i < 50; ++i) {
+        if (!got1 && ctx->GetData(q1.Get(), &t1, sizeof(t1), 0) == S_OK) got1 = true;
+        if (!got2 && ctx->GetData(q2.Get(), &t2, sizeof(t2), 0) == S_OK) got2 = true;
+        if (got1 && got2) break;
+        Sleep(1);
+    }
+    return got1 && got2 && t2 > t1;
+}
+
+void flatRuntimeStartupTimestampFallback(ID3D11DeviceContext* ctx, ID3D11Asynchronous* async) {
+    if (g_startupTimestampDone.load(std::memory_order_relaxed)) return;
+    thread_local bool inFallback = false;
+    if (inFallback || !ctx || !async || ctx->GetType() != D3D11_DEVICE_CONTEXT_IMMEDIATE) return;
+    if (g_startupSeen3dScene.load(std::memory_order_relaxed)) {
+        if (!g_startupTimestampDone.exchange(true, std::memory_order_relaxed)) {
+            Log::get().note("startup/timestamp: fallback disarmed (first 3D scene rendered).");
+        }
+        return;
+    }
+    if (replayQueryKind(async) != FlatReplayQueryTracker::Kind::EndOnly) return;
+    Ptr<ID3D11Query> query;
+    if (FAILED(async->QueryInterface(IID_PPV_ARGS(&query)))) return;
+    D3D11_QUERY_DESC desc{};
+    query->GetDesc(&desc);
+    if (desc.Query != D3D11_QUERY_TIMESTAMP) return;
+
+    struct Scope {
+        bool& flag;
+        explicit Scope(bool& f) : flag(f) { flag = true; }
+        ~Scope() { flag = false; }
+    } guard(inFallback);
+
+    static std::atomic<bool> g_probed{false};
+    if (!g_probed.exchange(true, std::memory_order_relaxed)) {
+        if (probeTimestampDistinct(ctx)) {
+            g_startupTimestampDone.store(true, std::memory_order_relaxed);
+            Log::get().note("startup/timestamp: hardware sample-buffer timestamps active (fallback unnecessary).");
+            return;
+        }
+        Log::get().note("startup/timestamp: same-cmdbuf timestamps tied (t2 == t1); "
+                        "flushing on D3D11_QUERY_TIMESTAMP until first 3D scene.");
+    }
+    ctx->Flush();
 }
 void flatRuntimeLogReplayQueryStats(const char* tag, uint64_t frames, bool deltaOnly) {
     static uint64_t lastBegins = 0, lastEnds = 0, lastMisses = 0, lastEvicts = 0, lastWatchers = 0;
@@ -7599,6 +7661,7 @@ FlatRuntimeDrawScope::FlatRuntimeDrawScope(ID3D11DeviceContext* context, uint32_
         FlatComputeInternalScope guard;
         flatcpu::Scope engine(flatcpu::kEngineDraw);
         s.namedDepth=k.depth;s.namedConstants=k.b1;s.namedWorldQ=s.prefix.sequence;s.namedVs=k.vs;s.namedPs=k.ps;
+        g_startupSeen3dScene.store(true, std::memory_order_relaxed);
         std::memcpy(s.namedCamera,d.camera,sizeof(d.camera));
         sameNamedCamera = true;
         {float namedRows[6][4];std::memcpy(namedRows,d.camera,sizeof(namedRows));s.worldReference=flatDomainWorldReference(namedRows);}
