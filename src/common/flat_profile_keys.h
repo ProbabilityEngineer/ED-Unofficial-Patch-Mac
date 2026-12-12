@@ -13,6 +13,9 @@ inline bool flatProfileReadsKey(const char* key) {
     if (!key) return false;
     if (std::strncmp(key, "log.", 4) == 0 || std::strcmp(key, "advanced.real_dll") == 0) return true;
     return std::strcmp(key, "advanced.d3d11_fixes") == 0 ||
+        // The stream boost stand-down (stream_boost.cpp streamBoostInstall). Unlisted, getBool answers true here
+        // whatever the file says, and the control flight for upstream #404 could never turn the module off.
+        std::strcmp(key, "advanced.stream_boost") == 0 ||
         std::strcmp(key, "advanced.input_gate") == 0 ||
         std::strcmp(key, "advanced.flat_camera_producer_probe") == 0 ||
         std::strcmp(key, "diag.flat_origin_capture") == 0 ||

@@ -2,6 +2,7 @@
 #include "stream_boost_core.h"
 
 #include "../common/code_hook.h"
+#include "../common/config.h"
 #include "../common/game_build.h"
 #include "../common/log.h"
 
@@ -359,8 +360,14 @@ bool patchBytes(uintptr_t addr, const uint8_t* expected, const uint8_t* replacem
     return true;
 }
 
-__declspec(noinline) bool callSetMaxStreamsLocked(uintptr_t exeBase, uintptr_t service,
-                                                  uintptr_t sched, uint64_t newCap) noexcept {
+// Emptiness from readPoolSnapshot is only a hint: it is sampled without the fRes scheduler lock, and a native
+// checkout between that sample and the resize would let SetMaxConcurrentStreams rework the pool under a live
+// slot. Re-check under the same lock the game takes around the setter, and call it only while the pool is still
+// idle, so a checkout either happens before (pool busy, no resize) or after (resize done) the locked section.
+__declspec(noinline) bool setMaxStreamsIfPoolIdleLocked(uintptr_t exeBase, uintptr_t service,
+                                                       uintptr_t sched, uint64_t newCap,
+                                                       PoolSnapshot* out) noexcept {
+    if (out) std::memset(out, 0, sizeof(*out));
     if (exeBase < kMinValidPtr || service < kMinValidPtr) return false;
     __try {
         SchedLockFn lockFn = nullptr;
@@ -375,9 +382,46 @@ __declspec(noinline) bool callSetMaxStreamsLocked(uintptr_t exeBase, uintptr_t s
         }
         const auto setFn = reinterpret_cast<SetMaxStreamsFn>(exeBase + kFresSetMaxStreamsRva);
         if (lockFn && unlockFn) lockFn(sched);
-        setFn(service, newCap);
+        bool raised = false;
+        PoolSnapshot snap{};
+        __try {
+            uintptr_t mgr = 0;
+            uintptr_t pool = 0;
+            uintptr_t active = 0;
+            std::memcpy(&mgr, reinterpret_cast<const void*>(service + kOffFresServiceMgr), sizeof(mgr));
+            if (mgr >= kMinValidPtr) {
+                std::memcpy(&pool, reinterpret_cast<const void*>(mgr + kOffFresMgrPool), sizeof(pool));
+                std::memcpy(&active, reinterpret_cast<const void*>(mgr + kOffFresMgrActive), sizeof(active));
+            }
+            if (pool >= kMinValidPtr) {
+                snap.service = service;
+                snap.sched = sched;
+                std::memcpy(&snap.poolAlloc, reinterpret_cast<const void*>(pool + kOffFresPoolAlloc),
+                            sizeof(snap.poolAlloc));
+                std::memcpy(&snap.poolFree, reinterpret_cast<const void*>(pool + kOffFresPoolFree),
+                            sizeof(snap.poolFree));
+                std::memcpy(&snap.poolCap, reinterpret_cast<const void*>(pool + kOffFresPoolCap),
+                            sizeof(snap.poolCap));
+                if (active >= kMinValidPtr) {
+                    std::memcpy(&snap.activeCount, reinterpret_cast<const void*>(active + kOffFresActiveCount),
+                                sizeof(snap.activeCount));
+                }
+                snap.valid = true;
+                if (snap.poolCap >= kStockPoolCap &&
+                    snap.poolCap < newCap &&
+                    snap.poolAlloc == snap.poolCap &&
+                    snap.poolFree == snap.poolAlloc &&
+                    snap.activeCount == 0u) {
+                    setFn(service, newCap);
+                    if (out) *out = snap;
+                    raised = true;
+                }
+            }
+        } __except (EXCEPTION_EXECUTE_HANDLER) {
+            raised = false;
+        }
         if (lockFn && unlockFn) unlockFn(sched);
-        return true;
+        return raised;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
     }
@@ -581,7 +625,9 @@ __declspec(noinline) void __fastcall fresPumpDetour(uintptr_t owner, const uint3
 
     const uintptr_t exeBase = g_exeBase.load(std::memory_order_relaxed);
 
-    // One-time fResStreamPool expansion when 0 slots are checked out, under the fRes scheduler lock.
+    // One-time fResStreamPool expansion when 0 slots are checked out. This unlocked snapshot only gates the
+    // attempt (and keeps the scheduler lock off the pump while the pool is busy); emptiness is re-checked under
+    // that lock by setMaxStreamsIfPoolIdleLocked before the capacity is changed.
     if (!g_poolBoostDone.load(std::memory_order_relaxed) &&
         g_plan.poolCap > kStockPoolCap &&
         g_setMaxStreamsPinned.load(std::memory_order_acquire)) {
@@ -593,8 +639,9 @@ __declspec(noinline) void __fastcall fresPumpDetour(uintptr_t owner, const uint3
             snap.poolAlloc == snap.poolCap &&
             snap.poolFree == snap.poolAlloc &&
             snap.activeCount == 0u) {
-            if (callSetMaxStreamsLocked(exeBase, snap.service, snap.sched, g_plan.poolCap)) {
-                g_poolRaisedFrom.store(snap.poolCap, std::memory_order_relaxed);
+            PoolSnapshot raised{};
+            if (setMaxStreamsIfPoolIdleLocked(exeBase, snap.service, snap.sched, g_plan.poolCap, &raised)) {
+                g_poolRaisedFrom.store(raised.poolCap, std::memory_order_relaxed);
                 g_poolRaisedTo.store(g_plan.poolCap, std::memory_order_relaxed);
                 g_poolBoostDone.store(true, std::memory_order_release);
             }
@@ -722,6 +769,13 @@ void flushBurstReportIfReady(uint64_t nowMs, bool force) noexcept {
 void streamBoostInstall() noexcept {
     bool expected = false;
     if (!g_attempted.compare_exchange_strong(expected, true, std::memory_order_acq_rel)) return;
+
+    // Stand-down control for a streaming-related crash investigation (upstream #404): off leaves the game's
+    // streaming untouched for this launch, so the same site can be flown with and without the boost.
+    if (!Config::get().getBool("advanced.stream_boost", true)) {
+        Log::get().note("stream_boost: standing down (%s)", "advanced.stream_boost = off");
+        return;
+    }
 
     if (!gameBuildKnown()) {
         Log::get().note("stream_boost: standing down (%s)", "unknown build");
