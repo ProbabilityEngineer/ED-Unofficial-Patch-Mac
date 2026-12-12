@@ -349,6 +349,24 @@ float autoHueRolloff(float m, float P, float sceneNits) {
     const float eout = ek + (ep - ek) * T * (1.0 + a) / (T + a);
     return min(hdrNitsFromPq(eout) / S, P);
 }
+float3 autoHueRolloff3(float3 v, float P, float sceneNits) {
+    const float K = min(1.0, 0.8 * P);
+    if (!(max(max(v.r, v.g), v.b) > K)) return v;
+    const float S = max(sceneNits, 1.0);
+    const float ek = hdrPqFromNits(K * S);
+    const float ep = hdrPqFromNits(P * S);
+    const float emax = hdrPqFromNits(AUTO_HUE_LEVEL * S);
+    const float s = (emax - ek) / max(ep - ek, 1e-6);
+    if (s <= 1.0) return min(v, P);
+    const float a = 1.0 / (s - 1.0);
+    const float invSpan = 1.0 / max(emax - ek, 1e-6);
+    const float epSpan = ep - ek;
+    float3 r = v;
+    if (v.r > K) { const float T = (hdrPqFromNits(v.r * S) - ek) * invSpan; r.r = min(hdrNitsFromPq(ek + epSpan * T * (1.0 + a) / (T + a)) / S, P); }
+    if (v.g > K) { const float T = (hdrPqFromNits(v.g * S) - ek) * invSpan; r.g = min(hdrNitsFromPq(ek + epSpan * T * (1.0 + a) / (T + a)) / S, P); }
+    if (v.b > K) { const float T = (hdrPqFromNits(v.b * S) - ek) * invSpan; r.b = min(hdrNitsFromPq(ek + epSpan * T * (1.0 + a) / (T + a)) / S, P); }
+    return r;
+}
 #endif
 )HLSL"
 R"HLSL(
@@ -393,9 +411,7 @@ float3 applyAgxHighlights(float3 preY, float peakRatio, float sceneNits, bool au
     const float agxCeil = max(peakRatio, 3.0);
     float3 v = mul(kAgxInset, max(preY, 0.0));
     if (autoRel) {
-        v = float3(autoHueRolloff(v.r, agxCeil, sceneNits),
-                   autoHueRolloff(v.g, agxCeil, sceneNits),
-                   autoHueRolloff(v.b, agxCeil, sceneNits));
+        v = autoHueRolloff3(v, agxCeil, sceneNits);
     } else {
         v = doKnee ? kneeRolloff(v, agxCeil) : anchoredShoulder(v, agxCeil, ANCHOR, SHOULDER_COMPRESSION);
     }
@@ -721,6 +737,24 @@ float mapAutoHueRolloff(float m, float P, float sceneNits) {
     const float eout = ek + (ep - ek) * T * (1.0 + a) / (T + a);
     return min(mapNitsFromPq(eout) / S, P);
 }
+float3 mapAutoHueRolloff3(float3 v, float P, float sceneNits) {
+    const float K = min(1.0, 0.8 * P);
+    if (!(max(max(v.r, v.g), v.b) > K)) return v;
+    const float S = max(sceneNits, 1.0);
+    const float ek = mapPqFromNits(K * S);
+    const float ep = mapPqFromNits(P * S);
+    const float emax = mapPqFromNits(MAP_AUTO_HUE_LEVEL * S);
+    const float s = (emax - ek) / max(ep - ek, 1e-6);
+    if (s <= 1.0) return min(v, P);
+    const float a = 1.0 / (s - 1.0);
+    const float invSpan = 1.0 / max(emax - ek, 1e-6);
+    const float epSpan = ep - ek;
+    float3 r = v;
+    if (v.r > K) { const float T = (mapPqFromNits(v.r * S) - ek) * invSpan; r.r = min(mapNitsFromPq(ek + epSpan * T * (1.0 + a) / (T + a)) / S, P); }
+    if (v.g > K) { const float T = (mapPqFromNits(v.g * S) - ek) * invSpan; r.g = min(mapNitsFromPq(ek + epSpan * T * (1.0 + a) / (T + a)) / S, P); }
+    if (v.b > K) { const float T = (mapPqFromNits(v.b * S) - ek) * invSpan; r.b = min(mapNitsFromPq(ek + epSpan * T * (1.0 + a) / (T + a)) / S, P); }
+    return r;
+}
 float3 mapApplyAgxHighlights(float3 preY, float peakRatio, float sceneNits, bool autoRel, bool doKnee) {
     const float prePeak = max(max(preY.r, preY.g), preY.b);
     if (!(prePeak > 1.0)) return preY;
@@ -735,9 +769,7 @@ float3 mapApplyAgxHighlights(float3 preY, float peakRatio, float sceneNits, bool
     const float agxCeil = max(peakRatio, 3.0);
     float3 v = mul(kAgxInset, max(preY, 0.0));
     if (autoRel) {
-        v = float3(mapAutoHueRolloff(v.r, agxCeil, sceneNits),
-                   mapAutoHueRolloff(v.g, agxCeil, sceneNits),
-                   mapAutoHueRolloff(v.b, agxCeil, sceneNits));
+        v = mapAutoHueRolloff3(v, agxCeil, sceneNits);
     } else {
         v = doKnee ? kneeRolloff(v, agxCeil) : anchoredShoulder(v, agxCeil, ANCHOR, SHOULDER_COMPRESSION);
     }
