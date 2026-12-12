@@ -882,9 +882,8 @@ void particleConfigure(Config& cfg) {
     }
 
     // The two space dust switches, the same shape as the one above, each with
-    // its own flag, counter and change note. Read through the same VR-profile
-    // gate, so flat never sees "off" from a key its allow-list does not carry
-    // (runtime_profile.h).
+    // its own flag, counter and change note. Flat profile reads the keys;
+    // inactive profiles keep the game's dust visible.
     auto applyDustKey = [](const std::string& v, const char* name, bool& hidden,
                            uint64_t& skipped, const char* offText,
                            const char* onText) {
@@ -905,8 +904,10 @@ void particleConfigure(Config& cfg) {
     };
     // The keys are read by their literal names, which the settings-schema
     // generator needs to see (tools/gen_settings_schema.py).
-    const std::string sdv = "on";
-    const std::string ndv = "on";
+    const std::string sdv = runtimeFlatProfile() ?
+        cfg.getString("fix.supercruise_dust", "on") : "on";
+    const std::string ndv = runtimeFlatProfile() ?
+        cfg.getString("fix.normal_space_dust", "on") : "on";
     applyDustKey(sdv, "supercruise space dust",
                 g_supercruiseDustHidden, g_dustSkipped,
                 "supercruise space dust: OFF. The supercruise streaks are not "

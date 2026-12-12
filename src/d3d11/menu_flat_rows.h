@@ -80,6 +80,8 @@ inline constexpr FlatPageRow kFlatVisualRows[] = {
     // Haze and Light cones (2026-12-02): the game's scatter and lamp cones, each left out everywhere when off (haze_toggle.h). Live.
     {"visual", "haze", FlatRowRead::Allowlist},
     {"visual", "light_cones", FlatRowRead::Allowlist},
+    {"fix", "supercruise_dust", FlatRowRead::Allowlist},
+    {"fix", "normal_space_dust", FlatRowRead::Allowlist},
     // Normal-space dust appearance (2026-12-02): gain adds additive copies, offset copy adds one small viewport-offset copy.
     // Beside the other scene effects, not after the HDR rows where a scroll hid them. Both live, menu visual, and affect flat/vscreen dust draws.
     {"fix", "normal_space_dust_gain", FlatRowRead::Allowlist},
