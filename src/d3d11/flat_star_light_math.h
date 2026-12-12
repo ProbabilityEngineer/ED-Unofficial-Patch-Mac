@@ -53,17 +53,6 @@ inline bool tintFor(const float disc[3], float out[3]) {
 
 inline float luminance(const float c[3]) { return 0.2126f * c[0] + 0.7152f * c[1] + 0.0722f * c[2]; }
 
-// The light the sun draw gets: the game's light `light` (colour times brightness) with its luminance kept and its colour moved
-// `strength` (0..1) of the way to the tint. A light that is not a positive finite colour, or no tint, is left as it is.
-inline void apply(float light[3], const float tint[3], float strength) {
-    if (!(strength > 0.f)) return;
-    for (int k = 0; k < 3; ++k) if (!std::isfinite(light[k]) || light[k] < 0.f) return;
-    const float lum = luminance(light), tl = luminance(tint);
-    if (!(lum > 0.f) || !(tl > 0.f)) return;
-    const float s = std::fmin(strength, 1.f);
-    for (int k = 0; k < 3; ++k) light[k] = light[k] + s * (tint[k] * (lum / tl) - light[k]);
-}
-
 // The game's light far from the star: the tint mixed toward this white (2026-11-15 flights; red 1).
 constexpr float kWhite[3] = {1.f, 0.969f, 0.973f};
 
@@ -78,6 +67,43 @@ inline float misfit(const float light[3], const float tint[3]) {
     float e = 0.f;
     for (int k = 0; k < 3; ++k) { const float r = dc[k] - f * dw[k]; e += r * r; }
     return std::sqrt(e);
+}
+
+// The light the sun draw gets: the game's light `light` (colour times brightness) with its luminance kept and its colour moved
+// `strength` (0..1) of the way to the star's tint. A light that is not a positive finite colour, or no tint, is left as it is.
+//
+// In vacuum the game's light lies on the segment from `tint` (close to the star) to `kWhite` (far out), so replacing its chromaticity
+// with `tint` gives the star's full colour far out without double-tinting close in. Under a planetary atmosphere the game's own
+// atmospheric transmission moves `light` off that segment (e.g. a red-orange sky makes the sun reddish-pink); replacing it with `tint`
+// would wipe out the atmosphere's filter (turning a red-lit surface greenish under a G star). When `light` lies off the vacuum segment,
+// multiply `light` by `tint / kWhite` instead (preserving luminance), blended smoothly as `misfit` rises from 0.02 to 0.08. At
+// `light == kWhite` both targets are identical.
+inline void apply(float light[3], const float tint[3], float strength) {
+    if (!(strength > 0.f)) return;
+    for (int k = 0; k < 3; ++k) if (!std::isfinite(light[k]) || light[k] < 0.f) return;
+    const float lum = luminance(light), tl = luminance(tint);
+    if (!(lum > 0.f) || !(tl > 0.f)) return;
+    const float s = std::fmin(strength, 1.f);
+    float target[3] = {tint[0] * (lum / tl), tint[1] * (lum / tl), tint[2] * (lum / tl)};
+    const float mf = misfit(light, tint);
+    constexpr float kAtmMisfitLo = 0.02f;
+    constexpr float kAtmMisfitHi = 0.08f;
+    if (mf > kAtmMisfitLo) {
+        const float mul[3] = {
+            light[0] * (tint[0] / kWhite[0]),
+            light[1] * (tint[1] / kWhite[1]),
+            light[2] * (tint[2] / kWhite[2]),
+        };
+        const float ml = luminance(mul);
+        if (ml > 1e-6f) {
+            const float w = std::fmin((mf - kAtmMisfitLo) / (kAtmMisfitHi - kAtmMisfitLo), 1.f);
+            for (int k = 0; k < 3; ++k) {
+                const float mulTarget = mul[k] * (lum / ml);
+                target[k] = target[k] + w * (mulTarget - target[k]);
+            }
+        }
+    }
+    for (int k = 0; k < 3; ++k) light[k] = light[k] + s * (target[k] - light[k]);
 }
 
 // ---- Option 1 (2026-11-16): about the same amount of visible colour from every star at one setting. ----
