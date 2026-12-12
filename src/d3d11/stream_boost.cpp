@@ -2,6 +2,7 @@
 #include "stream_boost_core.h"
 
 #include "../common/code_hook.h"
+#include "../common/config.h"
 #include "../common/game_build.h"
 #include "../common/log.h"
 
@@ -768,6 +769,13 @@ void flushBurstReportIfReady(uint64_t nowMs, bool force) noexcept {
 void streamBoostInstall() noexcept {
     bool expected = false;
     if (!g_attempted.compare_exchange_strong(expected, true, std::memory_order_acq_rel)) return;
+
+    // Stand-down control for a streaming-related crash investigation (upstream #404): off leaves the game's
+    // streaming untouched for this launch, so the same site can be flown with and without the boost.
+    if (!Config::get().getBool("advanced.stream_boost", true)) {
+        Log::get().note("stream_boost: standing down (%s)", "advanced.stream_boost = off");
+        return;
+    }
 
     if (!gameBuildKnown()) {
         Log::get().note("stream_boost: standing down (%s)", "unknown build");
