@@ -12,16 +12,24 @@ VR runtime, on-foot VR, installer, launcher, DLSS and XeSS were stripped
 (strip stages 1-2c). Test flights cost the owner real time: distinguish local
 checks from game results.
 
-New to the code? Read [docs/introduction.md](docs/introduction.md) first: the
-frame path with its files, the names left over from VR, and the contract with
-the DXMT fork (what each side reports and what ED-UP does on stock DXMT).
+## Context pointers
+
+Read the matching guide before acting on its area:
+
+| Area | Read |
+|---|---|
+| First time in the codebase | [docs/introduction.md](docs/introduction.md) — frame path, VR-era names, DXMT fork contract |
+| Every diff or review | [CODING_STANDARDS.md](CODING_STANDARDS.md) — review bar (proven claims, one owner, shared state, every route, game addresses) |
+| Game-build retargeting, draws, cameras | [GLOSSARY.md](GLOSSARY.md) — canonical domain terms |
+| macOS / CrossOver build & DXMT | [docs/building.md](docs/building.md) — local toolchain, shims, DXMT builds |
+| Upstream PRs (when asked) | [CONTRIBUTING.md](CONTRIBUTING.md) — `<type>/<area>/<slug>` branch names, one-fix-per-PR scope, validation reporting |
 
 ## Repositories and where things may go
 
 | Repository | Pushes | Never |
 |---|---|---|
 | `ProbabilityEngineer/ED-Unofficial-Patch-Mac` (this one, formerly `ed-metalfx`; local `~/git/ports/ED-UP-Mac`) | `origin`, when asked | — |
-| `characterecho-sean/ed-unofficial-patch` (formerly `edvr-unofficial-patch`) | an issue, only when the owner asks for that issue (filed with `gh` under the owner's account; show the text first) | push, PR, or a comment or issue the owner did not ask for, by any route (URL, alias, API). There is no upstream remote; keep it that way. Read-only refs under `refs/up/` are local. |
+| `characterecho-sean/ed-unofficial-patch` (formerly `edvr-unofficial-patch`) | an issue or a PR (via the owner's fork, targeting `development`, one fix per PR, `<type>/<area>/<slug>`, draft first; show text/diff first), **only when the owner asks** | push directly, or open a PR, comment or issue the owner did not ask for, by any route (URL, alias, API). Keep no permanent `upstream` push remote; read-only refs under `refs/up/` are local. |
 | `ProbabilityEngineer/dxmt` (`~/git/forks/dxmt`) | `origin`, when asked | `3Shain/dxmt`: no push, PR, issue or comment (no-AI policy). Its `upstream` push URL is `/dev/null`. |
 
 - **Other people's code stays local** unless the owner says otherwise, even on
@@ -53,6 +61,22 @@ before:
 Scope: relevant inspection, edits, focused tests, local builds and self-tests
 are included once work is approved. Report adjacent problems instead of
 silently fixing them; no unrelated refactoring.
+
+## Review, scope and context discipline
+
+- **Apply [CODING_STANDARDS.md](CODING_STANDARDS.md) to every changed file**
+  and use [GLOSSARY.md](GLOSSARY.md) terms. Validation reports name every check
+  run, the commit SHA, and every skipped check with its reason.
+- **Keep context tight.** Grep for the key or symbol first, then read bounded
+  line ranges instead of whole large files (`flat_runtime.cpp`,
+  `engine_velocity.cpp`, `edup.ini`, long docs). Read a `docs/` investigation's
+  `## Status` block before its journal.
+- **Agent material stays strippable.** `AGENTS.md`, `CLAUDE.md`, and `.agents/`
+  are `export-ignore` in `.gitattributes` (checked by
+  `tools/check_agent_material.py`, which also rejects hidden Unicode
+  characters). Keep `docs/`, source comments, commit messages, shipped docs
+  (`README.md`, `CONTRIBUTING.md`, `CODING_STANDARDS.md`), and release notes
+  free of agent-addressed text.
 
 ## The owner's priorities
 
@@ -106,8 +130,10 @@ silently fixing them; no unrelated refactoring.
   `d3dcompiler_47=b`.
 - DXMT: build in `~/git/forks/dxmt` (`build/<name>-x64` with `toolchains/wine`,
   `build/<name>-arm64ec` with the Wine build installed in `~/Library/Developer/Toolchains/wine-prefix`).
-- Run a tool's own `--self-test` when changing it. `edup_log.py --self-test`
-  skips, by name, pins on sources the flat-only port removed.
+- Run a tool's own `--self-test` when changing it. Every file-writing tool in
+  `tools/` takes `--dry-run` (writes nothing on it), and every CLI carries
+  `--self-test`. `edup_log.py --self-test` skips, by name, pins on sources the
+  flat-only port removed.
 - Line endings: `build.bat` is CRLF (edit byte-safely), the repo `edup.ini` is
   LF.
 
