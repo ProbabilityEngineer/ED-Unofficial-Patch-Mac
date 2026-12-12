@@ -1313,6 +1313,7 @@ std::vector<ChoiceItem> choicesOf(const MenuRowDef& d) {
             if (_stricmp(out[i].value.c_str(), "auto") == 0) autoAt = i;
         if (autoAt < out.size() && hdrOutputAutoNits(&white, &peak)) {
             float a = isPeakKey ? peak : white;
+            if (strcmp(d.key, "hdr_map_nits") == 0) a = hdrrules::mapAutoWhiteNits(white, peak);
             ChoiceItem item = out[autoAt];
             char text[48];
             snprintf(text, sizeof text, "Auto (%.0f)", a);

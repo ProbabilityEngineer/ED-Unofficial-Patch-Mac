@@ -775,16 +775,12 @@ const char* releaseName(int r) { return r == 0 ? "mid grey" : r == 2 ? "scene li
 // so DXMT passes the picture through and ED-UP's PQ-space AgX roll-off fits highlights to that peak. Any other choice leaves the nits as they are.
 // In maps (Galaxy/System/Orrery): Auto map white caps at ITU-R BT.2408 reference white (203 nits), and Auto map peak targets
 // 2 x map white (1 stop of flare headroom) capped at the display's own peak.
-constexpr float kMapAutoWhiteCapNits = 203.0f;
 void applyMapWhiteAndPeak(hdrrules::HdrNits* n, const hdrrules::EdrReading& r) {
     if (!g.inMap) return;
     const float dispPeak = hdrrules::edrUsable(r) ? hdrrules::edrPeakNits(r) : g.displayPeak;
     if (g.autoMap) {
-        float w = hdrrules::edrUsable(r) ? hdrrules::clampNits(hdrrules::edrSdrWhiteNits(r), hdrrules::kMinWhiteNits, hdrrules::kMaxWhiteNits)
-                                         : kMapAutoWhiteCapNits;
-        if (w > kMapAutoWhiteCapNits) w = kMapAutoWhiteCapNits;
-        if (dispPeak > 0.0f && w * hdrrules::kMinPeakOverScene > dispPeak) w = dispPeak / hdrrules::kMinPeakOverScene;
-        n->scene = hdrrules::clampNits(w, hdrrules::kMinWhiteNits, hdrrules::kMaxWhiteNits);
+        const float w = hdrrules::edrUsable(r) ? hdrrules::edrSdrWhiteNits(r) : hdrrules::kMapAutoWhiteCapNits;
+        n->scene = hdrrules::mapAutoWhiteNits(w, dispPeak);
     }
     if (g.autoMapPeak) {
         float p = 2.0f * n->scene;
