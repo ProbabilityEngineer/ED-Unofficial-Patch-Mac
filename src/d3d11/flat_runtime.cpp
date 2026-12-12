@@ -989,15 +989,17 @@ struct MapFocusWatch {
     bool temporalOff = false;   // temporal AA is off this frame (GuiFocus 6, 7, 8 or 9: flat_ui_layer_math.h flatUiMapTemporalOff)
     uint32_t offFocus = 0;      // the GuiFocus the off answer was given for, while temporalOff (named when the screen is left)
     uint32_t aaNoted = 0;       // the temporal AA transition lines written
-    FlatUiMapCanvasLatch canvas;   // the map's GUI canvas draws (flatRuntimeNoteMapCanvasDraw): the on-foot answer while GuiFocus is absent
-    bool inferred = false;      // this frame's map answer came from the canvas, not from GuiFocus
-    uint64_t inferredFrames = 0;   // frames answered from the canvas, this 5 s window
+    FlatUiMapCanvasLatch canvas;      // the map's GUI canvas draws (flatRuntimeNoteMapCanvasDraw): the on-foot answer while GuiFocus is absent
+    FlatUiMapCanvasLatch systemMap;   // System-Map-only draws (flatRuntimeNoteSystemMapDraw): distinguishes System Map (7) from Galaxy Map (6) on foot
+    bool inferred = false;            // this frame's map answer came from the canvas, not from GuiFocus
+    uint64_t inferredFrames = 0;      // frames answered from the canvas, this 5 s window
 };
 MapFocusWatch& mapFocusWatch() { static MapFocusWatch* p = new MapFocusWatch; return *p; }
 constexpr uint32_t kMapFocusNoteCap = 64;
 // A map's canvas composite drew into the HDR target this frame (the draw site, before any UI layer decision, so the layer taking the
 // draw does not hide it from the next frame).
 void flatRuntimeNoteMapCanvasDraw(uint64_t frame) { mapFocusWatch().canvas.note(frame); }
+void flatRuntimeNoteSystemMapDraw(uint64_t frame) { mapFocusWatch().systemMap.note(frame); }
 void flatRuntimeMapFocusFrame(uint64_t nextFrame) {
     MapFocusWatch& w = mapFocusWatch();
     uint32_t focus = 0;
@@ -1007,7 +1009,7 @@ void flatRuntimeMapFocusFrame(uint64_t nextFrame) {
     w.inferred = !known && w.canvas.open(nextFrame);
     if (w.inferred) {
         known = true;
-        focus = kFlatUiMapCanvasInferredFocus;
+        focus = w.systemMap.open(nextFrame) ? 7u : kFlatUiMapCanvasInferredFocus;
         ++w.inferredFrames;
     }
     w.frameKnown = known;
@@ -1021,8 +1023,9 @@ void flatRuntimeMapFocusFrame(uint64_t nextFrame) {
         if (w.aaNoted < kMapFocusNoteCap) {
             ++w.aaNoted;
             if (off && w.inferred)
-                Log::get().note("flat map aa: temporal AA off on a map (GuiFocus absent, as on foot: recognised by its canvas draw): "
-                                "no accumulation, no jitter; the UI layer keeps the screen's text and markers");
+                Log::get().note("flat map aa: temporal AA off on %s (GuiFocus absent, as on foot: recognised by its canvas draw): "
+                                "no accumulation, no jitter; the UI layer keeps the screen's text and markers",
+                                flatUiMapTemporalName(focus));
             else if (off)
                 Log::get().note("flat map aa: temporal AA off on %s (GuiFocus %u): no accumulation, no jitter; the UI layer keeps the "
                                 "screen's text and markers", flatUiMapTemporalName(focus), focus);
@@ -7932,13 +7935,18 @@ FlatRuntimeDrawScope::FlatRuntimeDrawScope(ID3D11DeviceContext* context, uint32_
             haveSceneSizes = true;
         }
     };
-    // A map's canvas composite into the HDR target: the on-foot maps' only sign (Status.json has no GuiFocus there). Noted whatever
-    // the UI layer does with the draw, and with fix.ui_quality off, since the temporal AA answer does not depend on the layer.
-    if (flatUiMapCanvasPair(k.vs, k.ps) && !copy) {
+    // A map's canvas composite (and System-Map-only draws) into the HDR target: the on-foot maps' sign (Status.json has no GuiFocus
+    // there). Noted whatever the UI layer does with the draw, and with fix.ui_quality off, since temporal AA and per-map HDR do not
+    // depend on the layer.
+    const bool isMapCanvas = flatUiMapCanvasPair(k.vs, k.ps);
+    const bool isSysMap = !isMapCanvas && flatUiSystemMapPair(k.vs, k.ps);
+    if ((isMapCanvas || isSysMap) && !copy) {
         ensureSceneSizes();
         if (flatUiTargetClass(k.color && k.color == s.prefix.output, k.width, k.height, k.format,
-                              s.prefix.width, s.prefix.height, sceneRw, sceneRh) == FlatUiTarget::kHdr)
-            flatRuntimeNoteMapCanvasDraw(s.prefix.frame);
+                              s.prefix.width, s.prefix.height, sceneRw, sceneRh) == FlatUiTarget::kHdr) {
+            if (isMapCanvas) flatRuntimeNoteMapCanvasDraw(s.prefix.frame);
+            if (isSysMap) flatRuntimeNoteSystemMapDraw(s.prefix.frame);
+        }
     }
     // fix.ui_quality's flat layer (flat_ui_layer.h): the cockpit HUD families out of H and into the shared layer as eye 0,
     // the game's tonemap re-issued over it, and at the output copy the door and the composite. Every decision is made

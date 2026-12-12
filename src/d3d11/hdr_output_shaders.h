@@ -777,7 +777,7 @@ float4 mapTone(float4 scene, float3 bloom) {
         gSdr = max(cb2[10].z * (gSdr - lSdr) + lSdr, 0.0) * cb2[10].x;
         if (edvrRelease.w < -1.5) {
             const uint f = (uint)(edvrNits.w + 0.5);
-            if (((f >> 11u) & 3u) == 0u) {
+            if (((f >> 11u) & 7u) == 0u) {
                 float3 s = saturate(gSdr);
                 float3 lin = s <= 0.04045 ? s / 12.92 : pow((s + 0.055) / 1.055, 2.4);
                 gSdr = pow(max(lin, 0.0), 1.0 / DISPLAY_GAMMA);
@@ -821,9 +821,9 @@ float4 mapTone(float4 scene, float3 bloom) {
     // ~6.4x brighter than the rest of the star body).
     float3 y = g <= 1.0 ? pow(g, DISPLAY_GAMMA) : 1.0 + DISPLAY_GAMMA * (g - 1.0);
 #ifdef EDVR_LIVE_NITS
-    // advanced.hdr_system_map_mode = expand (bit 13 = 8192): smooth C1 highlight expansion above 0.35
+    // advanced.hdr_system_map_mode = expand (bit 14 = 16384): smooth C1 highlight expansion above 0.35
     // so System Map star bodies (~0.70-0.90) lift into HDR while AgX rolls off the additive flare.
-    if ((liveFlags & 8192u) != 0u) {
+    if ((liveFlags & 16384u) != 0u) {
         const float m = max(max(y.r, y.g), y.b);
         if (m > 0.35) {
             const float d = m - 0.35;
@@ -939,11 +939,11 @@ cbuffer edvrHdrNits : register(b13) { float4 edvrNits; };
 #define OUTDECODE_SRGB 1
 #endif
 
-// Output decode mode in edvrNits.w bits 11..12: 0 = gamma 2.2, 1 = sRGB, 2 = gamma 2.0, 3 = gamma 1.8 (all continue at 2.2 above 1.0).
+// Output decode mode in edvrNits.w bits 11..13: 0 = gamma 2.2, 1 = sRGB, 2 = gamma 2.0, 3 = gamma 1.8, 4 = gamma 2.4 (all continue at 2.2 above 1.0).
 uint gammaModeLive() {
 #ifdef EDVR_LIVE_NITS
     const uint lf = (uint)(edvrNits.w + 0.5);
-    return lf != 0u ? ((lf >> 11u) & 3u) : (OUTDECODE_SRGB != 0 ? 1u : 0u);
+    return lf != 0u ? ((lf >> 11u) & 7u) : (OUTDECODE_SRGB != 0 ? 1u : 0u);
 #else
     return OUTDECODE_SRGB != 0 ? 1u : 0u;
 #endif
@@ -957,6 +957,7 @@ float3 decodeOut(float3 e) {
     }
     if (gm == 2u) return (e <= 1.0) ? pow(e, 2.0) : pow(e, DISPLAY_GAMMA);
     if (gm == 3u) return (e <= 1.0) ? pow(e, 1.8) : pow(e, DISPLAY_GAMMA);
+    if (gm == 4u) return (e <= 1.0) ? pow(e, 2.4) : pow(e, DISPLAY_GAMMA);
     return pow(e, DISPLAY_GAMMA);
 }
 
@@ -968,6 +969,7 @@ float3 encodeOut(float3 l) {
     }
     if (gm == 2u) return (l <= 1.0) ? pow(l, 1.0 / 2.0) : pow(l, 1.0 / DISPLAY_GAMMA);
     if (gm == 3u) return (l <= 1.0) ? pow(l, 1.0 / 1.8) : pow(l, 1.0 / DISPLAY_GAMMA);
+    if (gm == 4u) return (l <= 1.0) ? pow(l, 1.0 / 2.4) : pow(l, 1.0 / DISPLAY_GAMMA);
     return pow(l, 1.0 / DISPLAY_GAMMA);
 }
 
@@ -1025,7 +1027,7 @@ float3 decodeDisplay(float3 encoded) {
     float3 a = abs(encoded);
 #ifdef EDVR_LIVE_NITS
     const uint lf = (uint)(edvrNits.w + 0.5);
-    const uint gm = lf != 0u ? ((lf >> 11u) & 3u) : (OUTDECODE_SRGB != 0 ? 1u : 0u);
+    const uint gm = lf != 0u ? ((lf >> 11u) & 7u) : (OUTDECODE_SRGB != 0 ? 1u : 0u);
 #else
     const uint gm = OUTDECODE_SRGB != 0 ? 1u : 0u;
 #endif
@@ -1037,6 +1039,8 @@ float3 decodeDisplay(float3 encoded) {
         lin = (a <= 1.0) ? pow(a, 2.0) : pow(a, DISPLAY_GAMMA);
     } else if (gm == 3u) {
         lin = (a <= 1.0) ? pow(a, 1.8) : pow(a, DISPLAY_GAMMA);
+    } else if (gm == 4u) {
+        lin = (a <= 1.0) ? pow(a, 2.4) : pow(a, DISPLAY_GAMMA);
     } else {
         lin = pow(a, DISPLAY_GAMMA);
     }

@@ -618,20 +618,21 @@ const char* gammaModeName(int mode) {
         case 1: return "srgb";
         case 2: return "2.0";
         case 3: return "1.8";
+        case 4: return "2.4";
         default: return "2.2";
     }
 }
 
 // edvrNits.w: 1 + 2 x hue-preserving highlights + 4 x the game's grading + 8 x the knee roll-off + 16 x the late release + 32 x scene
 // light, no curve + 64 x scene light log + 128 x auto fitted + 256 x highlight roll-off mode (bits 8..10: 0 off, 1 agx, 2 pbr,
-// 3 aces2, 4 luma) + 2048 x gamma mode (bits 11..12: 0=2.2, 1=sRGB, 2=2.0, 3=1.8) + 8192 x system map highlight expand (bit 13)
+// 3 aces2, 4 luma) + 2048 x gamma mode (bits 11..13: 0=2.2, 1=sRGB, 2=2.0, 3=1.8, 4=2.4) + 16384 x system map highlight expand (bit 14)
 // (hdr_output_shaders.h; 0 would mean "as compiled").
 float liveFlags() {
     const bool autoFitted = g.release == 3 && g.autoRel.fitted;
     const bool sysMapExpand = (g.mapFocus == 7u || g.mapFocus == 8u) && g.systemMapMode == 2;
     return 1.0f + (g.huePreserve ? 2.0f : 0.0f) + (g.grading ? 4.0f : 0.0f) + (g.knee ? 8.0f : 0.0f) +
            (g.release == 1 || (g.release == 3 && !autoFitted) ? 16.0f : 0.0f) + (g.release == 2 ? 32.0f : 0.0f) + (autoFitted ? 128.0f : 0.0f) +
-           (g.scene.on && g.scene.uav ? 64.0f : 0.0f) + static_cast<float>(activeGammaMode() * 2048) + (sysMapExpand ? 8192.0f : 0.0f);
+           (g.scene.on && g.scene.uav ? 64.0f : 0.0f) + static_cast<float>(activeGammaMode() * 2048) + (sysMapExpand ? 16384.0f : 0.0f);
 }
 
 bool srgbDecodeOf(const Config& cfg, std::string* rawOut = nullptr) {
@@ -650,7 +651,9 @@ int systemMapGammaOf(const Config& cfg) {
 
 int galaxyMapGammaOf(const Config& cfg) {
     const std::string v = cfg.getString("advanced.hdr_galaxy_map_gamma", "2.2");
-    return _stricmp(v.c_str(), "srgb") == 0 ? 1 : 0;   // 2.2 (default)
+    if (_stricmp(v.c_str(), "srgb") == 0) return 1;
+    if (_stricmp(v.c_str(), "2.4") == 0) return 4;
+    return 0;   // 2.2 (default)
 }
 
 int systemMapModeOf(const Config& cfg) {
