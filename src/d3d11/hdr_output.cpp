@@ -641,12 +641,13 @@ bool srgbDecodeOf(const Config& cfg, std::string* rawOut = nullptr) {
     return _stricmp(v.c_str(), "2.2") != 0;
 }
 
+// (1.8 (default) | srgb | 2.2 | 2.0)
 int systemMapGammaOf(const Config& cfg) {
-    const std::string v = cfg.getString("advanced.hdr_system_map_gamma", "srgb");
+    const std::string v = cfg.getString("advanced.hdr_system_map_gamma", "1.8");
+    if (_stricmp(v.c_str(), "srgb") == 0) return 1;
     if (_stricmp(v.c_str(), "2.2") == 0) return 0;
     if (_stricmp(v.c_str(), "2.0") == 0) return 2;
-    if (_stricmp(v.c_str(), "1.8") == 0) return 3;
-    return 1;   // srgb (default)
+    return 3;   // 1.8 (default)
 }
 
 int galaxyMapGammaOf(const Config& cfg) {
@@ -772,6 +773,27 @@ const char* releaseName(int r) { return r == 0 ? "mid grey" : r == 2 ? "scene li
 // advanced.hdr_release = auto (2026-12-02): the peak becomes the display's own (100 x macOS's potential EDR headroom, or DXGI's
 // MaxLuminance without a reading), or advanced.hdr_peak_nits when set as a lower ceiling (clamped to [1.25 x scene, displayPeak]),
 // so DXMT passes the picture through and ED-UP's PQ-space AgX roll-off fits highlights to that peak. Any other choice leaves the nits as they are.
+// In maps (Galaxy/System/Orrery): Auto map white caps at ITU-R BT.2408 reference white (203 nits), and Auto map peak targets
+// 2 x map white (1 stop of flare headroom) capped at the display's own peak.
+constexpr float kMapAutoWhiteCapNits = 203.0f;
+void applyMapWhiteAndPeak(hdrrules::HdrNits* n, const hdrrules::EdrReading& r) {
+    if (!g.inMap) return;
+    const float dispPeak = hdrrules::edrUsable(r) ? hdrrules::edrPeakNits(r) : g.displayPeak;
+    if (g.autoMap) {
+        float w = hdrrules::edrUsable(r) ? hdrrules::clampNits(hdrrules::edrSdrWhiteNits(r), hdrrules::kMinWhiteNits, hdrrules::kMaxWhiteNits)
+                                         : kMapAutoWhiteCapNits;
+        if (w > kMapAutoWhiteCapNits) w = kMapAutoWhiteCapNits;
+        if (dispPeak > 0.0f && w * hdrrules::kMinPeakOverScene > dispPeak) w = dispPeak / hdrrules::kMinPeakOverScene;
+        n->scene = hdrrules::clampNits(w, hdrrules::kMinWhiteNits, hdrrules::kMaxWhiteNits);
+    }
+    if (g.autoMapPeak) {
+        float p = 2.0f * n->scene;
+        if (dispPeak > 0.0f && p > dispPeak) p = dispPeak;
+        if (p < hdrrules::peakFloorNits(n->scene)) p = hdrrules::peakFloorNits(n->scene);
+        n->peak = hdrrules::clampNits(p, hdrrules::kMinPeakNits, hdrrules::kMaxPeakNits);
+    }
+}
+
 void applyAutoRelease(hdrrules::HdrNits* n, const hdrrules::EdrReading& r) {
     if (g.release != 3) {
         g.autoRel = hdrrules::AutoRelease{};
@@ -785,6 +807,11 @@ void applyAutoRelease(hdrrules::HdrNits* n, const hdrrules::EdrReading& r) {
         if (n->scene > 0.0f && capped < hdrrules::peakFloorNits(n->scene)) capped = hdrrules::peakFloorNits(n->scene);
         if (dispPeak > 0.0f && capped > dispPeak) capped = dispPeak;
         peak = capped;
+    } else if (g.inMap && n->scene > 0.0f) {
+        float p = 2.0f * n->scene;
+        if (dispPeak > 0.0f && p > dispPeak) p = dispPeak;
+        if (p < hdrrules::peakFloorNits(n->scene)) p = hdrrules::peakFloorNits(n->scene);
+        peak = p;
     }
     if (peak > 0.0f) n->peak = peak;
     const hdrrules::AutoRelease prev = g.autoRel;
@@ -1387,6 +1414,7 @@ void refreshSettings(ID3D11DeviceContext* context) {
     const float effCfgPeak = g.inMap ? g.cfgMapPeak : g.cfgPeak;
     g.baseNits = hdrrules::resolveNits(effCfgScene, ui, effCfgPeak, g.displayPeak);
     g.nits = hdrrules::applyAutoNits(g.baseNits, effAutoScene, g.autoUi, effAutoPeak, g.edr);
+    applyMapWhiteAndPeak(&g.nits, g.edr);
     if (displayMap) g.nits.peak = hdrrules::displayMapPeakNits(effCfgPeak, g.nits.scene);
     applyAutoRelease(&g.nits, g.edr);
     if (uiFollows) g.nits.ui = g.nits.scene;
@@ -1473,6 +1501,7 @@ void refreshAutoWhite(ID3D11DeviceContext* context) {
                                       : "the primary monitor");
     }
     hdrrules::HdrNits next = hdrrules::applyAutoNits(g.baseNits, effAutoScene, g.autoUi, effAutoPeak, r);
+    applyMapWhiteAndPeak(&next, r);
     if (g.displayMap) next.peak = hdrrules::displayMapPeakNits(effCfgPeak, next.scene);
     applyAutoRelease(&next, r);
     if (g.uiFollowsScene) next.ui = next.scene;
@@ -1515,6 +1544,7 @@ void refreshMapWhite(ID3D11DeviceContext* context) {
     }
     g.baseNits = hdrrules::resolveNits(effCfgScene, g.cfgUi, effCfgPeak, g.displayPeak);
     hdrrules::HdrNits next = hdrrules::applyAutoNits(g.baseNits, effAutoScene, g.autoUi, effAutoPeak, g.edr);
+    applyMapWhiteAndPeak(&next, g.edr);
     if (g.displayMap) next.peak = hdrrules::displayMapPeakNits(effCfgPeak, next.scene);
     applyAutoRelease(&next, g.edr);
     if (g.uiFollowsScene) next.ui = next.scene;

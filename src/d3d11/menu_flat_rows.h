@@ -93,10 +93,9 @@ inline constexpr FlatPageRow kFlatVisualRows[] = {
     {"advanced", "hdr_scene_nits", FlatRowRead::Allowlist},
     // HDR peak (live): Auto (display peak) or a nit cap; filtered live to what the active display can do.
     {"advanced", "hdr_peak_nits", FlatRowRead::Allowlist},
-    // HDR map white (live): Auto (macOS SDR white) or a nit value used while System/Galaxy/Orrery map is open.
+    // HDR map white (live): Auto (up to 203 nits) or a nit value used while System/Galaxy/Orrery map is open.
     {"advanced", "hdr_map_nits", FlatRowRead::Allowlist},
-    // HDR map peak (live): Auto (display peak) or a nit cap used while System/Galaxy/Orrery map is open.
-    {"advanced", "hdr_map_peak_nits", FlatRowRead::Allowlist},
+    // HDR map peak: no F8 row; advanced.hdr_map_peak_nits = auto derives 2 x map white (capped at display peak) and remains an INI override.
     // HDR gamma: advanced.hdr_gamma, sRGB (matches macOS SDR) or Gamma 2.2 (Elite's shader math); live.
     {"advanced", "hdr_gamma", FlatRowRead::Allowlist},
     // HDR probe (2026-12-02): advanced.hdr_probe, the centre probe as an on/off switch; live. Shown only while advanced.hdr_probe_row is on
