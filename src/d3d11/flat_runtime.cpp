@@ -582,6 +582,14 @@ struct State {
     Ptr<ID3D11Resource> uavs[8];
     const void* namedDepth = nullptr, *namedConstants = nullptr;
     unsigned char namedCamera[kFlatCameraBytes]{};
+    // Previous frame's selected source-free (depth, b1) identity so motion-only character
+    // draws (flatSource=false) in preview rooms (Pioneer Supplies, suit loadout, Holo-Me)
+    // can substitute and write target 7 without touching s.namedDepth.
+    const void* prevSourceFreeDepth = nullptr, *prevSourceFreeConstants = nullptr;
+    uint64_t prevSourceFreeFrame = 0;
+    bool sourceFreeMotionNoted = false;
+    const void* sourceFreeMotionDepth = nullptr, *sourceFreeMotionConstants = nullptr;
+    unsigned char sourceFreeMotionCamera[kFlatCameraBytes]{};
     static constexpr uint32_t kProducerRunSlots = 16;
     ProducerContinuation producerRuns[kProducerRunSlots]{};
     uint32_t producerRunNext = 0;
@@ -3871,6 +3879,8 @@ void flatRuntimeResize() {
     s.untrustedQualification={};s.untrustedQualificationCalled=false;
     s.untrustedQualificationFailed=false;
     s.unclassifiedPoolUsed=0;s.unclassifiedPoolLast=0;s.unclassifiedPoolOverflow=false;
+    s.prevSourceFreeDepth=nullptr;s.prevSourceFreeConstants=nullptr;s.prevSourceFreeFrame=0;
+    s.sourceFreeMotionNoted=false;s.sourceFreeMotionDepth=nullptr;s.sourceFreeMotionConstants=nullptr;
     foregroundProbeActive.store(false,std::memory_order_release);
     foregroundDomainActive.store(false,std::memory_order_release);
     untrustedCoverageActive.store(false,std::memory_order_release);
@@ -4374,6 +4384,9 @@ static void reportUntrustedAtH(State& s,const FlatMonoFrame& sel) {
 // compared. The frame's engine views follow from engineVelocityPrepareSourceFree, at the resolve.
 static bool nameSourceFree(State& s, const FlatMonoFrame& sel) {
     if(!sel.selected() || !sel.sourceFree) return false;
+    s.prevSourceFreeDepth = sel.depth;
+    s.prevSourceFreeConstants = sel.sceneConstants;
+    s.prevSourceFreeFrame = s.prefix.frame;
     if(s.namedDepth) return s.namedDepth==sel.depth && s.namedConstants==sel.sceneConstants;
     s.namedDepth=sel.depth;s.namedConstants=sel.sceneConstants;s.namedWorldQ=s.prefix.sequence;s.namedVs=s.namedPs=0;
     g_startupSeen3dScene.store(true, std::memory_order_relaxed);
@@ -5343,6 +5356,7 @@ void flatRuntimePresent(IDXGISwapChain* swap, uint64_t frame, HRESULT hr, UINT f
     } else s.namingVetoStreak=0;
     s.namingVetoNearDraws=0;
     s.namedDepth = s.namedConstants = nullptr;s.namedWorldQ=0; s.treated = false;s.frameSourceFree=false;s.frameFirstPersonUnnamed=false;
+    s.sourceFreeMotionNoted = false; s.sourceFreeMotionDepth = s.sourceFreeMotionConstants = nullptr;
     for (auto& pr : s.producerRuns) pr.armed = false;
     s.producerRunNext = 0; s.producerRunLast = 0;
     for (auto& vr : s.viewRing) vr = ViewRingEntry{};
@@ -7713,6 +7727,7 @@ FlatRuntimeDrawScope::FlatRuntimeDrawScope(ID3D11DeviceContext* context, uint32_
         FlatComputeInternalScope guard;
         flatcpu::Scope engine(flatcpu::kEngineDraw);
         s.namedDepth=k.depth;s.namedConstants=k.b1;s.namedWorldQ=s.prefix.sequence;s.namedVs=k.vs;s.namedPs=k.ps;
+        s.prevSourceFreeDepth=nullptr;s.prevSourceFreeConstants=nullptr;
         g_startupSeen3dScene.store(true, std::memory_order_relaxed);
         std::memcpy(s.namedCamera,d.camera,sizeof(d.camera));
         sameNamedCamera = true;
@@ -7830,10 +7845,39 @@ FlatRuntimeDrawScope::FlatRuntimeDrawScope(ID3D11DeviceContext* context, uint32_
     // but these draws are world objects (the shop's displayed weapons, AACF/CF534B32): left stock they wrote depth with no slot over keyed
     // surfaces, and seen edge-on, under a pixel wide, their pixels were stale and refused on alternate jitter phases. The held gun draws
     // with its own projection, so the camera test keeps it out, and the selector still never takes these as a source (sourceCandidate).
-    const bool motionOnlyRun = pairFact.motionKeyed && (!d.supported || weaponMotionFamilyVs(k.vs)) && k.camera && k.depth &&
-        s.namedDepth == k.depth && s.namedConstants == k.b1 &&
-        sameNamedCamera &&
-        sceneExtent && (k.format==23 || k.format==26) && flat_mono_detail::fullViewport(k, k.width, k.height);
+    // In a source-free scene (Pioneer Supplies, suit loadout, Holo-Me), no flatSource=true draw runs
+    // to set s.namedDepth before the character draws. When this draw matches the previous frame's
+    // selected source-free (depth, b1), note the source for engine_velocity and let motionOnlyRun
+    // substitute it (emitting MRT6 + target 7 E + building the pose table) without setting s.namedDepth,
+    // so nameSourceFree still owns frame naming and producer-source-identity-mismatch cannot fire.
+    const bool prevSourceFreeMatch = !s.namedDepth && s.prevSourceFreeDepth &&
+        s.prefix.frame >= s.prevSourceFreeFrame && s.prefix.frame - s.prevSourceFreeFrame <= 2u &&
+        k.depth == s.prevSourceFreeDepth && k.b1 == s.prevSourceFreeConstants;
+    bool sourceFreeMotionRun = false;
+    if (prevSourceFreeMatch && pairFact.motionKeyed && (!d.supported || weaponMotionFamilyVs(k.vs)) &&
+        k.camera && k.depth && sceneExtent && (k.format == 23 || k.format == 26) &&
+        flat_mono_detail::fullViewport(k, k.width, k.height)) {
+        if (!s.sourceFreeMotionNoted) {
+            FlatComputeInternalScope guard;
+            flatcpu::Scope engine(flatcpu::kEngineDraw);
+            s.sourceFreeMotionNoted = true;
+            s.sourceFreeMotionDepth = k.depth;
+            s.sourceFreeMotionConstants = k.b1;
+            std::memcpy(s.sourceFreeMotionCamera, d.camera, sizeof(d.camera));
+            engineVelocityNoteSource(static_cast<ID3D11Texture2D*>(const_cast<void*>(k.depth)),
+                                     static_cast<ID3D11Buffer*>(const_cast<void*>(k.b1)));
+            sourceFreeMotionRun = true;
+        } else {
+            sourceFreeMotionRun = k.depth == s.sourceFreeMotionDepth &&
+                k.b1 == s.sourceFreeMotionConstants &&
+                std::memcmp(s.sourceFreeMotionCamera, d.camera, kFlatCameraBytes) == 0;
+        }
+    }
+    const bool motionOnlyRun = sourceFreeMotionRun ||
+        (pairFact.motionKeyed && (!d.supported || weaponMotionFamilyVs(k.vs)) && k.camera && k.depth &&
+         s.namedDepth == k.depth && s.namedConstants == k.b1 &&
+         sameNamedCamera &&
+         sceneExtent && (k.format==23 || k.format==26) && flat_mono_detail::fullViewport(k, k.width, k.height));
     // The flat census's slot probe (2026-11-20, the shop glass edge; docs/fsr-upscaler-design-2026-09-16.md journal). While the NumLock census
     // runs, every keyed draw into a depth that is not offered for substitution, and why: such a draw renders stock and writes depth with no
     // slot, the stale pixels the slot probe found under a thin object once every unkeyed draw was hidden. At most 64 lines a census.
@@ -7854,7 +7898,7 @@ FlatRuntimeDrawScope::FlatRuntimeDrawScope(ID3D11DeviceContext* context, uint32_
     }
     splitContinued = continuesRun;
     flatcpu::drawSplitSetContinued(continuesRun);
-    const bool rememberMotionOnly = motionOnlyRun && !d.supported && !weaponMotionFamilyVs(k.vs) &&
+    const bool rememberMotionOnly = motionOnlyRun && !sourceFreeMotionRun && !d.supported && !weaponMotionFamilyVs(k.vs) &&
         !s.foreground.active() && !domainPlanned && !overlayPlanned && !untrustedPlanned && !foregroundPlanned &&
         !d.hdrCopyVerified && !d.menuHdrCopyVerified && !d.dofCompositeVerified &&
         !d.imageSourceCameraIndependentVerified && !d.forwardHdrVerified && !d.deferredHdrVerified && !deferredPlan &&
