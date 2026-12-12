@@ -102,7 +102,7 @@ struct State {
     // and what hdrrules::resolveNits made of them once the display was asked.
     float cfgScene = 0.0f, cfgMap = 0.0f, cfgUi = 0.0f, cfgPeak = 0.0f, cfgMapPeak = 0.0f;
     bool srgbDecode = true;      // advanced.hdr_gamma: srgb (default) | 2.2
-    int systemMapGamma = 1;      // advanced.hdr_system_map_gamma: 0=2.2, 1=srgb (default), 2=2.0, 3=1.8
+    int systemMapGamma = 3;      // advanced.hdr_system_map_gamma: 0=2.2, 1=srgb, 2=2.0, 3=1.8 (default)
     int galaxyMapGamma = 4;      // advanced.hdr_galaxy_map_gamma: 4=2.4 (default), 0=2.2, 1=srgb
     int systemMapMode = 0;       // advanced.hdr_system_map_mode: 0=hdr (default), 1=sdr, 2=expand
     bool huePreserve = true;     // advanced.hdr_highlights: hue (default since 2026-11-16) | channel

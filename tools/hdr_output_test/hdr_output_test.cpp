@@ -515,6 +515,17 @@ void shaderIdentities() {
     check(hdrShaderKind("hello", 5) == HdrShaderKind::None, "unrelated shader refuses");
 }
 
+void theMapAutoWhite() {
+    check(near(rules::mapAutoWhiteNits(600.0f, 1600.0f), 203.0f),
+          "map auto white caps desktop 600 nits at 203");
+    check(near(rules::mapAutoWhiteNits(160.0f, 1600.0f), 160.0f),
+          "map auto white tracks dimmer 160 nits below 203");
+    check(near(rules::mapAutoWhiteNits(203.0f, 240.0f), 192.0f),
+          "map auto white backs off to displayPeak / 1.25 on low-peak monitor");
+    check(near(rules::mapAutoWhiteNits(50.0f, 1600.0f), 80.0f),
+          "map auto white clamps at kMinWhiteNits (80)");
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -556,6 +567,7 @@ int main(int argc, char** argv) {
     theLaunchDisplay();
     theAutoRelease();
     theDxmtEetfModel();
+    theMapAutoWhite();
 #ifdef _WIN32
     hdr_shader_tests::run(check, hardware);
 #else
