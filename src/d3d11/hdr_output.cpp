@@ -104,6 +104,7 @@ struct State {
     bool srgbDecode = true;      // advanced.hdr_gamma: srgb (default) | 2.2
     int systemMapGamma = 1;      // advanced.hdr_system_map_gamma: 0=2.2, 1=srgb (default), 2=2.0, 3=1.8
     int galaxyMapGamma = 0;      // advanced.hdr_galaxy_map_gamma: 0=2.2 (default), 1=srgb
+    int systemMapMode = 0;       // advanced.hdr_system_map_mode: 0=hdr (default), 1=sdr, 2=expand
     bool huePreserve = true;     // advanced.hdr_highlights: hue (default since 2026-11-16) | channel
     bool knee = true;            // advanced.hdr_rolloff: knee (default since 2026-11-29) | renodx | display
     bool displayMap = false;
@@ -623,12 +624,14 @@ const char* gammaModeName(int mode) {
 
 // edvrNits.w: 1 + 2 x hue-preserving highlights + 4 x the game's grading + 8 x the knee roll-off + 16 x the late release + 32 x scene
 // light, no curve + 64 x scene light log + 128 x auto fitted + 256 x highlight roll-off mode (bits 8..10: 0 off, 1 agx, 2 pbr,
-// 3 aces2, 4 luma) + 2048 x gamma mode (bits 11..12: 0=2.2, 1=sRGB, 2=2.0, 3=1.8) (hdr_output_shaders.h; 0 would mean "as compiled").
+// 3 aces2, 4 luma) + 2048 x gamma mode (bits 11..12: 0=2.2, 1=sRGB, 2=2.0, 3=1.8) + 8192 x system map highlight expand (bit 13)
+// (hdr_output_shaders.h; 0 would mean "as compiled").
 float liveFlags() {
     const bool autoFitted = g.release == 3 && g.autoRel.fitted;
+    const bool sysMapExpand = (g.mapFocus == 7u || g.mapFocus == 8u) && g.systemMapMode == 2;
     return 1.0f + (g.huePreserve ? 2.0f : 0.0f) + (g.grading ? 4.0f : 0.0f) + (g.knee ? 8.0f : 0.0f) +
            (g.release == 1 || (g.release == 3 && !autoFitted) ? 16.0f : 0.0f) + (g.release == 2 ? 32.0f : 0.0f) + (autoFitted ? 128.0f : 0.0f) +
-           (g.scene.on && g.scene.uav ? 64.0f : 0.0f) + static_cast<float>(activeGammaMode() * 2048);
+           (g.scene.on && g.scene.uav ? 64.0f : 0.0f) + static_cast<float>(activeGammaMode() * 2048) + (sysMapExpand ? 8192.0f : 0.0f);
 }
 
 bool srgbDecodeOf(const Config& cfg, std::string* rawOut = nullptr) {
@@ -648,6 +651,21 @@ int systemMapGammaOf(const Config& cfg) {
 int galaxyMapGammaOf(const Config& cfg) {
     const std::string v = cfg.getString("advanced.hdr_galaxy_map_gamma", "2.2");
     return _stricmp(v.c_str(), "srgb") == 0 ? 1 : 0;   // 2.2 (default)
+}
+
+int systemMapModeOf(const Config& cfg) {
+    const std::string v = cfg.getString("advanced.hdr_system_map_mode", "hdr");
+    if (_stricmp(v.c_str(), "sdr") == 0) return 1;
+    if (_stricmp(v.c_str(), "expand") == 0) return 2;
+    return 0;   // hdr (default)
+}
+
+const char* systemMapModeName(int mode) {
+    switch (mode) {
+        case 1: return "sdr";
+        case 2: return "expand";
+        default: return "hdr";
+    }
 }
 
 // The scene-light buffer, made the first time advanced.hdr_scene_log is on. False (said once) when D3D refuses it.
@@ -1324,6 +1342,7 @@ void refreshSettings(ID3D11DeviceContext* context) {
     const bool srgbDecode = srgbDecodeOf(cfg);
     const int systemMapGamma = systemMapGammaOf(cfg);
     const int galaxyMapGamma = galaxyMapGammaOf(cfg);
+    const int systemMapMode = systemMapModeOf(cfg);
     const float hudPeak = hudPeakOf(cfg);
     if (hudPeak != g.hudPeak) {
         g.hudPeak = hudPeak;
@@ -1336,12 +1355,14 @@ void refreshSettings(ID3D11DeviceContext* context) {
     if (autoScene == g.autoScene && autoMap == g.autoMap && autoUi == g.autoUi && scene == g.cfgScene && mapScene == g.cfgMap &&
         ui == g.cfgUi && peak == g.cfgPeak && mapPeak == g.cfgMapPeak && hue == g.huePreserve && grading == g.grading &&
         knee == g.knee && displayMap == g.displayMap && release == g.release && uiFollows == g.uiFollowsScene &&
-        srgbDecode == g.srgbDecode && systemMapGamma == g.systemMapGamma && galaxyMapGamma == g.galaxyMapGamma)
+        srgbDecode == g.srgbDecode && systemMapGamma == g.systemMapGamma && galaxyMapGamma == g.galaxyMapGamma &&
+        systemMapMode == g.systemMapMode)
         return;
     g.release = release;
     g.srgbDecode = srgbDecode;
     g.systemMapGamma = systemMapGamma;
     g.galaxyMapGamma = galaxyMapGamma;
+    g.systemMapMode = systemMapMode;
     g.uiFollowsScene = uiFollows;
     g.displayMap = displayMap;
     g.autoPeak = peak <= 0.0f;
@@ -1374,13 +1395,14 @@ void refreshSettings(ID3D11DeviceContext* context) {
     g.notedUi = g.nits.ui;
     uploadNits(context);
     Log::get().note("hdr: settings changed (live): scene white %.1f%s, UI white %.1f%s, peak %.0f nits; highlights rolled off %s, %s; "
-                    "transfer %s; the game's display grading %s",
+                    "transfer %s; system map %s; the game's display grading %s",
                     g.nits.scene, autoScene ? " (auto)" : "", g.nits.ui, autoUi ? " (auto)" : "", g.nits.peak,
                     displayMap ? "from a knee at 75% of the content peak; DXMT maps the content to the display (HDR10 metadata)"
                     : knee   ? "from a knee at 75% of the peak"
                              : "on RenoDX's shoulder from mid grey",
                     hue ? "AgX (preserving hue)" : "per channel",
                     gammaModeName(activeGammaMode()),
+                    systemMapModeName(g.systemMapMode),
                     grading ? "applied" : "off");
 }
 
@@ -2046,6 +2068,7 @@ void hdrOutputStartup() {
     g.srgbDecode = srgbDecodeOf(cfg, &gamma);
     g.systemMapGamma = systemMapGammaOf(cfg);
     g.galaxyMapGamma = galaxyMapGammaOf(cfg);
+    g.systemMapMode = systemMapModeOf(cfg);
     const std::string widen = cfg.getString("advanced.hdr_widen", "auto");
     g.widenMode = rules::parseWidenMode(widen.c_str(), &g.widenMask);
     if (g.on && g.widenMode == rules::WidenMode::List)
@@ -2723,7 +2746,7 @@ bool hdrOutputNitsBind(ID3D11DeviceContext* ctx, ID3D11Buffer** saved, bool outp
     // a map (Galaxy 6, System 7, Orrery 8) is open. Outside a map, run vanilla SDR curve so the loading hologram keeps its orange colour.
     bool mapSdr = false;
     if (ps == g.toneMapPs && g.nitsMapSdrCb) {
-        mapSdr = !isMapGuiFocus();
+        mapSdr = !isMapGuiFocus() || ((g.mapFocus == 7u || g.mapFocus == 8u) && g.systemMapMode == 1);
         if (mapSdr) ++g_nitsBinds.toneMapSdr;
     }
     ID3D11Buffer* nits = hudTone ? g.nitsHudCb : mapSdr ? g.nitsMapSdrCb : g.nitsCb;

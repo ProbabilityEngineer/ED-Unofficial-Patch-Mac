@@ -161,6 +161,8 @@ inline bool flatProfileReadsKey(const char* key) {
         // Per-map shadow decode overrides (hdr_output.cpp, INI-only): System Map (srgb | 2.2 | 2.0 | 1.8) and Galaxy Map (2.2 | srgb). Live.
         std::strcmp(key, "advanced.hdr_system_map_gamma") == 0 ||
         std::strcmp(key, "advanced.hdr_galaxy_map_gamma") == 0 ||
+        // System Map / Orrery tone mode (hdr_output.cpp, INI-only): hdr (default) | sdr (vanilla SDR curve) | expand (highlight stretch). Live.
+        std::strcmp(key, "advanced.hdr_system_map_mode") == 0 ||
         // fix.hdr's highlight roll-off (hdr_output.cpp): channel | hue, channel by default. Unlisted, getString answers "off",
         // which is neither, so hue could never be chosen from a flat file.
         std::strcmp(key, "advanced.hdr_highlights") == 0 ||

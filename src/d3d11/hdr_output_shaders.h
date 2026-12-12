@@ -811,6 +811,18 @@ float4 mapTone(float4 scene, float3 bloom) {
     // map highlights grow linearly instead of exploding by g^2.2 (which made a single solar flare
     // ~6.4x brighter than the rest of the star body).
     float3 y = g <= 1.0 ? pow(g, DISPLAY_GAMMA) : 1.0 + DISPLAY_GAMMA * (g - 1.0);
+#ifdef EDVR_LIVE_NITS
+    // advanced.hdr_system_map_mode = expand (bit 13 = 8192): smooth C1 highlight expansion above 0.35
+    // so System Map star bodies (~0.70-0.90) lift into HDR while AgX rolls off the additive flare.
+    if ((liveFlags & 8192u) != 0u) {
+        const float m = max(max(y.r, y.g), y.b);
+        if (m > 0.35) {
+            const float d = m - 0.35;
+            const float mNew = 0.35 + d + 2.5 * d * d / (d + 0.5);
+            y *= mNew / m;
+        }
+    }
+#endif
     if (doHue) {
 #ifdef EDVR_LIVE_NITS
         const bool autoRel = (liveFlags & 128u) != 0u;
