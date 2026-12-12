@@ -440,7 +440,7 @@ constexpr uint64_t kHazeRibbonVs = 0x2943865EDBA6E60Dull, kHazeRibbonPs = 0xD3DF
 // constant buffers red in turn: PS b1 row 293 turned it red (VS b1 26, 159, 293 and PS b1 26, 159 did nothing). The same row as the ring's.
 // Its second pass, the same vertex shader with ps 447F4426B84FDA59, draws a fine layer over it (crazing, grey against the tinted dust until
 // it was tinted too): found the same way, hidden together with the volume and then by its PS b1 row 293 made red.
-constexpr uint64_t kHazeFieldVs = 0x41237E1DB6480A4Aull, kHazeFieldPs = 0x94106BE6A6ADBF21ull, kHazeFieldLayerPs = 0x447F4426B84FDA59ull;
+constexpr uint64_t kHazeFieldVs = 0x41237E1DB6480A4Aull, kHazeFieldPs = 0x17ED468598A11890ull, kHazeFieldLayerPs = 0x447F4426B84FDA59ull;
 constexpr unsigned kHazeRow = 292;
 bool g_inFlight = false;
 uint64_t g_hazeBound = 0, g_hazeSkipped = 0, g_hazeRefused = 0;
