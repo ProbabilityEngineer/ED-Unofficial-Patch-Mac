@@ -321,22 +321,37 @@ float3 autoReleaseCurve(float3 x, bool hue) {
     const float3 power = edvrRelease.y * pow(max(x / xr, 1e-6), edvrRelease.z);
     return x > edvrRelease.x ? power : vanilla;
 }
-// Auto, hue: the brightest channel's roll-off. The identity up to K (SDR white, or 80% of the room on a display with less than 1.25
-// whites above it), then rising with slope 1 at K, monotonically, to the peak P exactly where Vivid's curve puts 100 x mid grey (M);
-// above that the clip to the peak follows. The rational form DXMT's EETF uses above a raised knee. Channel ratios are kept: the
-// caller scales all three by roll-off / m.
+// ST 2084 PQ helpers for perceptual highlight roll-off (autoHueRolloff).
+float hdrPqFromNits(float nits) {
+    const float y = pow(max(nits, 0.0) / 10000.0, 0.1593017578125);
+    return pow((0.8359375 + 18.8515625 * y) / (1.0 + 18.6875 * y), 78.84375);
+}
+float hdrNitsFromPq(float e) {
+    const float ep = pow(max(e, 0.0), 1.0 / 78.84375);
+    const float num = max(ep - 0.8359375, 0.0);
+    return 10000.0 * pow(num / max(18.8515625 - 18.6875 * ep, 1e-9), 1.0 / 0.1593017578125);
+}
+// Auto, hue: perceptual PQ-space highlight roll-off. Identity up to K (SDR white, or 80% of peak on a display with less than 1.25x
+// headroom), then rising with slope 1 in PQ at K, monotonically, to peak P at 100 x mid grey (AUTO_HUE_LEVEL); clamped at P above.
 #define AUTO_HUE_LEVEL (INFLECTION_SLOPE * 99.0 * INFLECTION_X + INFLECTION_Y)
-float autoHueRolloff(float m, float P) {
+float autoHueRolloff(float m, float P, float sceneNits) {
     const float K = min(1.0, 0.8 * P);
     if (!(m > K)) return m;
-    const float s = (AUTO_HUE_LEVEL - K) / max(P - K, 1e-6);
-    if (s <= 1.0) return m;
+    const float S = max(sceneNits, 1.0);
+    const float ek = hdrPqFromNits(K * S);
+    const float ep = hdrPqFromNits(P * S);
+    const float emax = hdrPqFromNits(AUTO_HUE_LEVEL * S);
+    const float em = hdrPqFromNits(m * S);
+    const float s = (emax - ek) / max(ep - ek, 1e-6);
+    if (s <= 1.0) return min(m, P);
     const float a = 1.0 / (s - 1.0);
-    const float T = (m - K) / (AUTO_HUE_LEVEL - K);
-    return K + (P - K) * T * (1.0 + a) / (T + a);
+    const float T = (em - ek) / max(emax - ek, 1e-6);
+    const float eout = ek + (ep - ek) * T * (1.0 + a) / (T + a);
+    return min(hdrNitsFromPq(eout) / S, P);
 }
 #endif
-
+)HLSL"
+R"HLSL(
 // RenoDX ApplyAnchoredCInfinityShoulder from common.hlsli: identity through the
 // anchor and its derivative, then approaching peak monotonically and concave
 // down. Per channel, so hue is preserved.
@@ -358,6 +373,46 @@ float3 kneeRolloff(float3 x, float peak) {
     float3 d = max(x - k, 0.0);
     return min(x, k) + r * d / (d + r);
 }
+)HLSL"
+R"HLSL(
+#ifdef EDVR_LIVE_NITS
+// Baked-in AgX highlight path-to-white above scene white (SDR <= 1.0 is bit-exact identity).
+// Stage 1 shapes highlight colour in display-independent headroom (agxCeil >= 3.0) so low-headroom displays (DisplayHDR 400)
+// and lowered peak caps do not wash moderate highlights out to white; Stage 2 fits the peak channel to peakRatio in PQ/knee space.
+float3 applyAgxHighlights(float3 preY, float peakRatio, float sceneNits, bool autoRel, bool doKnee) {
+    const float prePeak = max(max(preY.r, preY.g), preY.b);
+    if (!(prePeak > 1.0)) return preY;
+    static const float3x3 kAgxInset = float3x3(
+        0.8424790623, 0.0784336000, 0.0792237451,
+        0.0423282423, 0.8784686365, 0.0791661275,
+        0.0423756549, 0.0784336000, 0.8791429738);
+    static const float3x3 kAgxOutset = float3x3(
+         1.1968790051, -0.0980208811, -0.0990297441,
+        -0.0528968518,  1.1519031299, -0.0989611768,
+        -0.0529716355, -0.0980434501,  1.1510736726);
+    const float agxCeil = max(peakRatio, 3.0);
+    float3 v = mul(kAgxInset, max(preY, 0.0));
+    if (autoRel) {
+        v = float3(autoHueRolloff(v.r, agxCeil, sceneNits),
+                   autoHueRolloff(v.g, agxCeil, sceneNits),
+                   autoHueRolloff(v.b, agxCeil, sceneNits));
+    } else {
+        v = doKnee ? kneeRolloff(v, agxCeil) : anchoredShoulder(v, agxCeil, ANCHOR, SHOULDER_COMPRESSION);
+    }
+    const float vMax = max(max(v.r, v.g), v.b);
+    const float tOut = saturate((vMax - 1.0) / max(agxCeil - 1.0, 0.25));
+    float3 outRgb = lerp(max(mul(kAgxOutset, v), 0.0), v, tOut);
+    const float outMax0 = max(max(outRgb.r, outRgb.g), outRgb.b);
+    const float gWhite = 1.0 - 1.0 / (0.08 * max(prePeak - outMax0, 0.0) + 1.0);
+    outRgb = lerp(outRgb, outMax0.xxx, gWhite);
+    const float targetPeak = autoRel ? autoHueRolloff(prePeak, peakRatio, sceneNits)
+                           : doKnee ? kneeRolloff(prePeak.xxx, peakRatio).x
+                                    : anchoredShoulder(prePeak.xxx, peakRatio, ANCHOR, SHOULDER_COMPRESSION).x;
+    const float outMax = max(max(outRgb.r, outRgb.g), outRgb.b);
+    if (outMax > 0.0) outRgb *= targetPeak / outMax;
+    return outRgb;
+}
+#endif
 
 #if HDR_TONE_GRADING || defined(EDVR_LIVE_NITS)
 float3 signPow(float3 x, float e) { return sign(x) * pow(abs(x), e); }
@@ -461,14 +516,19 @@ float4 m(float3 v0 : TEXCOORD1) : SV_Target {
         y = max(signPow(gameGrading(signPow(y, 1.0 / DISPLAY_GAMMA)), DISPLAY_GAMMA), 0.0);
 #endif
 #ifdef EDVR_LIVE_NITS
+    const float3 preY = y;
+    const float liveSceneNits = edvrNits.x > 0.0 ? edvrNits.x : DIFFUSE_WHITE_NITS;
     if (autoRel) {
         // Auto fits the display itself. channel: its curve reaches the peak at the level it keeps, so only the clip is left, per
-        // channel. hue: Vivid's curve came through, and its brightest channel is rolled off here to reach the peak at 100 x mid grey,
-        // all three scaled alike. DXMT is told the display's own peak, so its mapping passes the picture through.
+        // channel. hue: Vivid's curve came through, rolled off in PQ space with AgX highlight path-to-white (HUD re-issue stays pure hue).
         if (doHue) {
-            const float peakChannel = max(max(y.r, y.g), y.b);
-            const float rolled = min(autoHueRolloff(peakChannel, PEAK_RATIO), PEAK_RATIO);
-            y *= peakChannel > 0.0 ? rolled / peakChannel : 1.0;
+            if (edvrRelease.w <= 0.0) {
+                y = applyAgxHighlights(preY, PEAK_RATIO, liveSceneNits, true, doKnee);
+            } else {
+                const float peakChannel = max(max(y.r, y.g), y.b);
+                const float rolled = autoHueRolloff(peakChannel, PEAK_RATIO, liveSceneNits);
+                y *= peakChannel > 0.0 ? rolled / peakChannel : 1.0;
+            }
         } else {
             y = min(y, PEAK_RATIO);
         }
@@ -476,14 +536,21 @@ float4 m(float3 v0 : TEXCOORD1) : SV_Target {
 #endif
     if (doHue) {
         // Below ANCHOR the shoulder is the identity, so only highlights change.
-        float peakChannel = max(max(y.r, y.g), y.b);
-        if (doKnee) {
-            float rolledPeak = kneeRolloff(peakChannel.xxx, PEAK_RATIO).x;
-            y *= (peakChannel > KNEE_FRACTION * PEAK_RATIO) ? rolledPeak / peakChannel : 1.0;
-        } else {
-            float shoulderedPeak = anchoredShoulder(peakChannel.xxx, PEAK_RATIO, ANCHOR,
-                                                    SHOULDER_COMPRESSION).x;
-            y *= (peakChannel > ANCHOR) ? shoulderedPeak / peakChannel : 1.0;
+#ifdef EDVR_LIVE_NITS
+        if (edvrRelease.w <= 0.0) {
+            y = applyAgxHighlights(preY, PEAK_RATIO, liveSceneNits, false, doKnee);
+        } else
+#endif
+        {
+            float peakChannel = max(max(y.r, y.g), y.b);
+            if (doKnee) {
+                float rolledPeak = kneeRolloff(peakChannel.xxx, PEAK_RATIO).x;
+                y *= (peakChannel > KNEE_FRACTION * PEAK_RATIO) ? rolledPeak / peakChannel : 1.0;
+            } else {
+                float shoulderedPeak = anchoredShoulder(peakChannel.xxx, PEAK_RATIO, ANCHOR,
+                                                        SHOULDER_COMPRESSION).x;
+                y *= (peakChannel > ANCHOR) ? shoulderedPeak / peakChannel : 1.0;
+            }
         }
     } else {
         y = doKnee ? kneeRolloff(y, PEAK_RATIO) : anchoredShoulder(y, PEAK_RATIO, ANCHOR, SHOULDER_COMPRESSION);
@@ -585,9 +652,9 @@ cbuffer edvrHdrNits : register(b13) { float4 edvrNits; float4 edvrRelease; };
 // Vivid (midgrey) at mid grey, as the world's tone releases there, so more of the map rises above SDR.
 #define MAP_RELEASE_LATE 0.6
 #define MAP_RELEASE_MIDGREY 0.163979921774
-// Auto (2026-12-09): 30% of white, chosen on the System Map by eye (a live test key, 0.164 to 0.6): at 60% the curve's shoulder
-// had already faded the map's colours (washed out), at mid grey they were oversaturated. Flight's Auto releases at mid grey.
-#define MAP_RELEASE_AUTO 0.3
+// Auto (2026-12-11): mid grey (0.164), matching flight's Auto release so System Map stars stretch further into HDR;
+// map peak can be capped independently with advanced.hdr_map_peak_nits.
+#define MAP_RELEASE_AUTO MAP_RELEASE_MIDGREY
 #ifndef MAP_RELEASE_Y
 #define MAP_RELEASE_Y MAP_RELEASE_LATE
 #endif
@@ -626,7 +693,68 @@ float3 anchoredShoulder(float3 color, float peak, float anchor, float strength) 
     float3 denom = mad(dist, flat_weight, shoulder_range);
     return mad(shoulder_range, dist / denom, color - dist);
 }
-
+)HLSL"
+R"HLSL(
+#ifdef EDVR_LIVE_NITS
+float mapPqFromNits(float nits) {
+    const float y = pow(max(nits, 0.0) / 10000.0, 0.1593017578125);
+    return pow((0.8359375 + 18.8515625 * y) / (1.0 + 18.6875 * y), 78.84375);
+}
+float mapNitsFromPq(float e) {
+    const float ep = pow(max(e, 0.0), 1.0 / 78.84375);
+    const float num = max(ep - 0.8359375, 0.0);
+    return 10000.0 * pow(num / max(18.8515625 - 18.6875 * ep, 1e-9), 1.0 / 0.1593017578125);
+}
+#define MAP_AUTO_HUE_LEVEL 14.0
+float mapAutoHueRolloff(float m, float P, float sceneNits) {
+    const float K = min(1.0, 0.8 * P);
+    if (!(m > K)) return m;
+    const float S = max(sceneNits, 1.0);
+    const float ek = mapPqFromNits(K * S);
+    const float ep = mapPqFromNits(P * S);
+    const float emax = mapPqFromNits(MAP_AUTO_HUE_LEVEL * S);
+    const float em = mapPqFromNits(m * S);
+    const float s = (emax - ek) / max(ep - ek, 1e-6);
+    if (s <= 1.0) return min(m, P);
+    const float a = 1.0 / (s - 1.0);
+    const float T = (em - ek) / max(emax - ek, 1e-6);
+    const float eout = ek + (ep - ek) * T * (1.0 + a) / (T + a);
+    return min(mapNitsFromPq(eout) / S, P);
+}
+float3 mapApplyAgxHighlights(float3 preY, float peakRatio, float sceneNits, bool autoRel, bool doKnee) {
+    const float prePeak = max(max(preY.r, preY.g), preY.b);
+    if (!(prePeak > 1.0)) return preY;
+    static const float3x3 kAgxInset = float3x3(
+        0.8424790623, 0.0784336000, 0.0792237451,
+        0.0423282423, 0.8784686365, 0.0791661275,
+        0.0423756549, 0.0784336000, 0.8791429738);
+    static const float3x3 kAgxOutset = float3x3(
+         1.1968790051, -0.0980208811, -0.0990297441,
+        -0.0528968518,  1.1519031299, -0.0989611768,
+        -0.0529716355, -0.0980434501,  1.1510736726);
+    const float agxCeil = max(peakRatio, 3.0);
+    float3 v = mul(kAgxInset, max(preY, 0.0));
+    if (autoRel) {
+        v = float3(mapAutoHueRolloff(v.r, agxCeil, sceneNits),
+                   mapAutoHueRolloff(v.g, agxCeil, sceneNits),
+                   mapAutoHueRolloff(v.b, agxCeil, sceneNits));
+    } else {
+        v = doKnee ? kneeRolloff(v, agxCeil) : anchoredShoulder(v, agxCeil, ANCHOR, SHOULDER_COMPRESSION);
+    }
+    const float vMax = max(max(v.r, v.g), v.b);
+    const float tOut = saturate((vMax - 1.0) / max(agxCeil - 1.0, 0.25));
+    float3 outRgb = lerp(max(mul(kAgxOutset, v), 0.0), v, tOut);
+    const float outMax0 = max(max(outRgb.r, outRgb.g), outRgb.b);
+    const float gWhite = 1.0 - 1.0 / (0.08 * max(prePeak - outMax0, 0.0) + 1.0);
+    outRgb = lerp(outRgb, outMax0.xxx, gWhite);
+    const float targetPeak = autoRel ? mapAutoHueRolloff(prePeak, peakRatio, sceneNits)
+                           : doKnee ? kneeRolloff(prePeak.xxx, peakRatio).x
+                                    : anchoredShoulder(prePeak.xxx, peakRatio, ANCHOR, SHOULDER_COMPRESSION).x;
+    const float outMax = max(max(outRgb.r, outRgb.g), outRgb.b);
+    if (outMax > 0.0) outRgb *= targetPeak / outMax;
+    return outRgb;
+}
+#endif
 // The whole pass on one pixel's samples: scene (t0, with its alpha) and bloom (t1).
 float4 mapTone(float4 scene, float3 bloom) {
     const float E = cb2[2].x;
@@ -637,12 +765,35 @@ float4 mapTone(float4 scene, float3 bloom) {
     x = clamp(x, 0.0, cap) * cb2[7].x;
     const float alpha = clamp(s.a, 0.0, cap);
 
+#ifdef EDVR_LIVE_NITS
+    // Non-map screens that share ps 9270C355389DA302 (the loading screen's spinning ship/SRV/character hologram, census 2026-12-11
+    // 21:04:54) bind nitsMapSdrCb with edvrRelease.w = -2.0; System Map in sdr mode binds -1.0. Both run the game's vanilla SDR
+    // curve and saturate. For the loading hologram (-2.0), when the output decode is gamma 2.2, pre-compensate sRGB -> 2.2 so the
+    // hologram always decodes with the sRGB curve and keeps its intended brightness.
+    if (edvrRelease.w < 0.0) {
+        float3 hSdr = max(mapCurve(x), 0.0);
+        float3 gSdr = saturate(pow(hSdr, cb2[9].z) * cb2[10].y + cb2[9].y);
+        const float lSdr = dot(gSdr, float3(0.308600008, 0.609399974, 0.0820000023));
+        gSdr = max(cb2[10].z * (gSdr - lSdr) + lSdr, 0.0) * cb2[10].x;
+        if (edvrRelease.w < -1.5) {
+            const uint f = (uint)(edvrNits.w + 0.5);
+            if (((f >> 11u) & 7u) == 0u) {
+                float3 s = saturate(gSdr);
+                float3 lin = s <= 0.04045 ? s / 12.92 : pow((s + 0.055) / 1.055, 2.4);
+                gSdr = pow(max(lin, 0.0), 1.0 / DISPLAY_GAMMA);
+            }
+        }
+        return float4(min(gSdr, FP16_HEADROOM), alpha);
+    }
+#endif
+
     // The curve to the release, then its tangent there: same value, same slope, rising without a ceiling. edvrNits.w (live flags, as
-    // the world's tone reads them): 16 late, 128 auto fitted; neither (and not unbound) is midgrey or scene light, Vivid.
+    // the world's tone reads them): 16 late, 128 auto fitted.
 #ifdef EDVR_LIVE_NITS
     const uint releaseFlags = (uint)(edvrNits.w + 0.5);
-    const float releaseY = releaseFlags == 0 ? MAP_RELEASE_Y : (releaseFlags & 128) != 0 ? MAP_RELEASE_AUTO
-                         : (releaseFlags & 16) != 0 ? MAP_RELEASE_LATE : MAP_RELEASE_MIDGREY;
+    const float releaseY = releaseFlags == 0u ? MAP_RELEASE_Y
+                         : (releaseFlags & 128u) != 0u ? MAP_RELEASE_AUTO
+                         : (releaseFlags & 16u) != 0u ? MAP_RELEASE_LATE : MAP_RELEASE_MIDGREY;
 #else
     const float releaseY = MAP_RELEASE_Y;
 #endif
@@ -658,20 +809,41 @@ float4 mapTone(float4 scene, float3 bloom) {
 
     // Highlights to the display's peak, in scene whites, as the world's tone does (advanced.hdr_highlights, hdr_rolloff).
 #ifdef EDVR_LIVE_NITS
-    const uint liveFlags = (uint)(edvrNits.w + 0.5);
-    const bool doHue = liveFlags != 0 ? (liveFlags & 2) != 0 : HDR_TONE_HUE_PRESERVE != 0;
-    const bool doKnee = liveFlags != 0 ? (liveFlags & 8) != 0 : HDR_TONE_KNEE != 0;
+    const uint liveFlags = releaseFlags;
+    const bool doHue = liveFlags != 0u ? (liveFlags & 2u) != 0u : HDR_TONE_HUE_PRESERVE != 0;
+    const bool doKnee = liveFlags != 0u ? (liveFlags & 8u) != 0u : HDR_TONE_KNEE != 0;
 #else
     const bool doHue = HDR_TONE_HUE_PRESERVE != 0;
     const bool doKnee = HDR_TONE_KNEE != 0;
 #endif
-    float3 y = pow(g, DISPLAY_GAMMA);
+    // Decode SDR [0..1] with gamma 2.2, then continue on its C1 tangent (slope 2.2) above 1.0 so
+    // map highlights grow linearly instead of exploding by g^2.2 (which made a single solar flare
+    // ~6.4x brighter than the rest of the star body).
+    float3 y = g <= 1.0 ? pow(g, DISPLAY_GAMMA) : 1.0 + DISPLAY_GAMMA * (g - 1.0);
+#ifdef EDVR_LIVE_NITS
+    // advanced.hdr_system_map_mode = expand (bit 14 = 16384): smooth C1 highlight expansion above 0.35
+    // so System Map star bodies (~0.70-0.90) lift into HDR while AgX rolls off the additive flare.
+    if ((liveFlags & 16384u) != 0u) {
+        const float m = max(max(y.r, y.g), y.b);
+        if (m > 0.35) {
+            const float d = m - 0.35;
+            const float mNew = 0.35 + d + 2.5 * d * d / (d + 0.5);
+            y *= mNew / m;
+        }
+    }
+#endif
     if (doHue) {
+#ifdef EDVR_LIVE_NITS
+        const bool autoRel = (liveFlags & 128u) != 0u;
+        y = mapApplyAgxHighlights(y, PEAK_RATIO, DIFFUSE_WHITE_NITS, autoRel, doKnee);
+#else
         const float peakChannel = max(max(y.r, y.g), y.b);
-        if (doKnee)
+        if (doKnee) {
             y *= peakChannel > KNEE_FRACTION * PEAK_RATIO ? kneeRolloff(peakChannel.xxx, PEAK_RATIO).x / peakChannel : 1.0;
-        else
+        } else {
             y *= peakChannel > ANCHOR ? anchoredShoulder(peakChannel.xxx, PEAK_RATIO, ANCHOR, SHOULDER_COMPRESSION).x / peakChannel : 1.0;
+        }
+#endif
     } else {
         y = doKnee ? kneeRolloff(y, PEAK_RATIO) : anchoredShoulder(y, PEAK_RATIO, ANCHOR, SHOULDER_COMPRESSION);
     }
@@ -767,22 +939,38 @@ cbuffer edvrHdrNits : register(b13) { float4 edvrNits; };
 #define OUTDECODE_SRGB 1
 #endif
 
-float3 decodeOut(float3 e) {
-#if OUTDECODE_SRGB
-    float3 srgb = (e <= 0.04045) ? e / 12.92 : pow((e + 0.055) / 1.055, 2.4);
-    return (e <= 1.0) ? srgb : pow(e, DISPLAY_GAMMA);
+// Output decode mode in edvrNits.w bits 11..13: 0 = gamma 2.2, 1 = sRGB, 2 = gamma 2.0, 3 = gamma 1.8, 4 = gamma 2.4 (all continue at 2.2 above 1.0).
+uint gammaModeLive() {
+#ifdef EDVR_LIVE_NITS
+    const uint lf = (uint)(edvrNits.w + 0.5);
+    return lf != 0u ? ((lf >> 11u) & 7u) : (OUTDECODE_SRGB != 0 ? 1u : 0u);
 #else
-    return pow(e, DISPLAY_GAMMA);
+    return OUTDECODE_SRGB != 0 ? 1u : 0u;
 #endif
 }
 
+float3 decodeOut(float3 e) {
+    const uint gm = gammaModeLive();
+    if (gm == 1u) {
+        float3 srgb = (e <= 0.04045) ? e / 12.92 : pow(max((e + 0.055) / 1.055, 1e-12), 2.4);
+        return (e <= 1.0) ? srgb : pow(e, DISPLAY_GAMMA);
+    }
+    if (gm == 2u) return (e <= 1.0) ? pow(e, 2.0) : pow(e, DISPLAY_GAMMA);
+    if (gm == 3u) return (e <= 1.0) ? pow(e, 1.8) : pow(e, DISPLAY_GAMMA);
+    if (gm == 4u) return (e <= 1.0) ? pow(e, 2.4) : pow(e, DISPLAY_GAMMA);
+    return pow(e, DISPLAY_GAMMA);
+}
+
 float3 encodeOut(float3 l) {
-#if OUTDECODE_SRGB
-    float3 srgb = (l <= 0.0031308) ? l * 12.92 : 1.055 * pow(l, 1.0 / 2.4) - 0.055;
-    return (l <= 1.0) ? srgb : pow(l, 1.0 / DISPLAY_GAMMA);
-#else
+    const uint gm = gammaModeLive();
+    if (gm == 1u) {
+        float3 srgb = (l <= 0.0031308) ? l * 12.92 : 1.055 * pow(max(l, 1e-12), 1.0 / 2.4) - 0.055;
+        return (l <= 1.0) ? srgb : pow(l, 1.0 / DISPLAY_GAMMA);
+    }
+    if (gm == 2u) return (l <= 1.0) ? pow(l, 1.0 / 2.0) : pow(l, 1.0 / DISPLAY_GAMMA);
+    if (gm == 3u) return (l <= 1.0) ? pow(l, 1.0 / 1.8) : pow(l, 1.0 / DISPLAY_GAMMA);
+    if (gm == 4u) return (l <= 1.0) ? pow(l, 1.0 / 2.4) : pow(l, 1.0 / DISPLAY_GAMMA);
     return pow(l, 1.0 / DISPLAY_GAMMA);
-#endif
 }
 
 float4 m(float2 v0 : TEXCOORD0) : SV_Target {
@@ -837,12 +1025,25 @@ cbuffer edvrHdrNits : register(b13) { float4 edvrNits; };
 
 float3 decodeDisplay(float3 encoded) {
     float3 a = abs(encoded);
-#if OUTDECODE_SRGB
-    float3 srgb = (a <= 0.04045) ? a / 12.92 : pow((a + 0.055) / 1.055, 2.4);
-    float3 lin = (a <= 1.0) ? srgb : pow(a, DISPLAY_GAMMA);
+#ifdef EDVR_LIVE_NITS
+    const uint lf = (uint)(edvrNits.w + 0.5);
+    const uint gm = lf != 0u ? ((lf >> 11u) & 7u) : (OUTDECODE_SRGB != 0 ? 1u : 0u);
 #else
-    float3 lin = pow(a, DISPLAY_GAMMA);
+    const uint gm = OUTDECODE_SRGB != 0 ? 1u : 0u;
 #endif
+    float3 lin;
+    if (gm == 1u) {
+        float3 srgb = (a <= 0.04045) ? a / 12.92 : pow(max((a + 0.055) / 1.055, 1e-12), 2.4);
+        lin = (a <= 1.0) ? srgb : pow(a, DISPLAY_GAMMA);
+    } else if (gm == 2u) {
+        lin = (a <= 1.0) ? pow(a, 2.0) : pow(a, DISPLAY_GAMMA);
+    } else if (gm == 3u) {
+        lin = (a <= 1.0) ? pow(a, 1.8) : pow(a, DISPLAY_GAMMA);
+    } else if (gm == 4u) {
+        lin = (a <= 1.0) ? pow(a, 2.4) : pow(a, DISPLAY_GAMMA);
+    } else {
+        lin = pow(a, DISPLAY_GAMMA);
+    }
     return sign(encoded) * lin;
 }
 

@@ -138,6 +138,7 @@ void flatRuntimeCreateBuffer(ID3D11Buffer*, const void* initialData);
 void flatRuntimeClearBindings();
 void flatRuntimeReplayQueryBegin(ID3D11DeviceContext*, ID3D11Asynchronous*);
 void flatRuntimeReplayQueryEnd(ID3D11DeviceContext*, ID3D11Asynchronous*);
+void flatRuntimeStartupTimestampFallback(ID3D11DeviceContext*, ID3D11Asynchronous*);
 // F10-only retained DSV clear chronology; called before the real clear.
 void flatRuntimeWeaponFootprintClear(ID3D11DepthStencilView*, UINT clearFlags, UINT8 stencil);
 void flatRuntimeWeaponFootprintBeforePresent(IDXGISwapChain*, UINT flags);
@@ -273,4 +274,8 @@ struct FlatRuntimeDrawScope {
     // binds H for this draw. Declines quietly (the copy route then serves the frame) and never leaves H half-written.
     void treatHdr(const FlatMonoFrame& selected, uint32_t srvSlot);
 };
+// Galaxy Map (6), System Map (7), or Orrery (8) open this frame (Status.json GuiFocus when seated, or map canvas draw on foot).
+bool flatRuntimeMapOpen();
+// Returns 6 (Galaxy Map), 7 (System Map), 8 (Orrery) when open this frame, or 0 when no map is open.
+uint32_t flatRuntimeMapFocus();
 } // namespace edvr

@@ -91,14 +91,13 @@ inline constexpr FlatPageRow kFlatVisualRows[] = {
     // HDR whites (2026-11-18): auto (macOS's SDR white, live) or a value in nits; advanced.hdr_*_nits, live (hdr_output.cpp refreshSettings).
     // Dimmed unless HDR is running (menu.cpp hdrWhiteRowDisabled), so also until the restart after HDR output is switched on.
     {"advanced", "hdr_scene_nits", FlatRowRead::Allowlist},
-    // HDR UI white: a row until 2026-12-01; it follows scene white now (an ini override remains).
-    // HDR peak and HDR highlight curve: rows until 2026-12-01. ED-UP now picks the curve (DXMT maps the display where it can, the knee
-    // otherwise) and the peak (a 4000-nit content ceiling, or the display's peak for the knee); both keys stay as ini overrides.
-    // HDR highlights (2026-12-01; "HDR highlights from" until 2026-12-02): advanced.hdr_release; since 2026-12-02 Auto (fitted to the display) or Vivid (midgrey, RenoDX's), late
-    // and scene ini only; live, dimmed like the whites.
-    {"advanced", "hdr_release", FlatRowRead::Allowlist},
-    // HDR calibration patterns (2026-11-29): advanced.hdr_calibration, off | peak | sdr | probe; live, dimmed like the whites.
-    {"advanced", "hdr_calibration", FlatRowRead::Allowlist},
+    // HDR peak (live): Auto (display peak) or a nit cap; filtered live to what the active display can do.
+    {"advanced", "hdr_peak_nits", FlatRowRead::Allowlist},
+    // HDR map white (live): Auto (up to 203 nits) or a nit value used while System/Galaxy/Orrery map is open.
+    {"advanced", "hdr_map_nits", FlatRowRead::Allowlist},
+    // HDR map peak: no F8 row; advanced.hdr_map_peak_nits = auto derives 2 x map white (capped at display peak) and remains an INI override.
+    // HDR gamma: advanced.hdr_gamma, sRGB (matches macOS SDR) or Gamma 2.2 (Elite's shader math); live.
+    {"advanced", "hdr_gamma", FlatRowRead::Allowlist},
     // HDR probe (2026-12-02): advanced.hdr_probe, the centre probe as an on/off switch; live. Shown only while advanced.hdr_probe_row is on
     // (menu.cpp addFlatVisualRows, read as F8 opens: the flat pages are rebuilt at every open). Not dimmed: the probe reads the SDR picture too.
     {"advanced", "hdr_probe", FlatRowRead::Allowlist},

@@ -426,8 +426,17 @@ constexpr float kMinPeakNits = 250.0f;   // 400 until 2026-11-29: a DisplayHDR 4
 constexpr float kMaxPeakNits = 10000.0f;
 // The shoulder needs room above diffuse white; below this ratio it is a clip.
 constexpr float kMinPeakOverScene = 1.25f;
+constexpr float kMapAutoWhiteCapNits = 203.0f;
 
 inline float clampNits(float v, float lo, float hi) { return v < lo ? lo : (v > hi ? hi : v); }
+
+// Auto map white caps at ITU-R BT.2408 reference white (203 nits) and leaves headroom below displayPeak.
+inline float mapAutoWhiteNits(float sdrWhite, float displayPeak) {
+    float w = clampNits(sdrWhite, kMinWhiteNits, kMaxWhiteNits);
+    if (w > kMapAutoWhiteCapNits) w = kMapAutoWhiteCapNits;
+    if (displayPeak > 0.0f && w * kMinPeakOverScene > displayPeak) w = displayPeak / kMinPeakOverScene;
+    return clampNits(w, kMinWhiteNits, kMaxWhiteNits);
+}
 
 // The lowest peak that runs as chosen at this scene white (a lower one runs as this).
 inline float peakFloorNits(float scene) { return scene * kMinPeakOverScene; }

@@ -989,15 +989,17 @@ struct MapFocusWatch {
     bool temporalOff = false;   // temporal AA is off this frame (GuiFocus 6, 7, 8 or 9: flat_ui_layer_math.h flatUiMapTemporalOff)
     uint32_t offFocus = 0;      // the GuiFocus the off answer was given for, while temporalOff (named when the screen is left)
     uint32_t aaNoted = 0;       // the temporal AA transition lines written
-    FlatUiMapCanvasLatch canvas;   // the map's GUI canvas draws (flatRuntimeNoteMapCanvasDraw): the on-foot answer while GuiFocus is absent
-    bool inferred = false;      // this frame's map answer came from the canvas, not from GuiFocus
-    uint64_t inferredFrames = 0;   // frames answered from the canvas, this 5 s window
+    FlatUiMapCanvasLatch canvas;      // the map's GUI canvas draws (flatRuntimeNoteMapCanvasDraw): the on-foot answer while GuiFocus is absent
+    FlatUiMapCanvasLatch systemMap;   // System-Map-only draws (flatRuntimeNoteSystemMapDraw): distinguishes System Map (7) from Galaxy Map (6) on foot
+    bool inferred = false;            // this frame's map answer came from the canvas, not from GuiFocus
+    uint64_t inferredFrames = 0;      // frames answered from the canvas, this 5 s window
 };
 MapFocusWatch& mapFocusWatch() { static MapFocusWatch* p = new MapFocusWatch; return *p; }
 constexpr uint32_t kMapFocusNoteCap = 64;
 // A map's canvas composite drew into the HDR target this frame (the draw site, before any UI layer decision, so the layer taking the
 // draw does not hide it from the next frame).
 void flatRuntimeNoteMapCanvasDraw(uint64_t frame) { mapFocusWatch().canvas.note(frame); }
+void flatRuntimeNoteSystemMapDraw(uint64_t frame) { mapFocusWatch().systemMap.note(frame); }
 void flatRuntimeMapFocusFrame(uint64_t nextFrame) {
     MapFocusWatch& w = mapFocusWatch();
     uint32_t focus = 0;
@@ -1007,7 +1009,7 @@ void flatRuntimeMapFocusFrame(uint64_t nextFrame) {
     w.inferred = !known && w.canvas.open(nextFrame);
     if (w.inferred) {
         known = true;
-        focus = kFlatUiMapCanvasInferredFocus;
+        focus = w.systemMap.open(nextFrame) ? 7u : kFlatUiMapCanvasInferredFocus;
         ++w.inferredFrames;
     }
     w.frameKnown = known;
@@ -1021,8 +1023,9 @@ void flatRuntimeMapFocusFrame(uint64_t nextFrame) {
         if (w.aaNoted < kMapFocusNoteCap) {
             ++w.aaNoted;
             if (off && w.inferred)
-                Log::get().note("flat map aa: temporal AA off on a map (GuiFocus absent, as on foot: recognised by its canvas draw): "
-                                "no accumulation, no jitter; the UI layer keeps the screen's text and markers");
+                Log::get().note("flat map aa: temporal AA off on %s (GuiFocus absent, as on foot: recognised by its canvas draw): "
+                                "no accumulation, no jitter; the UI layer keeps the screen's text and markers",
+                                flatUiMapTemporalName(focus));
             else if (off)
                 Log::get().note("flat map aa: temporal AA off on %s (GuiFocus %u): no accumulation, no jitter; the UI layer keeps the "
                                 "screen's text and markers", flatUiMapTemporalName(focus), focus);
@@ -1541,6 +1544,8 @@ FlatReplayQueryKindCache& replayQueryKindCache() noexcept {
 }
 std::atomic<uint64_t> g_replayQueryObservedBegins{0u};
 std::atomic<uint64_t> g_replayQueryObservedEnds{0u};
+std::atomic<bool> g_startupSeen3dScene{false};
+std::atomic<bool> g_startupTimestampDone{false};
 
 FlatReplayQueryTracker::Kind replayQueryKind(ID3D11Asynchronous* async) {
     if (!async) return FlatReplayQueryTracker::Kind::Unknown;
@@ -3926,6 +3931,11 @@ void flatRuntimeBeforePresent() {
     // The census's whole-frame GPU span ends here, just before the real Present.
     if (owner()) gpuFrameClose(state());
 }
+bool flatRuntimeMapOpen() { return flatRuntimeMapOpenFrame(); }
+uint32_t flatRuntimeMapFocus() {
+    const MapFocusWatch& w = mapFocusWatch();
+    return flatUiMapFamiliesOpen(w.frameKnown, w.frameFocus) ? w.frameFocus : 0u;
+}
 // fix.hdr's output transform (hdr_output.cpp, hdrOutputBeforePresent): a timestamp pair around its encode, which runs
 // after the frame span above has closed, so it opens its own disjoint scope like any span with none to borrow. Owner
 // thread and the runtime's own immediate context only (the timer is read back on it in gpuPoll); anything else, or
@@ -4366,6 +4376,7 @@ static bool nameSourceFree(State& s, const FlatMonoFrame& sel) {
     if(!sel.selected() || !sel.sourceFree) return false;
     if(s.namedDepth) return s.namedDepth==sel.depth && s.namedConstants==sel.sceneConstants;
     s.namedDepth=sel.depth;s.namedConstants=sel.sceneConstants;s.namedWorldQ=s.prefix.sequence;s.namedVs=s.namedPs=0;
+    g_startupSeen3dScene.store(true, std::memory_order_relaxed);
     static_assert(sizeof(sel.camera)==kFlatCameraBytes,"the selected camera is the 96 bytes of rows 270..275");
     std::memcpy(s.namedCamera,sel.camera,sizeof(sel.camera));
     const auto reference=flatDomainWorldReference(sel.camera);
@@ -5826,6 +5837,94 @@ void flatRuntimeReplayQueryEnd(ID3D11DeviceContext* ctx, ID3D11Asynchronous* asy
         }
         if(note.start||note.escape||note.ignored||note.stale)replayQueryWriteNote(note);
     }
+}
+
+static bool probeTimestampDistinct(ID3D11DeviceContext* ctx, uint64_t& outT1, uint64_t& outT2) {
+    FlatComputeInternalScope internalGuard;
+    outT1 = outT2 = 0;
+    Ptr<ID3D11Device> dev;
+    ctx->GetDevice(&dev);
+    if (!dev) return false;
+    D3D11_QUERY_DESC qd{};
+    qd.Query = D3D11_QUERY_TIMESTAMP;
+    Ptr<ID3D11Query> q1, q2;
+    if (FAILED(dev->CreateQuery(&qd, &q1)) || FAILED(dev->CreateQuery(&qd, &q2)))
+        return false;
+    D3D11_TEXTURE2D_DESC td{};
+    td.Width = 256;
+    td.Height = 256;
+    td.MipLevels = 1;
+    td.ArraySize = 1;
+    td.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    td.SampleDesc.Count = 1;
+    td.Usage = D3D11_USAGE_DEFAULT;
+    td.BindFlags = D3D11_BIND_RENDER_TARGET;
+    Ptr<ID3D11Texture2D> tex;
+    Ptr<ID3D11RenderTargetView> rtv;
+    if (SUCCEEDED(dev->CreateTexture2D(&td, nullptr, &tex)) && tex)
+        dev->CreateRenderTargetView(tex.Get(), nullptr, &rtv);
+
+    ctx->End(q1.Get());
+    if (rtv) {
+        const float c[4] = {0.25f, 0.5f, 0.75f, 1.0f};
+        for (int i = 0; i < 8; ++i) ctx->ClearRenderTargetView(rtv.Get(), c);
+    }
+    ctx->End(q2.Get());
+    ctx->Flush();
+    uint64_t t1 = 0, t2 = 0;
+    bool got1 = false, got2 = false;
+    for (int i = 0; i < 100; ++i) {
+        if (!got1 && ctx->GetData(q1.Get(), &t1, sizeof(t1), 0) == S_OK) got1 = true;
+        if (!got2 && ctx->GetData(q2.Get(), &t2, sizeof(t2), 0) == S_OK) got2 = true;
+        if (got1 && got2) break;
+        Sleep(1);
+    }
+    outT1 = t1;
+    outT2 = t2;
+    return got1 && got2 && t2 > t1;
+}
+
+void flatRuntimeStartupTimestampFallback(ID3D11DeviceContext* ctx, ID3D11Asynchronous* async) {
+    if (g_startupTimestampDone.load(std::memory_order_relaxed)) return;
+    thread_local bool inFallback = false;
+    if (inFallback || !ctx || !async || ctx->GetType() != D3D11_DEVICE_CONTEXT_IMMEDIATE) return;
+    if (g_startupSeen3dScene.load(std::memory_order_relaxed)) {
+        if (!g_startupTimestampDone.exchange(true, std::memory_order_relaxed)) {
+            Log::get().note("startup/timestamp: fallback disarmed (first 3D scene rendered).");
+        }
+        return;
+    }
+    if (replayQueryKind(async) != FlatReplayQueryTracker::Kind::EndOnly) return;
+    Ptr<ID3D11Query> query;
+    if (FAILED(async->QueryInterface(IID_PPV_ARGS(&query)))) return;
+    D3D11_QUERY_DESC desc{};
+    query->GetDesc(&desc);
+    if (desc.Query != D3D11_QUERY_TIMESTAMP) return;
+
+    struct Scope {
+        bool& flag;
+        explicit Scope(bool& f) : flag(f) { flag = true; }
+        ~Scope() { flag = false; }
+    } guard(inFallback);
+
+    static std::atomic<bool> g_probed{false};
+    if (!g_probed.exchange(true, std::memory_order_relaxed)) {
+        uint64_t t1 = 0, t2 = 0;
+        if (probeTimestampDistinct(ctx, t1, t2)) {
+            g_startupTimestampDone.store(true, std::memory_order_relaxed);
+            Log::get().note("startup/timestamp: hardware sample-buffer timestamps active "
+                            "(t1=%llu t2=%llu delta=%llu; fallback disarmed).",
+                            static_cast<unsigned long long>(t1),
+                            static_cast<unsigned long long>(t2),
+                            static_cast<unsigned long long>(t2 - t1));
+            return;
+        }
+        Log::get().note("startup/timestamp: same-cmdbuf timestamps tied (t1=%llu t2=%llu); "
+                        "flushing on D3D11_QUERY_TIMESTAMP until first 3D scene.",
+                        static_cast<unsigned long long>(t1),
+                        static_cast<unsigned long long>(t2));
+    }
+    ctx->Flush();
 }
 void flatRuntimeLogReplayQueryStats(const char* tag, uint64_t frames, bool deltaOnly) {
     static uint64_t lastBegins = 0, lastEnds = 0, lastMisses = 0, lastEvicts = 0, lastWatchers = 0;
@@ -7591,6 +7690,7 @@ FlatRuntimeDrawScope::FlatRuntimeDrawScope(ID3D11DeviceContext* context, uint32_
         FlatComputeInternalScope guard;
         flatcpu::Scope engine(flatcpu::kEngineDraw);
         s.namedDepth=k.depth;s.namedConstants=k.b1;s.namedWorldQ=s.prefix.sequence;s.namedVs=k.vs;s.namedPs=k.ps;
+        g_startupSeen3dScene.store(true, std::memory_order_relaxed);
         std::memcpy(s.namedCamera,d.camera,sizeof(d.camera));
         sameNamedCamera = true;
         {float namedRows[6][4];std::memcpy(namedRows,d.camera,sizeof(namedRows));s.worldReference=flatDomainWorldReference(namedRows);}
@@ -7927,13 +8027,18 @@ FlatRuntimeDrawScope::FlatRuntimeDrawScope(ID3D11DeviceContext* context, uint32_
             haveSceneSizes = true;
         }
     };
-    // A map's canvas composite into the HDR target: the on-foot maps' only sign (Status.json has no GuiFocus there). Noted whatever
-    // the UI layer does with the draw, and with fix.ui_quality off, since the temporal AA answer does not depend on the layer.
-    if (flatUiMapCanvasPair(k.vs, k.ps) && !copy) {
+    // A map's canvas composite (and System-Map-only draws) into the HDR target: the on-foot maps' sign (Status.json has no GuiFocus
+    // there). Noted whatever the UI layer does with the draw, and with fix.ui_quality off, since temporal AA and per-map HDR do not
+    // depend on the layer.
+    const bool isMapCanvas = flatUiMapCanvasPair(k.vs, k.ps);
+    const bool isSysMap = !isMapCanvas && flatUiSystemMapPair(k.vs, k.ps);
+    if ((isMapCanvas || isSysMap) && !copy) {
         ensureSceneSizes();
         if (flatUiTargetClass(k.color && k.color == s.prefix.output, k.width, k.height, k.format,
-                              s.prefix.width, s.prefix.height, sceneRw, sceneRh) == FlatUiTarget::kHdr)
-            flatRuntimeNoteMapCanvasDraw(s.prefix.frame);
+                              s.prefix.width, s.prefix.height, sceneRw, sceneRh) == FlatUiTarget::kHdr) {
+            if (isMapCanvas) flatRuntimeNoteMapCanvasDraw(s.prefix.frame);
+            if (isSysMap) flatRuntimeNoteSystemMapDraw(s.prefix.frame);
+        }
     }
     // fix.ui_quality's flat layer (flat_ui_layer.h): the cockpit HUD families out of H and into the shared layer as eye 0,
     // the game's tonemap re-issued over it, and at the output copy the door and the composite. Every decision is made

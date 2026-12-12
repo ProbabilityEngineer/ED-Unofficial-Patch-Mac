@@ -152,11 +152,17 @@ inline bool flatProfileReadsKey(const char* key) {
         // fix.hdr's brightness in nits (hdr_output.cpp, hdrrules::resolveNits): scene white, interface white and peak, read once
         // at startup. Unlisted, getFloat would never see the file and HDR would keep its defaults whatever the user wrote.
         std::strcmp(key, "advanced.hdr_scene_nits") == 0 ||
+        std::strcmp(key, "advanced.hdr_map_nits") == 0 ||
         std::strcmp(key, "advanced.hdr_ui_nits") == 0 ||
         std::strcmp(key, "advanced.hdr_peak_nits") == 0 ||
-        // fix.hdr's shadow decode (hdr_output.cpp): srgb | 2.2, srgb by default. Unlisted, getString answers "off", which reads as
-        // srgb, so the 2.2 alternative could never be chosen from a flat file.
+        std::strcmp(key, "advanced.hdr_map_peak_nits") == 0 ||
+        // fix.hdr's shadow decode (hdr_output.cpp): srgb | 2.2, srgb by default. Live.
         std::strcmp(key, "advanced.hdr_gamma") == 0 ||
+        // Per-map shadow decode overrides (hdr_output.cpp, INI-only): System Map (1.8 (default) | srgb | 2.2 | 2.0) and Galaxy Map (2.2 | 2.4 | srgb). Live.
+        std::strcmp(key, "advanced.hdr_system_map_gamma") == 0 ||
+        std::strcmp(key, "advanced.hdr_galaxy_map_gamma") == 0 ||
+        // System Map / Orrery tone mode (hdr_output.cpp, INI-only): hdr (default) | sdr (vanilla SDR curve) | expand (highlight stretch). Live.
+        std::strcmp(key, "advanced.hdr_system_map_mode") == 0 ||
         // fix.hdr's highlight roll-off (hdr_output.cpp): channel | hue, channel by default. Unlisted, getString answers "off",
         // which is neither, so hue could never be chosen from a flat file.
         std::strcmp(key, "advanced.hdr_highlights") == 0 ||

@@ -280,6 +280,13 @@ inline bool flatUiMapFamiliesOpen(bool known, uint32_t focus) { return known && 
 constexpr uint32_t kFlatUiMapCanvasHoldFrames = 8;   // frames the answer outlasts the last canvas draw (a frame that skips it)
 constexpr uint32_t kFlatUiMapCanvasInferredFocus = 6;
 inline bool flatUiMapCanvasPair(uint64_t vs, uint64_t ps) { return vs == kFlatUiMapCanvasVs && ps == kFlatUiMapCanvasPs; }
+// System-Map-only draws (on-foot census 2026-12-12 00:56:49: kUiVsMapPlane/kUiPsMapPlane 6/frame, kUiVsMapSprite/kUiPsMapSpriteB 1/frame;
+// plus close-view body lines): lets on-foot map inference distinguish System Map (7) from Galaxy Map (6).
+inline bool flatUiSystemMapPair(uint64_t vs, uint64_t ps) {
+    return (vs == kUiVsMapPlane && ps == kUiPsMapPlane) ||
+           (vs == kUiVsMapSprite && ps == kUiPsMapSpriteB) ||
+           ((vs == kUiVsMapLinesA || vs == kUiVsMapLinesB) && ps == kUiPsMapLines);
+}
 struct FlatUiMapCanvasLatch {
     bool seen = false;
     uint64_t lastFrame = 0;
