@@ -831,7 +831,7 @@ void uploadNits(ID3D11DeviceContext* context) {
     if (g.nitsCb) context->UpdateSubresource(g.nitsCb, 0, nullptr, v, 0, 0);
     v[7] = g.hudPeak;
     if (g.nitsHudCb) context->UpdateSubresource(g.nitsHudCb, 0, nullptr, v, 0, 0);
-    v[7] = -1.0f;
+    v[7] = (g.mapFocus == 7u || g.mapFocus == 8u) ? -1.0f : -2.0f;
     if (g.nitsMapSdrCb) context->UpdateSubresource(g.nitsMapSdrCb, 0, nullptr, v, 0, 0);
 }
 

@@ -767,13 +767,22 @@ float4 mapTone(float4 scene, float3 bloom) {
 
 #ifdef EDVR_LIVE_NITS
     // Non-map screens that share ps 9270C355389DA302 (the loading screen's spinning ship/SRV/character hologram, census 2026-12-11
-    // 21:04:54) bind nitsMapSdrCb with edvrRelease.w < 0: run the game's vanilla SDR curve and saturate so the hologram keeps its
-    // orange colour instead of releasing R above 0.3 and shifting coral/pink through AgX.
+    // 21:04:54) bind nitsMapSdrCb with edvrRelease.w = -2.0; System Map in sdr mode binds -1.0. Both run the game's vanilla SDR
+    // curve and saturate. For the loading hologram (-2.0), when the output decode is gamma 2.2, pre-compensate sRGB -> 2.2 so the
+    // hologram always decodes with the sRGB curve and keeps its intended brightness.
     if (edvrRelease.w < 0.0) {
         float3 hSdr = max(mapCurve(x), 0.0);
         float3 gSdr = saturate(pow(hSdr, cb2[9].z) * cb2[10].y + cb2[9].y);
         const float lSdr = dot(gSdr, float3(0.308600008, 0.609399974, 0.0820000023));
         gSdr = max(cb2[10].z * (gSdr - lSdr) + lSdr, 0.0) * cb2[10].x;
+        if (edvrRelease.w < -1.5) {
+            const uint f = (uint)(edvrNits.w + 0.5);
+            if (((f >> 11u) & 3u) == 0u) {
+                float3 s = saturate(gSdr);
+                float3 lin = s <= 0.04045 ? s / 12.92 : pow((s + 0.055) / 1.055, 2.4);
+                gSdr = pow(max(lin, 0.0), 1.0 / DISPLAY_GAMMA);
+            }
+        }
         return float4(min(gSdr, FP16_HEADROOM), alpha);
     }
 #endif
