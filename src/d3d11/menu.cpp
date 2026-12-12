@@ -3238,6 +3238,10 @@ void buildContent(MenuContent& c) {
                 strcmp(d.key, "temporal_aa") == 0) {
                 strncpy(l.left, "Anti-aliasing", sizeof(l.left) - 1);
             }
+            if (strcmp(d.section, "advanced") == 0 && strcmp(d.key, "hdr_map_nits") == 0 &&
+                _stricmp(Config::get().getString("advanced.hdr_system_map_mode", "hdr").c_str(), "sdr") == 0) {
+                strncpy(l.left, "SDR map white", sizeof(l.left) - 1);
+            }
             const bool openxrScaleRow = isOpenxrRenderScaleRow(d);
             // The worn headset's entry, resolved once for every site of this
             // row below (label, value, hint, tooltip, reset prompt).

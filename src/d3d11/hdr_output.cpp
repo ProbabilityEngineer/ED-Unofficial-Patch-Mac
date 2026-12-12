@@ -103,7 +103,7 @@ struct State {
     float cfgScene = 0.0f, cfgMap = 0.0f, cfgUi = 0.0f, cfgPeak = 0.0f, cfgMapPeak = 0.0f;
     bool srgbDecode = true;      // advanced.hdr_gamma: srgb (default) | 2.2
     int systemMapGamma = 1;      // advanced.hdr_system_map_gamma: 0=2.2, 1=srgb (default), 2=2.0, 3=1.8
-    int galaxyMapGamma = 0;      // advanced.hdr_galaxy_map_gamma: 0=2.2 (default), 1=srgb
+    int galaxyMapGamma = 4;      // advanced.hdr_galaxy_map_gamma: 4=2.4 (default), 0=2.2, 1=srgb
     int systemMapMode = 0;       // advanced.hdr_system_map_mode: 0=hdr (default), 1=sdr, 2=expand
     bool huePreserve = true;     // advanced.hdr_highlights: hue (default since 2026-11-16) | channel
     bool knee = true;            // advanced.hdr_rolloff: knee (default since 2026-11-29) | renodx | display
@@ -651,10 +651,10 @@ int systemMapGammaOf(const Config& cfg) {
 }
 
 int galaxyMapGammaOf(const Config& cfg) {
-    const std::string v = cfg.getString("advanced.hdr_galaxy_map_gamma", "2.2");
+    const std::string v = cfg.getString("advanced.hdr_galaxy_map_gamma", "2.4");
     if (_stricmp(v.c_str(), "srgb") == 0) return 1;
-    if (_stricmp(v.c_str(), "2.4") == 0) return 4;
-    return 0;   // 2.2 (default)
+    if (_stricmp(v.c_str(), "2.2") == 0) return 0;
+    return 4;   // 2.4 (default)
 }
 
 int systemMapModeOf(const Config& cfg) {
@@ -870,7 +870,7 @@ bool sceneNitsAuto(const Config& cfg) {
 
 bool mapNitsAuto(const Config& cfg) {
     const std::string v = cfg.getString("advanced.hdr_map_nits", "");
-    return v.empty() || _stricmp(v.c_str(), "auto") == 0;
+    return _stricmp(v.c_str(), "auto") == 0;
 }
 
 // advanced.hdr_peak_nits: a value in nits, or auto (the F8 row's word, 2026-11-24), unset or 0, which all ask the display. 0 means ask; auto is
@@ -1356,7 +1356,7 @@ void refreshSettings(ID3D11DeviceContext* context) {
     const bool uiFollows = uiWhiteFollowsScene(cfg);
     const bool autoUi = false;   // the UI follows scene white instead (uiFollows)
     const float scene = autoScene ? 0.0f : cfg.getFloat("advanced.hdr_scene_nits", 0.0f);
-    const float mapScene = autoMap ? 0.0f : cfg.getFloat("advanced.hdr_map_nits", 0.0f);
+    const float mapScene = autoMap ? 0.0f : cfg.getFloat("advanced.hdr_map_nits", hdrrules::kMapAutoWhiteCapNits);
     const float ui = uiFollows ? 0.0f : cfg.getFloat("advanced.hdr_ui_nits", 0.0f);
     const float peak = configuredPeakNits(cfg);
     const float mapPeak = configuredMapPeakNits(cfg);
@@ -2086,7 +2086,7 @@ void hdrOutputStartup() {
     g.uiFollowsScene = uiWhiteFollowsScene(cfg);
     g.autoUi = false;
     g.cfgScene = g.autoScene ? 0.0f : cfg.getFloat("advanced.hdr_scene_nits", 0.0f);
-    g.cfgMap = g.autoMap ? 0.0f : cfg.getFloat("advanced.hdr_map_nits", 0.0f);
+    g.cfgMap = g.autoMap ? 0.0f : cfg.getFloat("advanced.hdr_map_nits", hdrrules::kMapAutoWhiteCapNits);
     g.cfgUi = g.uiFollowsScene ? 0.0f : cfg.getFloat("advanced.hdr_ui_nits", 0.0f);
     g.cfgPeak = configuredPeakNits(cfg);
     g.autoPeak = g.cfgPeak <= 0.0f;
