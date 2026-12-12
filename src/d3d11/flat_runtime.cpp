@@ -5839,7 +5839,9 @@ void flatRuntimeReplayQueryEnd(ID3D11DeviceContext* ctx, ID3D11Asynchronous* asy
     }
 }
 
-static bool probeTimestampDistinct(ID3D11DeviceContext* ctx) {
+static bool probeTimestampDistinct(ID3D11DeviceContext* ctx, uint64_t& outT1, uint64_t& outT2) {
+    FlatComputeInternalScope internalGuard;
+    outT1 = outT2 = 0;
     Ptr<ID3D11Device> dev;
     ctx->GetDevice(&dev);
     if (!dev) return false;
@@ -5848,17 +5850,37 @@ static bool probeTimestampDistinct(ID3D11DeviceContext* ctx) {
     Ptr<ID3D11Query> q1, q2;
     if (FAILED(dev->CreateQuery(&qd, &q1)) || FAILED(dev->CreateQuery(&qd, &q2)))
         return false;
+    D3D11_TEXTURE2D_DESC td{};
+    td.Width = 256;
+    td.Height = 256;
+    td.MipLevels = 1;
+    td.ArraySize = 1;
+    td.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    td.SampleDesc.Count = 1;
+    td.Usage = D3D11_USAGE_DEFAULT;
+    td.BindFlags = D3D11_BIND_RENDER_TARGET;
+    Ptr<ID3D11Texture2D> tex;
+    Ptr<ID3D11RenderTargetView> rtv;
+    if (SUCCEEDED(dev->CreateTexture2D(&td, nullptr, &tex)) && tex)
+        dev->CreateRenderTargetView(tex.Get(), nullptr, &rtv);
+
     ctx->End(q1.Get());
+    if (rtv) {
+        const float c[4] = {0.25f, 0.5f, 0.75f, 1.0f};
+        for (int i = 0; i < 8; ++i) ctx->ClearRenderTargetView(rtv.Get(), c);
+    }
     ctx->End(q2.Get());
     ctx->Flush();
     uint64_t t1 = 0, t2 = 0;
     bool got1 = false, got2 = false;
-    for (int i = 0; i < 50; ++i) {
+    for (int i = 0; i < 100; ++i) {
         if (!got1 && ctx->GetData(q1.Get(), &t1, sizeof(t1), 0) == S_OK) got1 = true;
         if (!got2 && ctx->GetData(q2.Get(), &t2, sizeof(t2), 0) == S_OK) got2 = true;
         if (got1 && got2) break;
         Sleep(1);
     }
+    outT1 = t1;
+    outT2 = t2;
     return got1 && got2 && t2 > t1;
 }
 
@@ -5887,13 +5909,20 @@ void flatRuntimeStartupTimestampFallback(ID3D11DeviceContext* ctx, ID3D11Asynchr
 
     static std::atomic<bool> g_probed{false};
     if (!g_probed.exchange(true, std::memory_order_relaxed)) {
-        if (probeTimestampDistinct(ctx)) {
+        uint64_t t1 = 0, t2 = 0;
+        if (probeTimestampDistinct(ctx, t1, t2)) {
             g_startupTimestampDone.store(true, std::memory_order_relaxed);
-            Log::get().note("startup/timestamp: hardware sample-buffer timestamps active (fallback unnecessary).");
+            Log::get().note("startup/timestamp: hardware sample-buffer timestamps active "
+                            "(t1=%llu t2=%llu delta=%llu; fallback disarmed).",
+                            static_cast<unsigned long long>(t1),
+                            static_cast<unsigned long long>(t2),
+                            static_cast<unsigned long long>(t2 - t1));
             return;
         }
-        Log::get().note("startup/timestamp: same-cmdbuf timestamps tied (t2 == t1); "
-                        "flushing on D3D11_QUERY_TIMESTAMP until first 3D scene.");
+        Log::get().note("startup/timestamp: same-cmdbuf timestamps tied (t1=%llu t2=%llu); "
+                        "flushing on D3D11_QUERY_TIMESTAMP until first 3D scene.",
+                        static_cast<unsigned long long>(t1),
+                        static_cast<unsigned long long>(t2));
     }
     ctx->Flush();
 }
