@@ -102,7 +102,7 @@ struct State {
     // and what hdrrules::resolveNits made of them once the display was asked.
     float cfgScene = 0.0f, cfgMap = 0.0f, cfgUi = 0.0f, cfgPeak = 0.0f, cfgMapPeak = 0.0f;
     bool srgbDecode = true;      // advanced.hdr_gamma: srgb (default) | 2.2
-    int systemMapGamma = 1;      // advanced.hdr_system_map_gamma: 0=2.2, 1=srgb (default), 2=2.0, 3=1.8
+    int systemMapGamma = 3;      // advanced.hdr_system_map_gamma: 0=2.2, 1=srgb, 2=2.0, 3=1.8 (default)
     int galaxyMapGamma = 4;      // advanced.hdr_galaxy_map_gamma: 4=2.4 (default), 0=2.2, 1=srgb
     int systemMapMode = 0;       // advanced.hdr_system_map_mode: 0=hdr (default), 1=sdr, 2=expand
     bool huePreserve = true;     // advanced.hdr_highlights: hue (default since 2026-11-16) | channel
@@ -1504,6 +1504,8 @@ void refreshAutoWhite(ID3D11DeviceContext* context) {
     if (next.scene == g.nits.scene && next.ui == g.nits.ui && next.peak == g.nits.peak) return;
     const bool peakMoved = std::fabs(next.peak - g.nits.peak) > 0.01f * g.nits.peak;
     g.nits = next;
+    g.notedScene = next.scene;
+    g.notedUi = next.ui;
     uploadNits(context);
     const bool big = std::fabs(next.scene - g.notedScene) > 0.01f * g.notedScene || std::fabs(next.ui - g.notedUi) > 0.01f * g.notedUi ||
                      peakMoved;
@@ -1518,8 +1520,8 @@ void refreshAutoWhite(ID3D11DeviceContext* context) {
     }
 }
 
-// Maps (Galaxy/System/Orrery) use advanced.hdr_map_nits (default auto = macOS SDR white) so lowering HDR scene white to 203-300
-// nits does not dim maps, while still letting the user pick a separate map brightness on F8.
+// Maps (Galaxy/System/Orrery) use advanced.hdr_map_nits (default 203 nits; explicit auto caps macOS SDR white at 203) so lowering
+// HDR scene white to 203-300 nits does not dim maps, while still letting the user pick a separate map brightness on F8.
 void refreshMapWhite(ID3D11DeviceContext* context) {
     const uint32_t focus = mapGuiFocus();
     if (focus == g.mapFocus) return;
@@ -1547,6 +1549,8 @@ void refreshMapWhite(ID3D11DeviceContext* context) {
     const int nextGamma = activeGammaMode();
     if (nextGamma == prevGamma && next.scene == g.nits.scene && next.ui == g.nits.ui && next.peak == g.nits.peak) return;
     g.nits = next;
+    g.notedScene = next.scene;
+    g.notedUi = next.ui;
     uploadNits(context);
     Log::get().note("hdr: map brightness: %s -> scene white %.1f%s, UI white %.1f, peak %.0f%s nits, gamma %s",
                     focus == 6u ? "galaxy map open" : (focus == 7u || focus == 8u) ? "system map open" : "map closed",
@@ -2349,11 +2353,19 @@ void hdrOutputAttach(ID3D11Device* device) {
     if (g.autoScene || g.autoMap || g.autoUi || g.autoPeak || g.autoMapPeak) {
         hdrrules::EdrReading r;
         const bool dxmt = readEdr(&r);
-        char autoKeys[128] = {};
-        std::snprintf(autoKeys, sizeof autoKeys, "%s%s%s%s%s%s%s", g.autoScene ? "hdr_scene_nits" : "",
-                      g.autoScene && (g.autoMap || g.autoUi || g.autoPeak) ? ", " : "", g.autoMap ? "hdr_map_nits" : "",
-                      g.autoMap && (g.autoUi || g.autoPeak) ? ", " : "", g.autoUi ? "hdr_ui_nits" : "",
-                      g.autoUi && g.autoPeak ? ", " : "", g.autoPeak ? "hdr_peak_nits" : "");
+        char autoKeys[160] = {};
+        const struct { bool on; const char* name; } kAutoList[] = {
+            {g.autoScene, "hdr_scene_nits"},
+            {g.autoMap, "hdr_map_nits"},
+            {g.autoUi, "hdr_ui_nits"},
+            {g.autoPeak, "hdr_peak_nits"},
+            {g.autoMapPeak, "hdr_map_peak_nits"},
+        };
+        size_t pos = 0;
+        for (const auto& item : kAutoList) {
+            if (!item.on) continue;
+            pos += std::snprintf(autoKeys + pos, sizeof(autoKeys) - pos, "%s%s", pos ? ", " : "", item.name);
+        }
         Log::get().note("hdr: auto (advanced.%s = auto): a white follows macOS's SDR white live, 100 x potential / current EDR "
                         "headroom in the game's nits (DXMT presents PQ scaled by current/potential); the peak follows 100 x potential. "
                         "Of the display the game's window is on, once its first Present names the window. At attach: %s",

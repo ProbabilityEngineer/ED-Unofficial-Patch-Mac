@@ -158,7 +158,7 @@ inline bool flatProfileReadsKey(const char* key) {
         std::strcmp(key, "advanced.hdr_map_peak_nits") == 0 ||
         // fix.hdr's shadow decode (hdr_output.cpp): srgb | 2.2, srgb by default. Live.
         std::strcmp(key, "advanced.hdr_gamma") == 0 ||
-        // Per-map shadow decode overrides (hdr_output.cpp, INI-only): System Map (1.8 (default) | srgb | 2.2 | 2.0) and Galaxy Map (2.2 | 2.4 | srgb). Live.
+        // Per-map shadow decode overrides (hdr_output.cpp, INI-only): System Map (1.8 (default) | srgb | 2.2 | 2.0) and Galaxy Map (2.4 (default) | 2.2 | srgb). Live.
         std::strcmp(key, "advanced.hdr_system_map_gamma") == 0 ||
         std::strcmp(key, "advanced.hdr_galaxy_map_gamma") == 0 ||
         // System Map / Orrery tone mode (hdr_output.cpp, INI-only): hdr (default) | sdr (vanilla SDR curve) | expand (highlight stretch). Live.
