@@ -5,6 +5,9 @@
 #include "../../src/d3d11/optimized_station_core.h"
 #include "../../src/d3d11/concourse_glass_layout.h"   // the glass pixel shader recognised by its layout (pure; the container checksum needs DxilHash.cpp)
 #include "../../src/d3d11/concourse_cull_core.h"   // the concourse cull: allow-list, gate, judge, rig verdict, pane triples (pure)
+#include "concourse_back_pair_tests.h"
+#include "concourse_cube_size_tests.h"
+#include "concourse_front_pair_tests.h"
 #include "../../src/d3d11/concourse_vr_bake_core.h"   // the concourse cull's VR bake: the aim, the conversions, the pitch, the face test (pure)
 #include "../../src/d3d11/avatar_hooks_core.h"
 #include "../../src/d3d11/journal_watch.h"   // journalSeatedFromFlags (a constexpr; the rig does not link the watcher)
@@ -3112,8 +3115,8 @@ int main(int argc, char** argv) {
     // ---- Built v14.34: the optimized station in the flat profile -----------------------------------------------------------------------------------------
     {
         check(edvr::flatProfileReadsKey("fix.optimized_stations"), "v14.34 flat: fix.optimized_stations is on the flat key list (unlisted, getString answers off and the station never starts)");
-        check(!edvr::flatProfileReadsKey("fix.optimized_station_x") && !edvr::flatProfileReadsKey("fix.supercruise_dust") && !edvr::flatProfileReadsKey("fix.fss_mode_latch"),
-              "v14.34 flat: only that key was added (a near name and other fixes stay off the list)");
+        check(!edvr::flatProfileReadsKey("fix.optimized_station_x") && !edvr::flatProfileReadsKey("fix.witchspace_stars") && !edvr::flatProfileReadsKey("fix.fss_mode_latch"),
+              "v14.34 flat: a near name and unrelated VR fixes stay off the list");
         check(edvr::flatPageHasRow("fix", "optimized_stations"), "v14.34 flat: the F8 flat page has the Optimized station row");
         check(edvr::flatProfileReadsKey("fix.station_window_distance") && edvr::flatPageHasRow("fix", "station_window_distance"), "flat: the Window 3D distance row is on the F8 page and its key is on the flat key list");
         const edvr::FlatPageRow* refused = edvr::flatPageFirstRefused([](const char* k) { return edvr::flatProfileReadsKey(k); });
@@ -4999,6 +5002,10 @@ int main(int argc, char** argv) {
                 }
             }
         }
+
+        concourseBackPairTests(check);
+        concourseCubeSizeTests(check);
+        concourseFrontPairTests(check);
 
         // The backdrop cube's face mapping (PROTOTYPE): D3D TextureCube addressing, faces +X -X +Y -Y +Z -Z.
         {

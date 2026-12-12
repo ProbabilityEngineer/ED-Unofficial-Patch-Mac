@@ -5199,12 +5199,23 @@ static void STDMETHODCALLTYPE concoursePaneDraw(ID3D11DeviceContext* ctx, UINT c
 // the mark pass also uses are not hooked, so it calls the context's own.
 static const ConcoursePaneCalls kConcoursePaneCalls = {&stationMaskSetBlend, &concoursePaneSetPs, &concoursePaneSetSrv, &stationMaskSetDepth, &concoursePaneSetVs,
                                                        &concoursePaneDraw};
+// Flat draws bypass beginPanelOverride, so withhold dust before the temporal
+// scope can capture or reissue it. The existing matcher owns both shader pairs.
+static bool flatSpaceDustSkipsDraw(ID3D11DeviceContext* self, char kind,
+                                   uint32_t count, uint32_t instances) {
+    if (self != g_state->ownerCtx || g_flatComputeInternal || !spaceDustHidden()) return false;
+    if (!spaceDustSkip(self, kind, count, instances)) return false;
+    if (drawCensusArmed()) drawCensusNoteUnseen('d');
+    return true;
+}
+
 // The argument buffer holds the counts, so the census records n=0 i=0
 // and args= names the buffer. Kind 'Z' indexed, 'Y' not.
 void STDMETHODCALLTYPE hookedDrawIndexedInstancedIndirect(
     ID3D11DeviceContext* self, ID3D11Buffer* args, UINT off) {
     mapRunBeforeIndirectDraw(self);
     if (runtimeFlatProfile()) {
+        if (flatSpaceDustSkipsDraw(self, 'Z', 0, 0)) return;
         if (self == g_state->ownerCtx && flatTemporalCapturing()) flatTemporalDraw(self, 0, 0);
         FlatRuntimeDrawScope flatDraw(self, 0, 'Z');
         if (flatDraw.needsActualDraw()) flatDraw.beginActualDraw(args, off);
@@ -5246,6 +5257,7 @@ void STDMETHODCALLTYPE hookedDrawInstancedIndirect(ID3D11DeviceContext* self,
                                                    ID3D11Buffer* args, UINT off) {
     mapRunBeforeIndirectDraw(self);
     if (runtimeFlatProfile()) {
+        if (flatSpaceDustSkipsDraw(self, 'Y', 0, 0)) return;
         if (self == g_state->ownerCtx && flatTemporalCapturing()) flatTemporalDraw(self, 0, 0);
         FlatRuntimeDrawScope flatDraw(self, 0, 'Y');
         if (flatDraw.needsActualDraw()) flatDraw.beginActualDraw(args, off);
@@ -5673,6 +5685,7 @@ void STDMETHODCALLTYPE hookedDraw(ID3D11DeviceContext* self, UINT count, UINT st
     mapRunBeforeDraw(self);
     if (gpuPassProfileCapturing()) gpuPassProfileNoteDraw(self, 'D', count, 1);
     if (runtimeFlatProfile()) {
+        if (flatSpaceDustSkipsDraw(self, 'D', count, 1)) return;
         const bool stationSkip = flatStationSkipsDraw(self);
         bool hideSkip = false;
         // Planet patch motion (celestial_motion.h): the flat profile's capture of a colour-pass patch draw, before the game's own issue.
@@ -5773,6 +5786,7 @@ void STDMETHODCALLTYPE hookedDrawAuto(ID3D11DeviceContext* self) {
     mapRunBeforeDraw(self);
     if (gpuPassProfileCapturing()) gpuPassProfileNoteDraw(self, 'A', 0, 1);
     if (runtimeFlatProfile()) {
+        if (flatSpaceDustSkipsDraw(self, 'A', 0, 0)) return;
         if (self == g_state->ownerCtx && flatTemporalCapturing()) flatTemporalDraw(self, 0, 0);
         FlatRuntimeDrawScope flatDraw(self, 0, 'A');
         if (flatDraw.needsActualDraw()) flatDraw.beginActualDraw();
@@ -5800,6 +5814,7 @@ void STDMETHODCALLTYPE hookedDrawIndexed(ID3D11DeviceContext* self, UINT count,
     mapRunBeforeDraw(self);
     if (gpuPassProfileCapturing()) gpuPassProfileNoteDraw(self, 'I', count, 1);
     if (runtimeFlatProfile()) {
+        if (flatSpaceDustSkipsDraw(self, 'I', count, 1)) return;
         const bool stationSkip = flatStationSkipsDraw(self);
         bool hideSkip = false;
         if (self == g_state->ownerCtx && celestialMotionLive() && bindingShaderHash(BindSlot::Vs) == kCelestialPatchVs) celestialMotionNoteDraw(self);
@@ -5917,6 +5932,7 @@ void STDMETHODCALLTYPE hookedDrawInstanced(ID3D11DeviceContext* self, UINT perIn
     }
     if (gpuPassProfileCapturing()) gpuPassProfileNoteDraw(self, 'N', perInstance, instances);
     if (runtimeFlatProfile()) {
+        if (flatSpaceDustSkipsDraw(self, 'N', perInstance, instances)) return;
         const bool stationSkip = flatStationSkipsDraw(self);
         bool hideSkip = false;
         if (self == g_state->ownerCtx && celestialMotionLive() && bindingShaderHash(BindSlot::Vs) == kCelestialPatchVs) celestialMotionNoteDraw(self);
@@ -6026,6 +6042,7 @@ void STDMETHODCALLTYPE hookedDrawIndexedInstanced(ID3D11DeviceContext* self,
     mapRunBeforeDraw(self);
     if (gpuPassProfileCapturing()) gpuPassProfileNoteDraw(self, 'X', perInstance, instances);
     if (runtimeFlatProfile()) {
+        if (flatSpaceDustSkipsDraw(self, 'X', perInstance, instances)) return;
         const bool stationSkip = flatStationSkipsDraw(self);
         bool hideSkip = false;
         if (self == g_state->ownerCtx && celestialMotionLive() && bindingShaderHash(BindSlot::Vs) == kCelestialPatchVs) celestialMotionNoteDraw(self);

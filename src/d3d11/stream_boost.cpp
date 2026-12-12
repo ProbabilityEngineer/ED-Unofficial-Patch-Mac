@@ -360,67 +360,44 @@ bool patchBytes(uintptr_t addr, const uint8_t* expected, const uint8_t* replacem
     return true;
 }
 
-// Emptiness from readPoolSnapshot is only a hint: it is sampled without the fRes scheduler lock, and a native
-// checkout between that sample and the resize would let SetMaxConcurrentStreams rework the pool under a live
-// slot. Re-check under the same lock the game takes around the setter, and call it only while the pool is still
-// idle, so a checkout either happens before (pool busy, no resize) or after (resize done) the locked section.
+__declspec(noinline) bool readPoolSnapshot(uintptr_t exeBase, PoolSnapshot* out) noexcept;
+
+// The unlocked snapshot is only a hint. Revalidate with the same reader after acquiring the scheduler lock,
+// including service/scheduler identity. This serializes only with native writers that also use that lock.
 __declspec(noinline) bool setMaxStreamsIfPoolIdleLocked(uintptr_t exeBase, uintptr_t service,
                                                        uintptr_t sched, uint64_t newCap,
                                                        PoolSnapshot* out) noexcept {
     if (out) std::memset(out, 0, sizeof(*out));
-    if (exeBase < kMinValidPtr || service < kMinValidPtr) return false;
+    if (exeBase < kMinValidPtr || service < kMinValidPtr || sched < kMinValidPtr) return false;
     __try {
         SchedLockFn lockFn = nullptr;
         SchedLockFn unlockFn = nullptr;
-        if (sched >= kMinValidPtr) {
-            uintptr_t vtbl = 0;
-            std::memcpy(&vtbl, reinterpret_cast<const void*>(sched), sizeof(vtbl));
-            if (vtbl >= kMinValidPtr) {
-                std::memcpy(&lockFn, reinterpret_cast<const void*>(vtbl), sizeof(lockFn));
-                std::memcpy(&unlockFn, reinterpret_cast<const void*>(vtbl + 8u), sizeof(unlockFn));
-            }
-        }
+        uintptr_t vtbl = 0;
+        std::memcpy(&vtbl, reinterpret_cast<const void*>(sched), sizeof(vtbl));
+        if (vtbl < kMinValidPtr) return false;
+        std::memcpy(&lockFn, reinterpret_cast<const void*>(vtbl), sizeof(lockFn));
+        std::memcpy(&unlockFn, reinterpret_cast<const void*>(vtbl + 8u), sizeof(unlockFn));
+        if (!lockFn || !unlockFn) return false;
         const auto setFn = reinterpret_cast<SetMaxStreamsFn>(exeBase + kFresSetMaxStreamsRva);
-        if (lockFn && unlockFn) lockFn(sched);
+        lockFn(sched);
         bool raised = false;
         PoolSnapshot snap{};
         __try {
-            uintptr_t mgr = 0;
-            uintptr_t pool = 0;
-            uintptr_t active = 0;
-            std::memcpy(&mgr, reinterpret_cast<const void*>(service + kOffFresServiceMgr), sizeof(mgr));
-            if (mgr >= kMinValidPtr) {
-                std::memcpy(&pool, reinterpret_cast<const void*>(mgr + kOffFresMgrPool), sizeof(pool));
-                std::memcpy(&active, reinterpret_cast<const void*>(mgr + kOffFresMgrActive), sizeof(active));
-            }
-            if (pool >= kMinValidPtr) {
-                snap.service = service;
-                snap.sched = sched;
-                std::memcpy(&snap.poolAlloc, reinterpret_cast<const void*>(pool + kOffFresPoolAlloc),
-                            sizeof(snap.poolAlloc));
-                std::memcpy(&snap.poolFree, reinterpret_cast<const void*>(pool + kOffFresPoolFree),
-                            sizeof(snap.poolFree));
-                std::memcpy(&snap.poolCap, reinterpret_cast<const void*>(pool + kOffFresPoolCap),
-                            sizeof(snap.poolCap));
-                if (active >= kMinValidPtr) {
-                    std::memcpy(&snap.activeCount, reinterpret_cast<const void*>(active + kOffFresActiveCount),
-                                sizeof(snap.activeCount));
-                }
-                snap.valid = true;
-                if (snap.poolCap >= kStockPoolCap &&
-                    snap.poolCap < newCap &&
-                    snap.poolAlloc == snap.poolCap &&
-                    snap.poolFree == snap.poolAlloc &&
-                    snap.activeCount == 0u) {
-                    setFn(service, newCap);
-                    if (out) *out = snap;
-                    raised = true;
-                }
+            if (readPoolSnapshot(exeBase, &snap) && snap.valid &&
+                snap.service == service && snap.sched == sched &&
+                snap.poolCap >= kStockPoolCap &&
+                snap.poolCap < newCap &&
+                snap.poolAlloc == snap.poolCap &&
+                snap.poolFree == snap.poolAlloc &&
+                snap.activeCount == 0u) {
+                setFn(service, newCap);
+                if (out) *out = snap;
+                raised = true;
             }
         } __except (EXCEPTION_EXECUTE_HANDLER) {
             raised = false;
         }
-        if (lockFn && unlockFn) unlockFn(sched);
+        unlockFn(sched);
         return raised;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
@@ -533,16 +510,14 @@ __declspec(noinline) bool readPoolSnapshot(uintptr_t exeBase, PoolSnapshot* out)
         uintptr_t active = 0;
         std::memcpy(&pool, reinterpret_cast<const void*>(mgr + kOffFresMgrPool), sizeof(pool));
         std::memcpy(&active, reinterpret_cast<const void*>(mgr + kOffFresMgrActive), sizeof(active));
-        if (pool < kMinValidPtr) return false;
+        if (pool < kMinValidPtr || active < kMinValidPtr) return false;
 
         out->service = service;
         out->sched = sched;
         std::memcpy(&out->poolAlloc, reinterpret_cast<const void*>(pool + kOffFresPoolAlloc), sizeof(out->poolAlloc));
         std::memcpy(&out->poolFree, reinterpret_cast<const void*>(pool + kOffFresPoolFree), sizeof(out->poolFree));
         std::memcpy(&out->poolCap, reinterpret_cast<const void*>(pool + kOffFresPoolCap), sizeof(out->poolCap));
-        if (active >= kMinValidPtr) {
-            std::memcpy(&out->activeCount, reinterpret_cast<const void*>(active + kOffFresActiveCount), sizeof(out->activeCount));
-        }
+        std::memcpy(&out->activeCount, reinterpret_cast<const void*>(active + kOffFresActiveCount), sizeof(out->activeCount));
         out->valid = true;
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
