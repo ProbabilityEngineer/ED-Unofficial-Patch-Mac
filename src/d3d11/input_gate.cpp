@@ -22,6 +22,7 @@
 #include "../common/vtable_hook.h"
 #include "joy_watch.h"
 #include "menu_pad.h"
+#include "mouse_recentre_filter.h"
 
 namespace edvr {
 namespace {
@@ -301,6 +302,7 @@ struct UserDoor {
     std::atomic<uint32_t> keyboardStateCalls{0};
     std::atomic<uint32_t> peekKeyMessages{0};
     std::atomic<uint32_t> peekInputMessages{0};   // WM_INPUT: Raw Input after all
+    std::atomic<uint32_t> peekMouseMoveMessages{0};
     std::atomic<uint32_t> nulled{0};
     std::atomic<uint32_t> swallowed{0};
 };
@@ -779,6 +781,90 @@ void observeControllerData(void* self, const DIDEVICEOBJECTDATA* rows, DWORD cou
     if (joyWatchObserveData(self, e.id, rows, count, sizeof(DIDEVICEOBJECTDATA), stampMs())) joyNote(self, 1, 0);
 }
 
+// ---- fix.mouse_recentre spike-only warp filter ----
+// Tracks the game's DirectInput mouse devices (shared vtable with keyboard under Wine).
+// Only warp-sized deltas near a recent SetCursorPos are trimmed; normal movement is untouched.
+constexpr size_t kGameMice = 4;
+std::atomic<void*> g_gameMice[kGameMice] = {};
+SRWLOCK g_mouseWarpLock = SRWLOCK_INIT;
+MouseRecentreFilter g_mouseWarpFilter;
+std::atomic<bool> g_mouseWarpActive{false};
+std::atomic<uint64_t> g_gameMouseReads{0};
+std::atomic<uint64_t> g_mouseSpikesTrimmed{0};
+std::atomic<uint32_t> g_mouseSpikeLogs{0};
+constexpr uint32_t kMouseSpikeLogCap = 20;
+
+bool isGameMouse(const void* self) {
+    if (!self) return false;
+    for (const auto& m : g_gameMice)
+        if (m.load(std::memory_order_relaxed) == self) return true;
+    return false;
+}
+
+void gameMouseForget(void* device) {
+    for (auto& m : g_gameMice) {
+        void* expected = device;
+        m.compare_exchange_strong(expected, nullptr);
+    }
+}
+
+void gameMouseRemember(void* device) {
+    for (auto& m : g_gameMice) {
+        void* expected = nullptr;
+        if (m.compare_exchange_strong(expected, device)) return;
+    }
+    g_gameMice[0].store(device);
+}
+
+void mouseRecentreNoteWarp(long wx, long wy) {
+    AcquireSRWLockExclusive(&g_mouseWarpLock);
+    g_mouseWarpFilter.recordWarp(wx, wy, GetTickCount64());
+    g_mouseWarpActive.store(g_mouseWarpFilter.active(), std::memory_order_release);
+    ReleaseSRWLockExclusive(&g_mouseWarpLock);
+}
+
+void mouseRecentreCancelWarp() {
+    AcquireSRWLockExclusive(&g_mouseWarpLock);
+    g_mouseWarpFilter.clear();
+    g_mouseWarpActive.store(false, std::memory_order_release);
+    ReleaseSRWLockExclusive(&g_mouseWarpLock);
+}
+
+void mouseRecentreFilterRead(LONG* x, LONG* y, const char* how) {
+    g_gameMouseReads.fetch_add(1, std::memory_order_relaxed);
+    if (!g_mouseWarpActive.load(std::memory_order_acquire)) return;
+    const long bx = x ? static_cast<long>(*x) : 0;
+    const long by = y ? static_cast<long>(*y) : 0;
+    if (bx == 0 && by == 0) return;
+    long lx = bx, ly = by, tx = 0, ty = 0;
+    long wx = 0, wy = 0;
+    uint64_t age = 0;
+    bool trimmed = false;
+    AcquireSRWLockExclusive(&g_mouseWarpLock);
+    if (g_mouseWarpFilter.active()) {
+        const uint64_t now = GetTickCount64();
+        age = now - g_mouseWarpFilter.atMs;
+        wx = g_mouseWarpFilter.x.warp;
+        wy = g_mouseWarpFilter.y.warp;
+        trimmed = g_mouseWarpFilter.filterDelta(x ? &lx : nullptr, y ? &ly : nullptr, now, &tx, &ty);
+        g_mouseWarpActive.store(g_mouseWarpFilter.active(), std::memory_order_release);
+    } else {
+        g_mouseWarpActive.store(false, std::memory_order_release);
+    }
+    ReleaseSRWLockExclusive(&g_mouseWarpLock);
+    if (trimmed) {
+        if (x) *x = static_cast<LONG>(lx);
+        if (y) *y = static_cast<LONG>(ly);
+        g_mouseSpikesTrimmed.fetch_add(1, std::memory_order_relaxed);
+    }
+    if ((trimmed || std::labs(bx) >= 100 || std::labs(by) >= 100) &&
+        g_mouseSpikeLogs.fetch_add(1, std::memory_order_relaxed) < kMouseSpikeLogCap) {
+        Log::get().note("mouse: recentre %s (%s, +%llu ms, warp %ld,%ld): read %ld,%ld -> %ld,%ld (trimmed %ld,%ld)",
+                        trimmed ? "spike trimmed" : "large delta kept", how, static_cast<unsigned long long>(age),
+                        wx, wy, bx, by, lx, ly, tx, ty);
+    }
+}
+
 template <bool Wide>
 HRESULT filterDeviceState(DiDoor& d, void* self, DWORD cb, LPVOID data) {
     const HRESULT hr = d.origState(self, cb, data);
@@ -787,6 +873,13 @@ HRESULT filterDeviceState(DiDoor& d, void* self, DWORD cb, LPVOID data) {
     if (d.retired || FAILED(hr) || !data) return hr;
     bool other = false;   // a game controller: observed below, never gated; an unknown device is neither
     guardedBudget(g_budgetDi, [&] {
+        if (isGameMouse(self)) {
+            if (cb >= sizeof(DIMOUSESTATE)) {
+                auto* ms = static_cast<DIMOUSESTATE*>(data);
+                mouseRecentreFilterRead(&ms->lX, &ms->lY, "GetDeviceState");
+            }
+            return;
+        }
         const DeviceClass cls = classifyDevice(self);
         const bool pluginBlock = g_pluginBlock.load(std::memory_order_relaxed);
         if (cls == DeviceClass::Controller) {
@@ -869,6 +962,17 @@ HRESULT filterDeviceData(DiDoor& d, void* self, DWORD cbObj, LPDIDEVICEOBJECTDAT
     if (cbObj != sizeof(DIDEVICEOBJECTDATA)) return hr;   // a layout this was not written for
     bool other = false;   // a game controller: observed below, never gated; an unknown device is neither
     guardedBudget(g_budgetDi, [&] {
+        if (isGameMouse(self)) {
+            for (DWORD i = 0; i < *inOut; ++i) {
+                DIDEVICEOBJECTDATA& row = rgdod[i];
+                LONG v = static_cast<LONG>(row.dwData);
+                if (row.dwOfs == DIMOFS_X) mouseRecentreFilterRead(&v, nullptr, "GetDeviceData");
+                else if (row.dwOfs == DIMOFS_Y) mouseRecentreFilterRead(nullptr, &v, "GetDeviceData");
+                else continue;
+                row.dwData = static_cast<DWORD>(v);
+            }
+            return;
+        }
         const DeviceClass cls = classifyDevice(self);
         const bool pluginBlock = g_pluginBlock.load(std::memory_order_relaxed);
         if (cls == DeviceClass::Controller) {
@@ -1050,6 +1154,10 @@ BOOL WINAPI hookPeekMessageA(LPMSG msg, HWND hwnd, UINT lo, UINT hi, UINT remove
         const UINT m = msg->message;
         if (m == WM_INPUT) {
             g_user.peekInputMessages.fetch_add(1, std::memory_order_relaxed);
+            return;
+        }
+        if (m == WM_MOUSEMOVE) {
+            g_user.peekMouseMoveMessages.fetch_add(1, std::memory_order_relaxed);
             return;
         }
         if (!isKeyboardMessage(m)) return;
@@ -1391,11 +1499,13 @@ HRESULT STDMETHODCALLTYPE factoryCreateDevice(void* self, REFGUID guid, void** d
         watchForget(*device);   // whatever this object is, an old controller at its address is not its identity
         keyboardForget(*device);   // and an old keyboard at its address is not its identity either
         mouseForget(*device);
+        gameMouseForget(*device);
         if (isKeyboardGuid(guid)) {
             guardedBudget(g_budgetDi, [&] {
                 captureKeyboard(*device, std::make_index_sequence<kGameDeviceDoors>{});
             });
         } else if (isMouseGuid(guid)) {
+            gameMouseRemember(*device);
             // The mouse is only watched: its cooperative level is logged (desktop_window_cursor.cpp), and nothing about it is changed. VR scope.
             if (runtimeScopeIncludesVr()) guardedBudget(g_budgetDi, [&] { captureMouse(*device); });
         } else {
@@ -1403,8 +1513,10 @@ HRESULT STDMETHODCALLTYPE factoryCreateDevice(void* self, REFGUID guid, void** d
             // so, and no driver is asked.
             guardedBudget(g_budgetDi, [&] {
                 EnumRecord rec;
-                if (enumeratedRecord(guid, &rec) && GET_DIDEVICE_TYPE(rec.devType) == DI8DEVTYPE_KEYBOARD) {
-                    keyboardRemember(*device);
+                if (enumeratedRecord(guid, &rec)) {
+                    const DWORD devType = GET_DIDEVICE_TYPE(rec.devType);
+                    if (devType == DI8DEVTYPE_KEYBOARD) keyboardRemember(*device);
+                    else if (devType == DI8DEVTYPE_MOUSE) gameMouseRemember(*device);
                 }
             });
             // A controller the game enumerated is registered BEFORE the table is looked at:
@@ -2068,21 +2180,38 @@ void inputGateMouseRecentreTick() {
     // A quarter of the shorter side: far enough from the edge that one frame's fastest turn cannot reach it.
     const LONG margin = (w < h ? w : h) / 4;
     const POINT p = info.ptScreenPos;
-    if (p.x >= client.left + margin && p.x < client.right - margin && p.y >= client.top + margin && p.y < client.bottom - margin) return;
-    if (!SetCursorPos(client.left + w / 2, client.top + h / 2)) return;
+    const bool hitX = p.x < client.left + margin || p.x >= client.right - margin;
+    const bool hitY = p.y < client.top + margin || p.y >= client.bottom - margin;
+    if (!hitX && !hitY) return;
+    const LONG targetX = hitX ? (client.left + w / 2) : p.x;
+    const LONG targetY = hitY ? (client.top + h / 2) : p.y;
+    mouseRecentreNoteWarp(targetX - p.x, targetY - p.y);
+    if (!SetCursorPos(targetX, targetY)) {
+        mouseRecentreCancelWarp();
+        return;
+    }
     ++s_recentres;
     ++s_windowCount;
     const uint64_t now = GetTickCount64();
     if (s_recentres == 1) {
-        Log::get().note("mouse: the hidden cursor reached %ld,%ld near the edge of the %ldx%ld window at %ld,%ld; put back at its centre "
-                        "(fix.mouse_recentre; counted every 60 s from here)",
-                        p.x, p.y, w, h, client.left, client.top);
+        Log::get().note("mouse: the hidden cursor reached %ld,%ld near the edge of the %ldx%ld window at %ld,%ld; put back to %ld,%ld "
+                        "(fix.mouse_recentre; dinput reads=%llu, spikes trimmed=%llu, WM_MOUSEMOVE=%u, WM_INPUT=%u; counted every 60 s from here)",
+                        p.x, p.y, w, h, client.left, client.top, targetX, targetY,
+                        static_cast<unsigned long long>(g_gameMouseReads.load(std::memory_order_relaxed)),
+                        static_cast<unsigned long long>(g_mouseSpikesTrimmed.load(std::memory_order_relaxed)),
+                        static_cast<unsigned>(g_user.peekMouseMoveMessages.load(std::memory_order_relaxed)),
+                        static_cast<unsigned>(g_user.peekInputMessages.load(std::memory_order_relaxed)));
         s_windowStart = now;
         s_windowCount = 0;
     } else if (now - s_windowStart >= 60000) {
-        Log::get().note("mouse: the hidden cursor was put back at the window's centre %llu time(s) in the last %llu s (%llu this session)",
+        Log::get().note("mouse: the hidden cursor was put back at the window's centre %llu time(s) in the last %llu s (%llu this session; "
+                        "dinput reads=%llu, spikes trimmed=%llu, WM_MOUSEMOVE=%u, WM_INPUT=%u)",
                         static_cast<unsigned long long>(s_windowCount), static_cast<unsigned long long>((now - s_windowStart) / 1000),
-                        static_cast<unsigned long long>(s_recentres));
+                        static_cast<unsigned long long>(s_recentres),
+                        static_cast<unsigned long long>(g_gameMouseReads.load(std::memory_order_relaxed)),
+                        static_cast<unsigned long long>(g_mouseSpikesTrimmed.load(std::memory_order_relaxed)),
+                        static_cast<unsigned>(g_user.peekMouseMoveMessages.load(std::memory_order_relaxed)),
+                        static_cast<unsigned>(g_user.peekInputMessages.load(std::memory_order_relaxed)));
         s_windowStart = now;
         s_windowCount = 0;
     }
