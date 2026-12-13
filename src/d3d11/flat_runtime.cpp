@@ -6879,6 +6879,7 @@ void flatProducerServe(State& s, ID3D11DeviceContext* context, FlatRuntimeDraw& 
         FlatComputeInternalScope guard;
         flatcpu::Scope engine(flatcpu::kEngineDraw);
         producer = engineVelocityFlatBeginDraw(context, &gameHadTarget6);
+        if (producer) engineVelocityNoteSkinDraw(context, offscreenArgs.startInstance, instances);
     }
     if (flatUiLayerOn()) flatUiLayerNoteSceneDraw(context, count, instances, kind);
     flatOffscreenRecord(s, d, pair, offscreenArgs, auditing, false, offscreenTargetsBefore, offscreenUncertainBefore);
@@ -8016,6 +8017,7 @@ FlatRuntimeDrawScope::FlatRuntimeDrawScope(ID3D11DeviceContext* context, uint32_
         // wrapper's D3D state calls are counted where they are made.
         flatcpu::Scope engine(flatcpu::kEngineDraw);
         producer = engineVelocityFlatBeginDraw(ctx, &gameHadTarget6);
+        if (producer) engineVelocityNoteSkinDraw(ctx, startInstance, instances);
     }
     // The earlier capture preserves original game CBs and shader identities.
     // Motion is sampled only after the producer has attached its actual MRT6,
