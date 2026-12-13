@@ -113,7 +113,7 @@ constexpr int kVisibleRows = 9;
 // At 9 the Visual tab's two HDR white rows (its 10th and 11th) were below the window with nothing saying so. 16 from 2026-12-02 to
 // 2026-12-04, while HDR HUD highlights was the Visual tab's 15th row; 14 again since that row went. 16 since 2026-12-10, when the
 // Visual tab gained the two dust rows.
-constexpr int kFlatVisibleRows = 18;
+constexpr int kFlatVisibleRows = 19;
 // The fade, in and out.
 constexpr uint64_t kFadeMs = 150;
 // (Hold-to-repeat's timings and the tracker live in menu_keys.h now, so
@@ -2208,8 +2208,10 @@ void addFlatPerformanceRows(Page& p) {
 // ed-metalfx: in the table's order (kFlatVisualRows), not edup.ini's, so a row lives beside the one it belongs to whatever section its key
 // is in: the HDR whites ([advanced]) sit under HDR output ([fix]).
 void addFlatVisualRows(Page& p) {
-    // The HDR probe row is a diagnostic: shown only while advanced.hdr_probe_row is on (read here, so at the next F8 open).
-    const bool probeRow = Config::get().getBool("advanced.hdr_probe_row", false);
+    // The HDR probe row is a diagnostic: shown automatically once advanced.hdr_probe is on (kept for the session so it can be toggled back on).
+    static bool s_probeRowShown = false;
+    if (Config::get().getBool("advanced.hdr_probe", false)) s_probeRowShown = true;
+    const bool probeRow = s_probeRowShown;
     for (const FlatPageRow& r : kFlatVisualRows) {
         if (!probeRow && strcmp(r.section, "advanced") == 0 && strcmp(r.key, "hdr_probe") == 0) continue;
         for (int i = 0; i < kRowDefCount; ++i) {
