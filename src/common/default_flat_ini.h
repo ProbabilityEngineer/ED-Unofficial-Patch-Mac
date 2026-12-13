@@ -52,7 +52,7 @@ inline constexpr const char kDefaultFlatIni[] =
     "# interface follows scene white.\r\n"
     "hdr_scene_nits = auto\r\n"
     "hdr_peak_nits = auto\r\n"
-    "hdr_map_nits = 203\r\n"
+    "hdr_map_nits = auto\r\n"
     "hdr_map_peak_nits = auto\r\n"
     "hdr_ui_nits = auto\r\n"
     "hdr_gamma = 2.2\r\n"

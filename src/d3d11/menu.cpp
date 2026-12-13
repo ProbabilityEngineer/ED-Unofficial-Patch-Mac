@@ -1416,18 +1416,6 @@ std::string displayValue(const MenuRowDef& d, const std::string& v) {
             if (strcmp(d.section, "advanced") == 0 &&
                 (strcmp(d.key, "hdr_scene_nits") == 0 || strcmp(d.key, "hdr_map_nits") == 0 || strcmp(d.key, "hdr_ui_nits") == 0 ||
                  strcmp(d.key, "hdr_peak_nits") == 0 || strcmp(d.key, "hdr_map_peak_nits") == 0)) {
-                if (strcmp(d.key, "hdr_map_nits") == 0) {
-                    if (v.empty()) return "203 (std)";
-                    if (_stricmp(v.c_str(), "auto") == 0) {
-                        float w = 0.0f, p = 0.0f;
-                        if (hdrOutputAutoNits(&w, &p)) {
-                            char text[48];
-                            snprintf(text, sizeof text, "Auto (%.0f)", hdrrules::mapAutoWhiteNits(w, p));
-                            return text;
-                        }
-                        return "Auto";
-                    }
-                }
                 if (v.empty() || _stricmp(v.c_str(), "auto") == 0) {
                     for (const ChoiceItem& c : choicesOf(d))
                         if (_stricmp(c.value.c_str(), "auto") == 0) return c.label;
