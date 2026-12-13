@@ -773,15 +773,11 @@ const char* releaseName(int r) { return r == 0 ? "mid grey" : r == 2 ? "scene li
 // advanced.hdr_release = auto (2026-12-02): the peak becomes the display's own (100 x macOS's potential EDR headroom, or DXGI's
 // MaxLuminance without a reading), or advanced.hdr_peak_nits when set as a lower ceiling (clamped to [1.25 x scene, displayPeak]),
 // so DXMT passes the picture through and ED-UP's PQ-space AgX roll-off fits highlights to that peak. Any other choice leaves the nits as they are.
-// In maps (Galaxy/System/Orrery): Auto map white caps at ITU-R BT.2408 reference white (203 nits), and Auto map peak targets
-// 2 x map white (1 stop of flare headroom) capped at the display's own peak.
+// In maps (Galaxy/System/Orrery): Auto map white follows macOS SDR white like hdr_scene_nits (already applied by
+// applyAutoNits), and Auto map peak targets 2 x map white (1 stop of flare headroom) capped at the display's own peak.
 void applyMapWhiteAndPeak(hdrrules::HdrNits* n, const hdrrules::EdrReading& r) {
     if (!g.inMap) return;
     const float dispPeak = hdrrules::edrUsable(r) ? hdrrules::edrPeakNits(r) : g.displayPeak;
-    if (g.autoMap) {
-        const float w = hdrrules::edrUsable(r) ? hdrrules::edrSdrWhiteNits(r) : hdrrules::kMapAutoWhiteCapNits;
-        n->scene = hdrrules::mapAutoWhiteNits(w, dispPeak);
-    }
     if (g.autoMapPeak) {
         float p = 2.0f * n->scene;
         if (dispPeak > 0.0f && p > dispPeak) p = dispPeak;
@@ -870,7 +866,7 @@ bool sceneNitsAuto(const Config& cfg) {
 
 bool mapNitsAuto(const Config& cfg) {
     const std::string v = cfg.getString("advanced.hdr_map_nits", "");
-    return _stricmp(v.c_str(), "auto") == 0;
+    return v.empty() || _stricmp(v.c_str(), "auto") == 0;
 }
 
 // advanced.hdr_peak_nits: a value in nits, or auto (the F8 row's word, 2026-11-24), unset or 0, which all ask the display. 0 means ask; auto is
@@ -1356,7 +1352,7 @@ void refreshSettings(ID3D11DeviceContext* context) {
     const bool uiFollows = uiWhiteFollowsScene(cfg);
     const bool autoUi = false;   // the UI follows scene white instead (uiFollows)
     const float scene = autoScene ? 0.0f : cfg.getFloat("advanced.hdr_scene_nits", 0.0f);
-    const float mapScene = autoMap ? 0.0f : cfg.getFloat("advanced.hdr_map_nits", hdrrules::kMapAutoWhiteCapNits);
+    const float mapScene = autoMap ? 0.0f : cfg.getFloat("advanced.hdr_map_nits", 0.0f);
     const float ui = uiFollows ? 0.0f : cfg.getFloat("advanced.hdr_ui_nits", 0.0f);
     const float peak = configuredPeakNits(cfg);
     const float mapPeak = configuredMapPeakNits(cfg);
@@ -1520,8 +1516,8 @@ void refreshAutoWhite(ID3D11DeviceContext* context) {
     }
 }
 
-// Maps (Galaxy/System/Orrery) use advanced.hdr_map_nits (default 203 nits; explicit auto caps macOS SDR white at 203) so lowering
-// HDR scene white to 203-300 nits does not dim maps, while still letting the user pick a separate map brightness on F8.
+// Maps (Galaxy/System/Orrery) use advanced.hdr_map_nits (default auto = macOS SDR white, matching hdr_scene_nits) so lowering
+// HDR scene white does not dim maps, while still letting the user pick a separate map brightness on F8.
 void refreshMapWhite(ID3D11DeviceContext* context) {
     const uint32_t focus = mapGuiFocus();
     if (focus == g.mapFocus) return;
@@ -2090,7 +2086,7 @@ void hdrOutputStartup() {
     g.uiFollowsScene = uiWhiteFollowsScene(cfg);
     g.autoUi = false;
     g.cfgScene = g.autoScene ? 0.0f : cfg.getFloat("advanced.hdr_scene_nits", 0.0f);
-    g.cfgMap = g.autoMap ? 0.0f : cfg.getFloat("advanced.hdr_map_nits", hdrrules::kMapAutoWhiteCapNits);
+    g.cfgMap = g.autoMap ? 0.0f : cfg.getFloat("advanced.hdr_map_nits", 0.0f);
     g.cfgUi = g.uiFollowsScene ? 0.0f : cfg.getFloat("advanced.hdr_ui_nits", 0.0f);
     g.cfgPeak = configuredPeakNits(cfg);
     g.autoPeak = g.cfgPeak <= 0.0f;

@@ -900,8 +900,26 @@ ID3D11VertexShader* patchedVsFor(ID3D11DeviceContext* ctx, int f, ID3D11VertexSh
         std::vector<BYTE> out;
         std::string why;
         const bool slotPatch = s.inputs.slotFromVsPatch;
-        const bool made = slotPatch ? engineVelocityPatchVs(info->second.bytes.data(), info->second.bytes.size(), s.inputs, out, why)
-                                    : engineVelocityPatchVsSkin(info->second.bytes.data(), info->second.bytes.size(), s.inputs.skinRegister, out, why);
+        const bool skinPatch = s.skin && skinProfileAllows();
+        bool made = false;
+        if (slotPatch) {
+            made = engineVelocityPatchVs(info->second.bytes.data(), info->second.bytes.size(), s.inputs, out, why);
+            if (made && skinPatch) {
+                std::vector<BYTE> skinned;
+                std::string skinWhy;
+                if (engineVelocityPatchVsSkin(out.data(), out.size(), s.inputs.skinRegister, skinned, skinWhy)) {
+                    out = std::move(skinned);
+                } else {
+                    s.skin = false;
+                    s.skinWhy = skinWhy;
+                    s.patchedPs.clear();
+                    Log::get().note("skin join: %s vertex patch failed (%s); falling back to the slot-only vertex shader.",
+                                    kFamilies[f].name, skinWhy.c_str());
+                }
+            }
+        } else {
+            made = engineVelocityPatchVsSkin(info->second.bytes.data(), info->second.bytes.size(), s.inputs.skinRegister, out, why);
+        }
         if (made) {
             Ptr<ID3D11Device> dev;
             ctx->GetDevice(&dev);
@@ -2191,6 +2209,7 @@ void slowPath(ID3D11DeviceContext* ctx, bool rtv0Eye) {
     bool skinDraw = fam.skin && skinProfileAllows();
     if (fam.inputs.slotFromVsPatch || skinDraw) {
         useVs = patchedVsFor(ctx, f, vs);
+        if (!fam.skin) skinDraw = false;
         if (!useVs) {
             if (fam.inputs.slotFromVsPatch) { restore(ctx); return; }
             // The second skin could not be made for this vertex shader (patchedVsFor said so and turned it off for the family):

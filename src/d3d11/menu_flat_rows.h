@@ -100,7 +100,7 @@ inline constexpr FlatPageRow kFlatVisualRows[] = {
     // HDR map peak: no F8 row; advanced.hdr_map_peak_nits = auto derives 2 x map white (capped at display peak) and remains an INI override.
     // HDR gamma: advanced.hdr_gamma, sRGB (matches macOS SDR) or Gamma 2.2 (Elite's shader math); live.
     {"advanced", "hdr_gamma", FlatRowRead::Allowlist},
-    // HDR probe (2026-12-02): advanced.hdr_probe, the centre probe as an on/off switch; live. Shown only while advanced.hdr_probe_row is on
+    // HDR probe (2026-12-02): advanced.hdr_probe, the centre probe as an on/off switch; live. Shown automatically once advanced.hdr_probe is on
     // (menu.cpp addFlatVisualRows, read as F8 opens: the flat pages are rebuilt at every open). Not dimmed: the probe reads the SDR picture too.
     {"advanced", "hdr_probe", FlatRowRead::Allowlist},
     // HDR HUD highlights: a row 2026-12-02 to 2026-12-04; advanced.hdr_hud_peak is 1.0 by default and an ini override now.

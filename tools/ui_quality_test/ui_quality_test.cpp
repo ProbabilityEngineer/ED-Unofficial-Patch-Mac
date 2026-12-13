@@ -1466,23 +1466,26 @@ void testFlatLayerRules() {
     // pair of a hologram taken and the rest left) are not named, so they are never asked and stay in the scene. Before 2026-11-20 no hologram was taken.
     {
         static const uint64_t kSphereVs = 0x8F0406C30FE7F2DCull, kSpherePsA = 0xF98A4172A82672DDull, kSpherePsB = 0xE6E29EE4A860F7BEull;
-        check(flatUiLayerTakesFamily(UiLayerFamily::kHoloGeneric), "flat layer: the hologram family is asked for (flatUiFamilyOf names it for the target sphere alone)");
+        check(flatUiLayerTakesFamily(UiLayerFamily::kHoloGeneric), "flat layer: the hologram family is asked for");
         check(flatUiFamilyOf(kSphereVs, kSpherePsA) == UiLayerFamily::kHoloGeneric && flatUiFamilyOf(kSphereVs, kSpherePsB) == UiLayerFamily::kHoloGeneric &&
                   flatUiLayerTakesFamily(flatUiFamilyOf(kSphereVs, kSpherePsA)) && flatUiLayerTakesFamily(flatUiFamilyOf(kSphereVs, kSpherePsB)),
               "flat layer: both target-sphere pairs (EA02FAC2, E95634B0 with VS 5559BD94) are named and taken");
         check(flatUiFamilyOf(kSphereVs, 0x72B92CF7CB0182D0ull) == UiLayerFamily::kNone && flatUiFamilyOf(kSphereVs, 0x1ull) == UiLayerFamily::kNone,
               "flat layer: the sphere VS with the frosted base or any other pixel shader is not named (the remap's two exact programs only)");
-        static const uint64_t kHoloVs[] = {0x65A104DD004F56B8ull, 0x2A6B42C61152A2B2ull, 0x8D82BA2B60F10B95ull, 0x9611A454527F7FEBull};
-        static const uint64_t kHoloPs[] = {0x912477AEF6958379ull, 0x76BF170A625F18E3ull, 0x9FDA9FAB05B654BDull, 0x5270C41523EAF95Aull};
-        bool anyTaken = false, anyNamed = false;
-        for (int i = 0; i < 4; ++i) {
-            anyTaken = anyTaken || flatUiLayerTakesFamily(flatUiFamilyOf(kHoloVs[i], kHoloPs[i]));
-            anyNamed = anyNamed || flatUiFamilyOf(kHoloVs[i], kHoloPs[i]) != UiLayerFamily::kNone;
+        check(flatUiFamilyOf(0x65A104DD004F56B8ull, 0x912477AEF6958379ull) == UiLayerFamily::kNone &&
+                  !flatUiLayerTakesFamily(flatUiFamilyOf(0x65A104DD004F56B8ull, 0x912477AEF6958379ull)),
+              "flat layer: the star glare pair (kHoloContactE / 912477AE) is not named, so it stays in the scene");
+        static const uint64_t kRadarVs[] = {0x2A6B42C61152A2B2ull, 0x8D82BA2B60F10B95ull, 0x9611A454527F7FEBull};
+        static const uint64_t kRadarPs[] = {0x76BF170A625F18E3ull, 0x9FDA9FAB05B654BDull, 0x5270C41523EAF95Aull};
+        bool allTaken = true;
+        for (int i = 0; i < 3; ++i) {
+            allTaken = allTaken && flatUiFamilyOf(kRadarVs[i], kRadarPs[i]) == UiLayerFamily::kHoloGeneric &&
+                       flatUiLayerTakesFamily(flatUiFamilyOf(kRadarVs[i], kRadarPs[i]));
         }
-        check(!anyTaken && !anyNamed, "flat layer: none of the census's radar pairs (94D5 and the others, no camera rows) is named by flat, so none reaches the take");
-        // The shared rule still names the radar's vertex shaders kHoloGeneric (VR takes them): the narrowing is flat's alone.
-        check(uiLayerFamilyFor([&] { UiFamilyFacts f; f.vs = kHoloVs[1]; f.ps = kHoloPs[1]; f.targetKind = 1; return f; }()) == UiLayerFamily::kHoloGeneric,
-              "the shared family rule still names a radar vertex shader kHoloGeneric (VR's take is unchanged)");
+        check(allTaken, "flat layer: the non-glare radar pairs are named kHoloGeneric and taken");
+        // The shared rule still names the radar's vertex shaders kHoloGeneric (VR takes them).
+        check(uiLayerFamilyFor([&] { UiFamilyFacts f; f.vs = kRadarVs[0]; f.ps = kRadarPs[0]; f.targetKind = 1; return f; }()) == UiLayerFamily::kHoloGeneric,
+              "the shared family rule names a radar vertex shader kHoloGeneric");
     }
     check(!flatUiLayerTakesFamily(UiLayerFamily::kScreen) && !flatUiLayerTakesFamily(UiLayerFamily::kPanel) &&
               !flatUiLayerTakesFamily(UiLayerFamily::kGuiDirect) && !flatUiLayerTakesFamily(UiLayerFamily::kNone) &&

@@ -226,12 +226,14 @@ inline Plan analyse(const std::vector<uint32_t>& t) {
     }
     if (d != 0) throw std::runtime_error("unbalanced control flow");
 
-    // The two pose loads: t33 at v0.x, immediate byte offsets 0 and 16.
+    // The two pose loads: t33 at v0.x, immediate byte offsets 0 and 16 (or 12, which loads bytes 12..27, still within the 32-byte pose record,
+    // with pos.xyz in .yzw as in vs_F5096E66B0E96BB4). A shader may reload t33 after the anchor for later shading outputs; we take the first
+    // offset-0 and first offset-12/16 loads here and verify below that the cloned range [0..anchor] contains only those two t33 loads.
     const auto isV0x = [&](const Instr& in, size_t k) {
         return in.operandLen[k] == 2 && t[in.operand[k]] == 0x0010100Au && t[in.operand[k] + 1] == 0;
     };
     size_t baseLoad = ~size_t(0), posLoad = ~size_t(0);
-    unsigned baseLoads = 0, posLoads = 0, paletteLoads = 0;
+    unsigned paletteLoads = 0;
     for (size_t i = 0; i < body.size(); ++i) {
         const Instr& in = body[i];
         if (in.opcode != kLdStructured) continue;
@@ -242,11 +244,11 @@ inline Plan analyse(const std::vector<uint32_t>& t) {
         if (slot != 33) continue;
         const size_t off = in.operand[2];
         if (typeOf(t[off]) == kTypeImm32 && in.operandLen[2] == 2 && isV0x(in, 1)) {
-            if (t[off + 1] == 0) { ++baseLoads; baseLoad = i; }
-            if (t[off + 1] == 16) { ++posLoads; posLoad = i; }
+            if (t[off + 1] == 0 && baseLoad == ~size_t(0)) baseLoad = i;
+            if ((t[off + 1] == 16 || t[off + 1] == 12) && posLoad == ~size_t(0)) posLoad = i;
         }
     }
-    if (baseLoads != 1 || posLoads != 1) throw std::runtime_error("pose loads are not exactly one at offset 0 and one at 16");
+    if (baseLoad == ~size_t(0) || posLoad == ~size_t(0)) throw std::runtime_error("pose loads are not at offset 0 and offset 12 or 16");
     if (!paletteLoads) throw std::runtime_error("no t38 loads");
     plan.skinPaletteSeen = true;
 
@@ -291,37 +293,60 @@ inline Plan analyse(const std::vector<uint32_t>& t) {
         anchor = i;
         break;
     }
-    // The eyes' forward pass (vs 33A5, 2026-11-05): the pose chain ends in r1, as D99A's does, but after the displacement block one top-level
-    // `add r3.xyz, r1.xyzx, r2.xzwx` puts the result in the register the matrix multiplies read. So nothing writes that register before the branch.
-    // Follow that one add back to its first source, a plain temporary, and look for the anchor there. Only a shader the search above refused gets here.
+    // The eyes' forward pass (vs 33A5, 2026-11-05) and secondary hair/suit passes (vs_6B38CC31B29EB074, vs_F5096E66B0E96BB4, 2026-12-13):
+    // the pose chain ends in a register before the displacement block, and after the block one top-level `add` combines it with the displacement
+    // into the register the matrix multiplies read. Because `add` is commutative, check both source operands (plain temporaries) against the
+    // pre-branch adds. Only a shader the search above refused gets here.
     if (anchor == ~size_t(0)) {
         for (size_t i = consumer[0]; i-- > limit;) {
             const Instr& in = body[i];
             if (depth[i] != 0 || in.opcode != kAdd || in.operand.size() != 3) continue;
-            const size_t dst = in.operand[0], src = in.operand[1];
+            const size_t dst = in.operand[0];
             if (typeOf(t[dst]) != kTypeTemp || ((t[dst] >> 2) & 3u) != 0 || t[indexWordAt(t, dst)] != reg || ((t[dst] >> 4) & 15u) != wantMask) continue;
-            if (typeOf(t[src]) != kTypeTemp || ((t[src] >> 2) & 3u) != 1 || (t[src] >> 31) != 0) break;
-            const uint32_t sw = (t[src] >> 4) & 255u;
-            const uint32_t from = t[indexWordAt(t, src)];
-            const uint32_t comp[3] = {(sw >> (2 * plan.comp[0])) & 3u, (sw >> (2 * plan.comp[1])) & 3u, (sw >> (2 * plan.comp[2])) & 3u};
-            const uint32_t fromMask = (1u << comp[0]) | (1u << comp[1]) | (1u << comp[2]);
-            for (size_t k = limit; k-- > posLoad + 1;) {
-                const Instr& a = body[k];
-                if (depth[k] != 0 || a.opcode != kAdd || a.operand.size() != 3) continue;
-                const size_t d = a.operand[0];
-                if (typeOf(t[d]) != kTypeTemp || ((t[d] >> 2) & 3u) != 0 || t[indexWordAt(t, d)] != from || ((t[d] >> 4) & 15u) != fromMask) continue;
-                anchor = k;
-                break;
-            }
-            if (anchor != ~size_t(0)) {
-                plan.posReg = from;
-                for (int c = 0; c < 3; ++c) plan.comp[c] = comp[c];
+            for (size_t opIdx = 1; opIdx <= 2 && anchor == ~size_t(0); ++opIdx) {
+                const size_t src = in.operand[opIdx];
+                if (typeOf(t[src]) != kTypeTemp || ((t[src] >> 2) & 3u) != 1 || (t[src] >> 31) != 0) continue;
+                const uint32_t sw = (t[src] >> 4) & 255u;
+                const uint32_t from = t[indexWordAt(t, src)];
+                const uint32_t comp[3] = {(sw >> (2 * plan.comp[0])) & 3u, (sw >> (2 * plan.comp[1])) & 3u, (sw >> (2 * plan.comp[2])) & 3u};
+                const uint32_t fromMask = (1u << comp[0]) | (1u << comp[1]) | (1u << comp[2]);
+                for (size_t k = limit; k-- > posLoad + 1;) {
+                    const Instr& a = body[k];
+                    if (depth[k] != 0 || a.opcode != kAdd || a.operand.size() != 3) continue;
+                    const size_t d = a.operand[0];
+                    if (typeOf(t[d]) != kTypeTemp || ((t[d] >> 2) & 3u) != 0 || t[indexWordAt(t, d)] != from || ((t[d] >> 4) & 15u) != fromMask) continue;
+                    anchor = k;
+                    break;
+                }
+                if (anchor != ~size_t(0)) {
+                    plan.posReg = from;
+                    for (int c = 0; c < 3; ++c) plan.comp[c] = comp[c];
+                }
             }
             break;
         }
     }
     if (anchor == ~size_t(0)) throw std::runtime_error("anchor not found");
     if (baseLoad >= anchor) throw std::runtime_error("the base load follows the anchor");
+    // Verify the cloned range [0..anchor] contains exactly one offset-0 and one offset-12/16 pose load at v0.x
+    // (non-pose t33 loads with register offsets, as in vs_B959 and vs_9431, stay on t33 and are not redirected),
+    // and at least one t38 palette load.
+    unsigned clonedBaseLoads = 0, clonedPosLoads = 0, clonedPaletteLoads = 0;
+    for (size_t i = 0; i <= anchor; ++i) {
+        const Instr& in = body[i];
+        if (in.opcode != kLdStructured) continue;
+        const uint32_t slot = t[indexWordAt(t, in.operand[3])];
+        if (slot == 38) ++clonedPaletteLoads;
+        if (slot != 33) continue;
+        const size_t off = in.operand[2];
+        if (typeOf(t[off]) == kTypeImm32 && in.operandLen[2] == 2 && isV0x(in, 1)) {
+            if (t[off + 1] == 0) ++clonedBaseLoads;
+            if (t[off + 1] == 16 || t[off + 1] == 12) ++clonedPosLoads;
+        }
+    }
+    if (clonedBaseLoads != 1 || clonedPosLoads != 1)
+        throw std::runtime_error("pose loads in the cloned range are not exactly one at offset 0 and one at 12 or 16");
+    if (!clonedPaletteLoads) throw std::runtime_error("no t38 loads in the cloned range");
     plan.baseLoadAt = body[baseLoad].at;
     plan.posLoadAt = body[posLoad].at;
     plan.anchorEnd = body[anchor].at + body[anchor].length;

@@ -17,6 +17,7 @@
 #include <vector>
 
 #include "../common/config.h"
+#include "../common/default_flat_ini.h"
 #include "../common/fps_overlay_mode.h"
 #include "../common/runtime_profile.h"
 #include "../common/frame_flag.h"
@@ -112,7 +113,7 @@ constexpr int kVisibleRows = 9;
 // At 9 the Visual tab's two HDR white rows (its 10th and 11th) were below the window with nothing saying so. 16 from 2026-12-02 to
 // 2026-12-04, while HDR HUD highlights was the Visual tab's 15th row; 14 again since that row went. 16 since 2026-12-10, when the
 // Visual tab gained the two dust rows.
-constexpr int kFlatVisibleRows = 18;
+constexpr int kFlatVisibleRows = 19;
 // The fade, in and out.
 constexpr uint64_t kFadeMs = 150;
 // (Hold-to-repeat's timings and the tracker live in menu_keys.h now, so
@@ -1415,18 +1416,6 @@ std::string displayValue(const MenuRowDef& d, const std::string& v) {
             if (strcmp(d.section, "advanced") == 0 &&
                 (strcmp(d.key, "hdr_scene_nits") == 0 || strcmp(d.key, "hdr_map_nits") == 0 || strcmp(d.key, "hdr_ui_nits") == 0 ||
                  strcmp(d.key, "hdr_peak_nits") == 0 || strcmp(d.key, "hdr_map_peak_nits") == 0)) {
-                if (strcmp(d.key, "hdr_map_nits") == 0) {
-                    if (v.empty()) return "203 (std)";
-                    if (_stricmp(v.c_str(), "auto") == 0) {
-                        float w = 0.0f, p = 0.0f;
-                        if (hdrOutputAutoNits(&w, &p)) {
-                            char text[48];
-                            snprintf(text, sizeof text, "Auto (%.0f)", hdrrules::mapAutoWhiteNits(w, p));
-                            return text;
-                        }
-                        return "Auto";
-                    }
-                }
                 if (v.empty() || _stricmp(v.c_str(), "auto") == 0) {
                     for (const ChoiceItem& c : choicesOf(d))
                         if (_stricmp(c.value.c_str(), "auto") == 0) return c.label;
@@ -1791,14 +1780,22 @@ bool menuIniWritePairs(const std::vector<std::pair<std::string, std::string>>& p
     const size_t leafAt = path.find_last_of(L"\\/");
     const std::wstring leaf = leafAt == std::wstring::npos ? path : path.substr(leafAt + 1);
     std::string source;
+    bool existed = true;
     // Re-read before every write, the settings window's 2026-08-28 lesson:
     // the file on disk is the source, never a copy cached when the panel
-    // opened.
+    // opened. If the file was removed while the game ran (or could not be
+    // seeded at startup), start from the built-in default template so F8 can
+    // still save changes.
     if (!readWhole(path, &source) || source.empty()) {
-        *err = fileName + " could not be read";
-        return false;
+        if (GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES) {
+            source = edvr::kDefaultFlatIni;
+            existed = false;
+        } else {
+            *err = fileName + " could not be read";
+            return false;
+        }
     }
-    if (!g_backedUp) {
+    if (existed && !g_backedUp) {
         g_backedUp = true;   // tried once; a failure must not block editing
         const std::wstring root = executableDirectory() + L"\\edup_backup";
         if (!dirExistsW(root)) CreateDirectoryW(root.c_str(), nullptr);
@@ -2199,8 +2196,10 @@ void addFlatPerformanceRows(Page& p) {
 // ed-metalfx: in the table's order (kFlatVisualRows), not edup.ini's, so a row lives beside the one it belongs to whatever section its key
 // is in: the HDR whites ([advanced]) sit under HDR output ([fix]).
 void addFlatVisualRows(Page& p) {
-    // The HDR probe row is a diagnostic: shown only while advanced.hdr_probe_row is on (read here, so at the next F8 open).
-    const bool probeRow = Config::get().getBool("advanced.hdr_probe_row", false);
+    // The HDR probe row is a diagnostic: shown automatically once advanced.hdr_probe is on (kept for the session so it can be toggled back on).
+    static bool s_probeRowShown = false;
+    if (Config::get().getBool("advanced.hdr_probe", false)) s_probeRowShown = true;
+    const bool probeRow = s_probeRowShown;
     for (const FlatPageRow& r : kFlatVisualRows) {
         if (!probeRow && strcmp(r.section, "advanced") == 0 && strcmp(r.key, "hdr_probe") == 0) continue;
         for (int i = 0; i < kRowDefCount; ++i) {

@@ -512,7 +512,7 @@ void panelTable(const std::string& root, const std::string& gen) {
               !flatVisualHasRow("advanced", "hdr_hud_peak") &&
               flatProfileReadsKey("advanced.hdr_hud_peak") &&
               flatProfileReadsKey("advanced.hdr_scene_nits") && flatProfileReadsKey("advanced.hdr_release") && flatProfileReadsKey("advanced.hdr_calibration") &&
-              flatProfileReadsKey("advanced.hdr_probe") && flatProfileReadsKey("advanced.hdr_probe_row") &&
+              flatProfileReadsKey("advanced.hdr_probe") &&
               flatVisualHasRow("visual", "star_glow") && flatVisualHasRow("visual", "cockpit_glass") && flatVisualHasRow("visual", "cockpit_glass_dirt") &&
               !flatVisualHasRow("fix", "particle_billboard") && !flatVisualHasRow("fix", "temporal_aa") && !flatProfileReadsKey("fix.particle_billboard") &&
               flatProfileReadsKey("visual.cockpit_glass_dirt") && flatVisualHasRow("visual", "cockpit_glass_lights") && flatProfileReadsKey("visual.cockpit_glass_lights"),
