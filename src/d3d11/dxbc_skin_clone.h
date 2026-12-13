@@ -328,9 +328,10 @@ inline Plan analyse(const std::vector<uint32_t>& t) {
     }
     if (anchor == ~size_t(0)) throw std::runtime_error("anchor not found");
     if (baseLoad >= anchor) throw std::runtime_error("the base load follows the anchor");
-    // Verify the cloned range [0..anchor] contains exactly the two pose loads (offset 0 and 12/16) and no other t33 reads,
+    // Verify the cloned range [0..anchor] contains exactly one offset-0 and one offset-12/16 pose load at v0.x
+    // (non-pose t33 loads with register offsets, as in vs_B959 and vs_9431, stay on t33 and are not redirected),
     // and at least one t38 palette load.
-    unsigned clonedBaseLoads = 0, clonedPosLoads = 0, clonedOtherT33 = 0, clonedPaletteLoads = 0;
+    unsigned clonedBaseLoads = 0, clonedPosLoads = 0, clonedPaletteLoads = 0;
     for (size_t i = 0; i <= anchor; ++i) {
         const Instr& in = body[i];
         if (in.opcode != kLdStructured) continue;
@@ -338,11 +339,12 @@ inline Plan analyse(const std::vector<uint32_t>& t) {
         if (slot == 38) ++clonedPaletteLoads;
         if (slot != 33) continue;
         const size_t off = in.operand[2];
-        if (typeOf(t[off]) == kTypeImm32 && in.operandLen[2] == 2 && isV0x(in, 1) && t[off + 1] == 0) ++clonedBaseLoads;
-        else if (typeOf(t[off]) == kTypeImm32 && in.operandLen[2] == 2 && isV0x(in, 1) && (t[off + 1] == 16 || t[off + 1] == 12)) ++clonedPosLoads;
-        else ++clonedOtherT33;
+        if (typeOf(t[off]) == kTypeImm32 && in.operandLen[2] == 2 && isV0x(in, 1)) {
+            if (t[off + 1] == 0) ++clonedBaseLoads;
+            if (t[off + 1] == 16 || t[off + 1] == 12) ++clonedPosLoads;
+        }
     }
-    if (clonedBaseLoads != 1 || clonedPosLoads != 1 || clonedOtherT33 != 0)
+    if (clonedBaseLoads != 1 || clonedPosLoads != 1)
         throw std::runtime_error("pose loads in the cloned range are not exactly one at offset 0 and one at 12 or 16");
     if (!clonedPaletteLoads) throw std::runtime_error("no t38 loads in the cloned range");
     plan.baseLoadAt = body[baseLoad].at;
