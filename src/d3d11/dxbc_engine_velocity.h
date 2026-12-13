@@ -449,9 +449,10 @@ inline bool engineVelocityDeriveInputs(const void* data, size_t bytes, EngineVel
             output.slotFromVsPatch = true;
         }
         // F2: a shader with the game's skinning chain can also export the previous-frame difference.
-        if (!output.slotFromVsPatch && maxOutput + 1 < 32) {
+        const uint32_t nextSkinReg = output.slotFromVsPatch ? (output.identityRegister + 1) : (maxOutput + 1);
+        if (nextSkinReg < 32) {
             std::string skinWhy;
-            if (engineVelocitySkinCapable(data, bytes, skinWhy)) output.skinRegister = maxOutput + 1;
+            if (engineVelocitySkinCapable(data, bytes, skinWhy)) output.skinRegister = nextSkinReg;
         }
         return true;
     } catch (const std::exception& e) {

@@ -119,6 +119,12 @@ constexpr Family kFamilies[] = {
     // SV_Position last, nothing after it) and the same discard (t11's alpha against max(v2.w, cb2[4].x)), read from its dump: its flatPs,
     // a skin pair, as the hair's ED91. Motion-only (flatSource false), as the hair and the suit: never a scene source.
     {0xDB14AF2F2F33D220ull, "vs_DB14AF2F2F33D220", {0x98B178C1002F5CBCull, 0, 0, 0}, false, 0x04E1EB5F97868490ull, true, true, 0, false},
+    // 2026-12-13, on-foot engineer secondary hair pass (vs 6B38 / ps D8C2) and secondary suit/belt pass (vs F509 / ps 5A87):
+    // both draw the skinned mesh into the HDR scene with depth write on and alpha-test discard. Unkeyed, they wrote depth without
+    // exporting E to target 7, causing temporal shimmer on hair and belt details. Keyed in flat only with fix.character_motion
+    // (vrOnly, skinned) and motion-only (flatSource false).
+    {0x6B38CC31B29EB074ull, "vs_6B38CC31B29EB074", {0xD8C206D4FCE5546Dull, 0, 0, 0}, false, 0, true, true, 0, false},
+    {0xF5096E66B0E96BB4ull, "vs_F5096E66B0E96BB4", {0x5A87AD6A0E752E0Aull, 0, 0, 0}, false, 0, true, true, 0, false},
 };
 constexpr int kFamilyCount = static_cast<int>(sizeof(kFamilies) / sizeof(kFamilies[0]));
 // F2: the measured skinned pairs (the NPC's shading pairs, 2026-10-08 F10/F11, and the ones below): the pixel shader exports the vertex shader's E to
@@ -143,6 +149,9 @@ constexpr SkinPair kSkinPairs[] = {
     {0xDB14AF2F2F33D220ull, 0x98B178C1002F5CBCull},
     // 2026-12-05: the eyes' flat pixel shader (the family's flatPs). Checked by skin_clone_test --corpus (K9).
     {0xDB14AF2F2F33D220ull, 0x04E1EB5F97868490ull},
+    // 2026-12-13: secondary on-foot hair and suit/belt skinned passes.
+    {0x6B38CC31B29EB074ull, 0xD8C206D4FCE5546Dull},
+    {0xF5096E66B0E96BB4ull, 0x5A87AD6A0E752E0Aull},
 };
 constexpr bool skinPair(uint64_t vs, uint64_t ps) noexcept {
     for (const SkinPair& p : kSkinPairs)
