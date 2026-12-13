@@ -43,6 +43,9 @@ constexpr uint64_t kPollMs = 500;
 // the poll interval now, so it cannot drift again.
 constexpr uint32_t kReglobPolls = 8;
 constexpr uint64_t kReglobMs = kReglobPolls * kPollMs;   // 4 s
+// Safety fallback: force a full directory walk at least once a minute even if
+// the filesystem's directory mtime did not advance.
+constexpr uint64_t kReglobForceMs = 60000;               // 60 s
 
 // Status.json's own clock when a consumer asked for low latency (the FSS
 // mode latch -- a screen that engages a second late is a screen the player
@@ -287,6 +290,8 @@ struct Session {
     uint64_t     statusMs = 0;   // Status.json's own clock
     uint64_t     pollMs = 0;     // last poll
     uint64_t     reglobMs = 0;   // last directory re-glob
+    uint64_t     reglobForceMs = 0;  // last full walk regardless of dir mtime
+    uint64_t     reglobDirWrite = 0; // directory ftLastWriteTime at last walk
     uint32_t     faults = 0;
     bool         faultsNoted = false;
     std::wstring file;           // the journal currently tailed
@@ -791,9 +796,17 @@ bool pass(Session& s, char* buf) {
     // Find or refresh the file being tailed.
     if (s.handle == INVALID_HANDLE_VALUE || dueMs(s.reglobMs, cadence(kReglobMs))) {
         s.reglobMs = stampMs();
+        WIN32_FILE_ATTRIBUTE_DATA dirAttr{};
+        const uint64_t dirWrite =
+            GetFileAttributesExW(s.dir.c_str(), GetFileExInfoStandard, &dirAttr)
+                ? asU64(dirAttr.ftLastWriteTime)
+                : 0;
+        const bool skipWalk = s.handle != INVALID_HANDLE_VALUE &&
+                              dirWrite != 0 && dirWrite == s.reglobDirWrite &&
+                              !dueMs(s.reglobForceMs, cadence(kReglobForceMs));
         bool ours = false;
         std::wstring newest;
-        {
+        if (!skipWalk) {
             // The walk and the pick only, not the file open below: that runs
             // when the journal CHANGES, which is once in a while, not on the
             // four-second beat this is timing.
@@ -801,6 +814,8 @@ bool pass(Session& s, char* buf) {
             size_t enumerated = 0;
             newest = newestJournal(s, ours, enumerated);
             timing.setContext(enumerated);
+            s.reglobDirWrite = dirWrite;
+            s.reglobForceMs = s.reglobMs;
         }
         if (!newest.empty() && newest != s.file) {
             closeFile(s);

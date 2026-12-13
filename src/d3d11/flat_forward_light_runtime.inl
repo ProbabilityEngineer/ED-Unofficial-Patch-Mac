@@ -54,7 +54,7 @@ void forwardReset(State& s,uint64_t frame=0,bool captureLifecycle=true) {
     if(captureLifecycle)forwardPhaseLifecycle(s);
     geometryCertClear();
     auto& f=s.forwardLight;forwardRevoke(s,0,forward_light::Reason::Ownership);f.ledger.reset(frame);
-    f.dsvDescription.clear();f.depthDescription.clear();f.blendDescription.clear();f.omCb1Cache.clear();
+    f.dsvDescription.clear();f.depthDescription.clear();f.blendDescription.clear();f.omDepthCache.clear();f.omCb1Cache.clear();
     f.writesKey={};f.depthKey={};f.writeCount=0;f.depthView.Reset();f.depthState.Reset();
     for(auto& observed:f.phaseObservedDonor)observed={};
     for(auto& a:f.authority)a={};for(auto& h:f.authorityHdr)h.Reset();
@@ -115,12 +115,32 @@ bool forwardSrv(State& s,unsigned slot,bool raw,forward_light::Surface& out,
 }
 bool forwardDsvActual(State& s,const FlatContractObservation& k,forward_light::Surface& out,
                       Ptr<ID3D11DepthStencilView>& dsv,Ptr<ID3D11Resource>& resource,bool& writes) {
-    // The bindings come from forwardOmDepth: asked once per output-merger binding, not per draw. The one-entry
-    // caches retain COM identities only for descriptions that cannot change while a view/state is alive; a
-    // different binding immediately takes the miss path.
+    // Reuse the depth binding and depth-stencil proof while omDepthEpoch is unchanged
+    // (bumped on every DSV or depth-stencil state set and on revoke). When it misses,
+    // forwardOmDepth queries the context and the immutable description caches avoid
+    // repeating GetResource/GetDesc on live COM objects.
+    const uint64_t omDepthEpoch=flatOmDepthEpochLoad();
+    auto& omDsv=s.forwardLight.omDepthCache;
+    if(omDsv.valid&&omDsv.epoch==omDepthEpoch&&!flatIssueEpochFrozen()&&
+       !foreignWork.load(std::memory_order_acquire)&&!s.prefix.uncertain) {
+        if(!omDsv.dsv){writes=false;return false;}
+        dsv=omDsv.dsv;resource=omDsv.resource;out=omDsv.proof.surface;
+        const forward_light::DsvRequirement expected{reinterpret_cast<uintptr_t>(k.depth),k.depthWidth,k.depthHeight,
+            D3D11_DSV_DIMENSION_TEXTURE2D,DXGI_FORMAT_R32G8X24_TYPELESS,DXGI_FORMAT_D32_FLOAT_S8X24_UINT};
+        return forward_light::dsvObservationMatches(omDsv.proof,expected,writes);
+    }
+    omDsv.clear();
     flatcpu::CopyCounter counts;
     Ptr<ID3D11DepthStencilState> state;
     forwardOmDepth(s,dsv,state,counts);
+    if(!dsv) {
+        if(!flatIssueEpochFrozen()&&!foreignWork.load(std::memory_order_acquire)&&
+           !s.prefix.uncertain&&flatOmDepthEpochLoad()==omDepthEpoch) {
+            omDsv.valid=true;omDsv.epoch=omDepthEpoch;
+        }
+        writes=false;
+        return false;
+    }
     return forward_light::observeCurrentDsv(dsv,[](auto&) {},[&](const auto&) {
     auto& cache=s.forwardLight.dsvDescription;
     ForwardDsvDescription fresh{};
@@ -150,6 +170,10 @@ bool forwardDsvActual(State& s,const FlatContractObservation& k,forward_light::S
     const forward_light::DsvObservationProof actualProof{out,reinterpret_cast<uintptr_t>(resource.Get()),
         static_cast<uint32_t>(v.ViewDimension),format,static_cast<uint32_t>(v.Format),
         z.DepthEnable!=FALSE,z.DepthWriteMask==D3D11_DEPTH_WRITE_MASK_ALL,(v.Flags&D3D11_DSV_READ_ONLY_DEPTH)!=0};
+    if(!flatIssueEpochFrozen()&&!foreignWork.load(std::memory_order_acquire)&&
+       !s.prefix.uncertain&&flatOmDepthEpochLoad()==omDepthEpoch) {
+        omDsv.valid=true;omDsv.epoch=omDepthEpoch;omDsv.dsv=dsv;omDsv.resource=resource;omDsv.proof=actualProof;
+    }
     const forward_light::DsvRequirement expected{reinterpret_cast<uintptr_t>(k.depth),k.depthWidth,k.depthHeight,
         D3D11_DSV_DIMENSION_TEXTURE2D,DXGI_FORMAT_R32G8X24_TYPELESS,DXGI_FORMAT_D32_FLOAT_S8X24_UINT};
     return forward_light::dsvObservationMatches(actualProof,expected,writes);
