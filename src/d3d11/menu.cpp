@@ -17,6 +17,7 @@
 #include <vector>
 
 #include "../common/config.h"
+#include "../common/default_flat_ini.h"
 #include "../common/fps_overlay_mode.h"
 #include "../common/runtime_profile.h"
 #include "../common/frame_flag.h"
@@ -1791,14 +1792,22 @@ bool menuIniWritePairs(const std::vector<std::pair<std::string, std::string>>& p
     const size_t leafAt = path.find_last_of(L"\\/");
     const std::wstring leaf = leafAt == std::wstring::npos ? path : path.substr(leafAt + 1);
     std::string source;
+    bool existed = true;
     // Re-read before every write, the settings window's 2026-08-28 lesson:
     // the file on disk is the source, never a copy cached when the panel
-    // opened.
+    // opened. If the file was removed while the game ran (or could not be
+    // seeded at startup), start from the built-in default template so F8 can
+    // still save changes.
     if (!readWhole(path, &source) || source.empty()) {
-        *err = fileName + " could not be read";
-        return false;
+        if (GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES) {
+            source = edvr::kDefaultFlatIni;
+            existed = false;
+        } else {
+            *err = fileName + " could not be read";
+            return false;
+        }
     }
-    if (!g_backedUp) {
+    if (existed && !g_backedUp) {
         g_backedUp = true;   // tried once; a failure must not block editing
         const std::wstring root = executableDirectory() + L"\\edup_backup";
         if (!dirExistsW(root)) CreateDirectoryW(root.c_str(), nullptr);

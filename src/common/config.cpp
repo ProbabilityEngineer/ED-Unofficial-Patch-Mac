@@ -1,4 +1,5 @@
 #include "config.h"
+#include "default_flat_ini.h"
 
 #include <windows.h>
 
@@ -234,6 +235,38 @@ void Config::init(const std::wstring& moduleDir) {
     }
     // Not created here. Log::open() makes it when it actually opens a file, so
     // logging turned off leaves no empty directory behind.
+}
+
+SeedIniResult Config::ensureDefaultIni(DWORD* outError) {
+    if (outError) *outError = 0;
+    const std::wstring target = path();
+    if (target.empty()) return SeedIniResult::Failed;
+    if (GetFileAttributesW(target.c_str()) != INVALID_FILE_ATTRIBUTES) {
+        return SeedIniResult::AlreadyExists;
+    }
+    HANDLE h = CreateFileW(target.c_str(), GENERIC_WRITE, FILE_SHARE_READ, nullptr, CREATE_NEW,
+                           FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (h == INVALID_HANDLE_VALUE) {
+        const DWORD err = GetLastError();
+        if (err == ERROR_FILE_EXISTS) {
+            parse(true);
+            return SeedIniResult::AlreadyExists;
+        }
+        if (outError) *outError = err;
+        return SeedIniResult::Failed;
+    }
+    const DWORD len = static_cast<DWORD>(sizeof(kDefaultFlatIni) - 1);
+    DWORD written = 0;
+    const BOOL ok = WriteFile(h, kDefaultFlatIni, len, &written, nullptr);
+    const DWORD writeErr = ok ? 0 : GetLastError();
+    CloseHandle(h);
+    if (!ok || written != len) {
+        DeleteFileW(target.c_str());
+        if (outError) *outError = writeErr ? writeErr : ERROR_WRITE_FAULT;
+        return SeedIniResult::Failed;
+    }
+    parse(true);
+    return SeedIniResult::Created;
 }
 
 std::vector<const char*> deprecatedEnvironmentWarnings() {

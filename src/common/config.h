@@ -29,6 +29,8 @@ std::vector<const char*> deprecatedEnvironmentWarnings();
 // Says them in the log, once per session. Call once the log is open.
 void reportDeprecatedEnvironment();
 
+enum class SeedIniResult { AlreadyExists, Created, Failed };
+
 class Config {
 public:
     static Config& get();
@@ -42,6 +44,11 @@ public:
     // EDUP_LOG_DIR_FOR, when set, applies it only to exes in that directory
     // (the test runner's way of giving each rig's proxies their own logs).
     void init(const std::wstring& moduleDir);
+
+    // Creates a default edup-flat.ini at path() when no settings file exists on
+    // disk yet, and re-parses it so the process starts with those defaults and
+    // the in-game menu has a file to write to. Never overwrites an existing file.
+    SeedIniResult ensureDefaultIni(DWORD* outError = nullptr);
 
     // The name of the settings file this process opened -- "edvr-flat.ini" or
     // "edvr.ini" -- for every message that tells somebody which file to open or

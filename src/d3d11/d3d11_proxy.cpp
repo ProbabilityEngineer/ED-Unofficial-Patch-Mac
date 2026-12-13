@@ -427,10 +427,19 @@ BOOL CALLBACK initOnceCallback(PINIT_ONCE, PVOID, PVOID*) {
     edvr::breadcrumb("gfx: first export call, opening log");
     edvr::Config& cfg = edvr::Config::get();
     cfg.init(*g_moduleDir);
+    DWORD seedErr = 0;
+    const edvr::SeedIniResult seeded = cfg.ensureDefaultIni(&seedErr);
     edvr::Log::get().open(cfg.logDir(), L"gfx");
     edvr::reportDeprecatedEnvironment();
     edvr::Log::get().note("ed-up d3d11 proxy attached; module dir %S",
                           g_moduleDir->c_str());
+    if (seeded == edvr::SeedIniResult::Created) {
+        edvr::Log::get().note("%s: no settings file found; created default %s at %S",
+                              cfg.iniName(), cfg.iniName(), cfg.path().c_str());
+    } else if (seeded == edvr::SeedIniResult::Failed) {
+        edvr::Log::get().note("WARNING: no settings file found and creating default %s at %S failed (err=%lu)",
+                              cfg.iniName(), cfg.path().c_str(), static_cast<unsigned long>(seedErr));
+    }
     // THIS DLL IS PINNED HERE, once, before anything can start that outlives a
     // call: the journal worker starts at the first Present tick and fix.ui_quality's
     // HMD Quality refresh (a thread-pool callback) at the first frame boundary,

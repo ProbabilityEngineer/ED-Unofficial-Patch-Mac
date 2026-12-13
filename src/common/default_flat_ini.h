@@ -1,0 +1,68 @@
+#pragma once
+
+// Default edup-flat.ini seeded on first launch when no settings file exists beside
+// d3d11.dll or EliteDangerous64.exe (matches release/mac/edup-flat.ini, CRLF for
+// Windows/CrossOver editors).
+
+namespace edvr {
+
+inline constexpr const char kDefaultFlatIni[] =
+    "# ED Unofficial Patch for Mac -- default settings.\r\n"
+    "# Put this file next to EliteDangerous64.exe. Press F8 in the game to change\r\n"
+    "# any of these from the menu; the menu writes them back here.\r\n"
+    "# A setting left out of this file uses its built-in default.\r\n"
+    "\r\n"
+    "[fix]\r\n"
+    "# AA in ship (seats, hangars, concourses): off, fsr (FSR 3.1) or mfx (MetalFX). The game's\r\n"
+    "# Supersampling sets the render size the upscaler starts from.\r\n"
+    "temporal_aa = mfx\r\n"
+    "# On foot where a weapon or tool can be drawn (hangars and concourses follow\r\n"
+    "# temporal_aa): FSR holds a held tool together as it moves, MetalFX does not.\r\n"
+    "temporal_aa_on_foot = fsr\r\n"
+    "ui_quality = 100\r\n"
+    "hud_antialiasing = off\r\n"
+    "render_sharpness = 0.5\r\n"
+    "optimized_stations = on\r\n"
+    "station_window_distance = 100\r\n"
+    "skip_rooms_behind_doors = on\r\n"
+    "character_motion = on\r\n"
+    "# Fast login: fewer TLS handshakes while the game loads. Takes a game restart.\r\n"
+    "fast_login = off\r\n"
+    "# HDR output: on for an EDR (XDR, HDR) display. Takes a game restart.\r\n"
+    "hdr = off\r\n"
+    "\r\n"
+    "[visual]\r\n"
+    "intro_video = skip\r\n"
+    "star_glow = 100\r\n"
+    "# Star-coloured lighting, in percent (0 is the game's own white light).\r\n"
+    "star_light_colour = 100\r\n"
+    "cockpit_glass = odyssey\r\n"
+    "cockpit_glass_dirt = 100\r\n"
+    "cockpit_glass_lights = station\r\n"
+    "haze = on\r\n"
+    "light_cones = on\r\n"
+    "\r\n"
+    "[advanced]\r\n"
+    "# HDR white: scene white follows macOS's own SDR white (auto); the game's 2D\r\n"
+    "# interface follows scene white.\r\n"
+    "hdr_scene_nits = auto\r\n"
+    "hdr_map_nits = 203\r\n"
+    "hdr_map_peak_nits = auto\r\n"
+    "hdr_ui_nits = auto\r\n"
+    "hdr_highlights = hue\r\n"
+    "hdr_grading = game\r\n"
+    "# The d3d11.dll this one passes everything through (EDHM, ReShade). Empty: none.\r\n"
+    "real_dll =\r\n"
+    "\r\n"
+    "[hotkey]\r\n"
+    "menu = F8\r\n"
+    "compare_aa = F7\r\n"
+    "\r\n"
+    "[menu]\r\n"
+    "fps_overlay = off\r\n"
+    "fps_overlay_lock = off\r\n"
+    "\r\n"
+    "[log]\r\n"
+    "enabled = 1\r\n";
+
+}  // namespace edvr
