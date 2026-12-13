@@ -74,9 +74,10 @@ inline UiLayerFamily flatUiFamilyOf(uint64_t vs, uint64_t ps, bool legacyGlass =
     f.legacyGlass = legacyGlass;
     f.targetKind = 1;
     UiLayerFamily out = uiLayerFamilyFor(f);
-    // The hologram family (kHoloGeneric) is named in flat for the target sphere alone: VS kHoloTargetSphere, whose two PSes uiLayerFamilyFor names exactly
-    // (EA02FAC2, E95634B0). The radar's pairs stay unnamed, so they are never asked, never counted, and stay in the scene. The rule is flatUiLayerTakesFamily's comment.
-    if (out == UiLayerFamily::kHoloGeneric && vs != kHoloTargetSphere) out = UiLayerFamily::kNone;
+    // Flat admits the hologram family (kHoloGeneric): both the target sphere (kHoloTargetSphere) and the cockpit radar's
+    // stalks, contacts, and icon core (holo_families.h kHoloFamiliesTake), except the star glare pair already excluded
+    // above by flatUiGlarePair. Each radar pair has projection recipes in flat_projection_recipes.h; any pair lacking
+    // camera rows is safely refused to H by flatUiLayerDecide.
     if (out != UiLayerFamily::kNone) return out;
     f.targetKind = 2;
     return uiLayerFamilyFor(f);
@@ -363,13 +364,7 @@ inline bool flatUiLayerTakesFamily(UiLayerFamily f) {
     return f == UiLayerFamily::kHolo || f == UiLayerFamily::kFlightHud || f == UiLayerFamily::kSprite || f == UiLayerFamily::kHoloGeneric ||
            f == UiLayerFamily::kMapCanvas || f == UiLayerFamily::kMapSprite || f == UiLayerFamily::kWeaponsFire || f == UiLayerFamily::kShieldRipple ||
            f == UiLayerFamily::kSupercruiseBars || f == UiLayerFamily::kSpaceDust || f == UiLayerFamily::kNormalSpaceDust ||
-           f == UiLayerFamily::kOrbitLines || f == UiLayerFamily::kLegacyGlass ||   // the glass is named only under the legacy look (flatUiFamilyFor's legacyGlass)
-           // The cockpit holograms (2026-11-21): the radar's contacts, stalks and icon, and the target sphere (holo_families.h). Left out since
-           // 2026-10-09, when six of the seven radar pairs had no camera rows flat read and taking one alone split the loading screen's
-           // hologram. Left in H they lie under the holo-panel pedestals the layer takes (drawn before them in the game) and smear over the
-           // window (no depth, so the sky's motion). Every pair now has a projection recipe (flat_projection_recipes.h), so flat jitters
-           // them by the frame's phase; the flight decides, by the per-pair lines (flatUiLayerDecide), whether any pair is still refused.
-           f == UiLayerFamily::kHoloGeneric;
+           f == UiLayerFamily::kOrbitLines || f == UiLayerFamily::kLegacyGlass;  // the glass is named only under the legacy look (flatUiFamilyFor's legacyGlass)
 }
 // The four scene families (2026-11-03) the adapter keeps per-family reasons for beside the maps': 0 the supercruise bars, 1 the supercruise
 // space dust, 2 the normal-space dust, 3 the orbit lines. Their window slot (flat_ui_layer.cpp Window::sceneRefused / sceneDeclined, kFlatUiSceneSlots
