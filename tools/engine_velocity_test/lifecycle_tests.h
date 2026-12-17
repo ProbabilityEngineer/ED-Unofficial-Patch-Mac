@@ -153,7 +153,7 @@ bool objectRecordWriterHookMatches(uintptr_t at) noexcept {
 // engine_velocity.cpp's engineVelocityEmitRefused asks it (a9fc62c0, 2026-11-11): the rig's hook is never refused that way.
 bool kinematicEvalEmitHookRefused() noexcept { return false; }
 bool kinematicEvalEmitHookLive(const char** why) noexcept {
-    if (why) *why = lifecycle_fake::g_hookLive ? nullptr : "rig: kinematic-build-1443a0620 refused";
+    if (why) *why = lifecycle_fake::g_hookLive ? nullptr : "rig: kinematic-build-1443a0900 refused";
     return lifecycle_fake::g_hookLive;
 }
 // The emit's own want on the hook set: counted, so the rig can see the
@@ -1461,7 +1461,7 @@ inline void run(const Harness& h) {
     mark = g_log.size();
     lifecycle_fake::g_hookLive = false;
     g.ordinaryFrame();
-    h.check(logged("engine motion: STOOD DOWN -- the emit hook is not installed (rig: kinematic-build-1443a0620 refused)", mark),
+    h.check(logged("engine motion: STOOD DOWN -- the emit hook is not installed (rig: kinematic-build-1443a0900 refused)", mark),
             "R6: the stand-down is logged when the hook goes");
     g.beginFrame();
     g.writeScene(g.sceneA.Get(), g.rows[0]);
