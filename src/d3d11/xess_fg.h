@@ -6,6 +6,8 @@
 
 #include <cstdint>
 
+struct HWND__;
+
 namespace edvr {
 
 inline bool xessFgBridged() { return false; }
@@ -15,6 +17,7 @@ inline const char* xessFgProblem() { return nullptr; }
 inline bool xessFgWanted() { return false; }
 inline bool xessFgBridgeThisSession() { return false; }
 inline uint32_t xessFgActiveGeneratedFrames() { return 0; }
+inline HWND__* xessFgWindow() { return nullptr; }
 inline bool xessFgPresentStats(uint64_t*, uint64_t*, const char** source) {
     if (source) *source = nullptr;
     return false;
