@@ -42,6 +42,7 @@
 #include "elite_binds.h"
 #include "flat_elite_settings.h"
 #include "flat_runtime.h"
+#include "flat_borderless_note.h"
 #include "flat_wrapper_note.h"
 #include "hotkey_capture.h"
 #include "input_gate.h"
@@ -262,6 +263,15 @@ struct State {
     int         flatWarnLogged = 0;
     // The graphics-wrapper note (flat_wrapper_note.h): said once in the log when it is first drawn.
     bool        flatWrapperNoteLogged = false;
+    // Stale Borderless DisplaySettings.xml mismatch (flat_borderless_note.h): checked on first Present,
+    // swapchain size/mode change, ResizeBuffers, and F8 open.
+    DisplaySettingsSaved flatDisplaySaved;
+    uint32_t    flatDisplayCheckedW = 0;
+    uint32_t    flatDisplayCheckedH = 0;
+    int         flatDisplayCheckedWindowed = -1;
+    std::atomic<bool> flatDisplayDirty{false};
+    bool        flatBorderlessWarnActive = false;
+    bool        flatBorderlessWarnLogged = false;
     // visual.star_glow's Bloom hint (star_glow_bloom.h): Elite's Bloom option, read when the setting rises above 100, moves while it is there, and when a menu
     // opens while it is there (star_glow_bloom_reader.h). The config generation last looked at makes the per-frame tick one compare.
     sgb::Watch  starGlowBloom;
@@ -2753,6 +2763,63 @@ std::atomic<uint32_t> g_flatOutH{0};
 // Frame Generation bridge the description is the bridge's own answer about the real window (device_hook.cpp patches it).
 std::atomic<int> g_flatWindowed{-1};
 
+static DisplaySettingsSaved readFlatDisplaySettingsXml() {
+    wchar_t appdata[MAX_PATH] = {};
+    const DWORD n = GetEnvironmentVariableW(L"LOCALAPPDATA", appdata, MAX_PATH);
+    if (n == 0 || n >= MAX_PATH) return DisplaySettingsSaved{};
+    const std::wstring path = std::wstring(appdata) +
+        L"\\Frontier Developments\\Elite Dangerous\\Options\\Graphics\\DisplaySettings.xml";
+    HANDLE f = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
+                           OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (f == INVALID_HANDLE_VALUE) return DisplaySettingsSaved{};
+    DisplaySettingsSaved saved;
+    const DWORD size = GetFileSize(f, nullptr);
+    if (size != INVALID_FILE_SIZE && size > 0 && size <= (1u << 16)) {
+        std::string text(size, '\0');
+        DWORD read = 0;
+        if (ReadFile(f, &text[0], size, &read, nullptr) && read > 0)
+            saved = flatParseDisplaySettingsXml(text.c_str(), read);
+    }
+    CloseHandle(f);
+    return saved;
+}
+
+static void flatBorderlessNoteTick() {
+    State& s = g_s;
+    const uint32_t outW = g_flatOutW.load(std::memory_order_relaxed);
+    const uint32_t outH = g_flatOutH.load(std::memory_order_relaxed);
+    const int windowed = g_flatWindowed.load(std::memory_order_relaxed);
+    if (outW == 0 || outH == 0 || windowed < 0) return;
+    const bool dirty = s.flatDisplayDirty.exchange(false, std::memory_order_acq_rel);
+    if (!dirty && outW == s.flatDisplayCheckedW && outH == s.flatDisplayCheckedH &&
+        windowed == s.flatDisplayCheckedWindowed) {
+        return;
+    }
+    s.flatDisplayCheckedW = outW;
+    s.flatDisplayCheckedH = outH;
+    s.flatDisplayCheckedWindowed = windowed;
+    s.flatDisplaySaved = readFlatDisplaySettingsXml();
+    const bool over = flatBorderlessOversized(s.flatDisplaySaved, windowed, outW, outH);
+    if (over && !s.flatBorderlessWarnLogged) {
+        s.flatBorderlessWarnLogged = true;
+        Log::get().note(
+            "borderless resolution mismatch: DisplaySettings.xml has Borderless %ux%u while the swapchain output is "
+            "%ux%u (Supersampling scales from %ux%u instead of %ux%u). Re-select the display resolution or toggle "
+            "Fullscreen/Borderless once in Elite's Display menu to update DisplaySettings.xml.",
+            s.flatDisplaySaved.width, s.flatDisplaySaved.height, outW, outH,
+            s.flatDisplaySaved.width, s.flatDisplaySaved.height, outW, outH);
+    } else if (!over && s.flatBorderlessWarnLogged) {
+        s.flatBorderlessWarnLogged = false;
+        Log::get().note(
+            "borderless resolution mismatch: cleared (output %ux%u, DisplaySettings.xml %ux%u mode %d).",
+            outW, outH, s.flatDisplaySaved.width, s.flatDisplaySaved.height, s.flatDisplaySaved.fullScreen);
+    }
+    if (over != s.flatBorderlessWarnActive) {
+        s.flatBorderlessWarnActive = over;
+        s.contentDirty = true;
+    }
+}
+
 // One row's value as its row shows it (the Performance tab's words), "" when there is no such row.
 std::string shownText(const char* section, const char* key) {
     for (int i = 0; i < kRowDefCount; ++i)
@@ -2847,6 +2914,22 @@ void buildFlatStatus(MenuContent& c) {
                 MenuLine& l = c.lines[c.lineCount++];
                 l = MenuLine{};
                 strncpy(l.left, warning.line[k], sizeof(l.left) - 1);
+                l.style = kMenuNote;
+            }
+        }
+    }
+    if (s.flatBorderlessWarnActive) {
+        FlatWarnRuler ruler{c.capPx * 8 / 7};
+        const int width = c.cardPx - 2 * (c.capPx * 8 / 10);
+        FlatSettingsWarning note;
+        flatComposeBorderlessNote(s.flatDisplaySaved, windowed, in.outW, in.outH, width,
+                                  &flatWarnMeasure, &ruler, &note);
+        if (note.count > 0) {
+            if (c.lineCount < kMenuMaxLines) c.lines[c.lineCount++].style = kMenuNote;
+            for (int k = 0; k < note.count && c.lineCount < kMenuMaxLines; ++k) {
+                MenuLine& l = c.lines[c.lineCount++];
+                l = MenuLine{};
+                strncpy(l.left, note.line[k], sizeof(l.left) - 1);
                 l.style = kMenuNote;
             }
         }
@@ -3536,6 +3619,21 @@ void buildContent(MenuContent& c) {
                     s.flatWrapperNoteLogged = true;
                     Log::get().note("flat wrapper note: shown in the panel (mode=%s): %s handles every graphics call, so every "
                                     "call ED-UP makes goes through it first.", flatModeLabel().c_str(), wrapper);
+                }
+            }
+            if (s.flatBorderlessWarnActive) {
+                FlatSettingsWarning bnote;
+                flatComposeBorderlessNote(s.flatDisplaySaved, g_flatWindowed.load(std::memory_order_relaxed),
+                                          g_flatOutW.load(std::memory_order_relaxed),
+                                          g_flatOutH.load(std::memory_order_relaxed),
+                                          c.cardPx - 2 * (c.capPx * 8 / 10), &flatWarnMeasure, &ruler, &bnote);
+                if (bnote.count > 0) {
+                    if (c.lineCount < kMenuMaxLines) c.lines[c.lineCount++].style = kMenuNote;
+                    for (int i = 0; i < bnote.count && c.lineCount < kMenuMaxLines; ++i) {
+                        MenuLine& l = c.lines[c.lineCount++];
+                        strncpy(l.left, bnote.line[i], sizeof(l.left) - 1);
+                        l.style = kMenuNote;
+                    }
                 }
             }
         }
@@ -5393,6 +5491,7 @@ void openMenu(uint64_t now) {
         s.escapeDown = rawKeyDown(VK_ESCAPE);
         s.flatNativeScaleShown = flatRuntimeNativeScale();
         s.flatSettingsForce = true;   // Elite's graphics files are looked at when the panel opens
+        s.flatDisplayDirty.store(true, std::memory_order_release);
         s.alpha = 1.0f;
     }
     starGlowBloomMenuOpened();   // Elite's Bloom option is read again at every opening (flat: the Star glow row greys out while it is off)
@@ -6012,6 +6111,7 @@ void menuFlatResize() {
     g_s.lastDrawn = menuDrawnValue();
     g_s.lastDrawnMs = 0;
     g_s.contentDirty = true;
+    g_s.flatDisplayDirty.store(true, std::memory_order_release);
     inputGateSetPrivate(false);
     inputGateSetPadPrivate(false, -1);
     g_s.padReady = false;
@@ -6515,6 +6615,7 @@ void menuTick(ID3D11Device* dev) {
                 s.contentDirty = true;
             }
             flatWarningTick(now);
+            flatBorderlessNoteTick();
             flatWarningNoticeTick(now);
             // The raster is sized from the output's pixels (sizeContent): a resize, or the first Present's size, builds it again.
             if (s.open && (g_flatOutW.load(std::memory_order_relaxed) != s.flatOutSized[0] ||
