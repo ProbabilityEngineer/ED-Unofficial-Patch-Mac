@@ -1506,8 +1506,6 @@ HRESULT STDMETHODCALLTYPE factoryCreateDevice(void* self, REFGUID guid, void** d
             });
         } else if (isMouseGuid(guid)) {
             gameMouseRemember(*device);
-            // The mouse is only watched: its cooperative level is logged (desktop_window_cursor.cpp), and nothing about it is changed. VR scope.
-            if (runtimeScopeIncludesVr()) guardedBudget(g_budgetDi, [&] { captureMouse(*device); });
         } else {
             // A keyboard the game enumerated under an instance GUID: the game's own record says
             // so, and no driver is asked.

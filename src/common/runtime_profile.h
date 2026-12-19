@@ -13,7 +13,8 @@
 #include "install_scope.h"
 
 namespace edvr {
-inline std::atomic<RuntimeProfile> g_runtimeProfile{RuntimeProfile::LegacyVr};
+inline std::atomic<RuntimeProfile> g_runtimeProfile{RuntimeProfile::Passthrough};
+inline std::atomic<bool> g_launchDecided{false};
 
 enum class FileState { Absent, Unreadable, Read };
 
@@ -109,6 +110,7 @@ inline void runtimeProfileInitialize(const std::wstring& moduleDir,
     g_settingsPathUtf8 = settingsPath.empty() ? std::string("(LOCALAPPDATA not set)") : runtimeProfileUtf8(settingsPath);
     g_settingsPathWide = settingsPath;
     g_runtimeProfile = g_launchDecision.active;
+    g_launchDecided.store(true, std::memory_order_release);
 }
 
 // Called only at the commit point, at the frame boundary (design section 3.3).
@@ -117,15 +119,12 @@ inline void runtimeProfileSet(RuntimeProfile p) { g_runtimeProfile.store(p, std:
 inline bool runtimeFlatProfile() {
     return g_runtimeProfile.load(std::memory_order_relaxed) == RuntimeProfile::Flat;
 }
-// Passthrough forwards only, like Invalid, so no fix runs in it.
+// Passthrough and Invalid forward only, so features are allowed only in Flat.
 inline bool runtimeFeaturesAllowed() {
-    const RuntimeProfile p = g_runtimeProfile.load(std::memory_order_relaxed);
-    return p != RuntimeProfile::Invalid && p != RuntimeProfile::Passthrough;
+    return runtimeFlatProfile();
 }
 inline const char* runtimeProfileNameOf(RuntimeProfile p) {
     switch (p) {
-    case RuntimeProfile::LegacyVr: return "legacy-vr";
-    case RuntimeProfile::Vr: return "vr";
     case RuntimeProfile::Flat: return "flat";
     case RuntimeProfile::Passthrough: return "passthrough";
     default: return "invalid";
@@ -150,19 +149,12 @@ inline RuntimeProfile runtimeProfileValue() { return g_runtimeProfile.load(std::
 // The profile the launch decision chose (before any mid-session commit), for gates that must still know a VR launch after a drop.
 inline RuntimeProfile runtimeLaunchProfile() { return g_launchDecision.active; }
 
-// Scope gates for the hooks. An install hooks what its scope includes, and a hook acts per call on the active profile, so a switch
-// mid-session finds its hooks in place. decideLaunch never yields LegacyVr, so LegacyVr marks the time before the decision: then the
-// answer is the VR-only install that predates the unified one (VR yes, flat no).
-inline bool runtimeLaunchDecided() { return g_launchDecision.active != RuntimeProfile::LegacyVr; }
+// Scope gate for the hooks.
+inline bool runtimeLaunchDecided() { return g_launchDecided.load(std::memory_order_acquire); }
 inline bool runtimeScopeIncludesFlat() {
     if (!runtimeLaunchDecided()) return false;
     const InstallScope scope = runtimeInstallScope();
     return scope == InstallScope::Both || scope == InstallScope::Flat;
-}
-inline bool runtimeScopeIncludesVr() {
-    if (!runtimeLaunchDecided()) return true;
-    const InstallScope scope = runtimeInstallScope();
-    return scope == InstallScope::Both || scope == InstallScope::Vr;
 }
 
 // Flat owns a separate mono adapter. Generic setting reads cannot activate the

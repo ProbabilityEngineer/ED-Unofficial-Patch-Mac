@@ -11,10 +11,9 @@
 #include "mode_watch_logic.h"
 #include "perf_monitor.h"       // perfMonitorProfileSwitch: the frame interval restarts at a switch
 #include "texture_lod_bias_reader.h"
-#include "ui_layer.h"           // uiLayerProfileSwitch: the VR UI layers, torn down before a commit leaves VR
+#include "ui_layer.h"           // uiLayerProfileSwitch: the UI layer, torn down before a commit leaves flat
 
 #include "../common/config.h"
-#include "../common/frame_flag.h"              // setVrProfileActive: the runtime's own frames stand down while the game is flat
 #include "../common/ini_name.h"
 #include "../common/install_scope.h"
 #include "../common/log.h"
@@ -75,7 +74,6 @@ uint64_t nowMs() { return GetTickCount64(); }
 
 const char* profileWord(RuntimeProfile p) {
     switch (p) {
-    case RuntimeProfile::Vr: return "vr";
     case RuntimeProfile::Flat: return "flat";
     case RuntimeProfile::Passthrough: return "passthrough";
     default: return "invalid";
@@ -91,10 +89,10 @@ void setNotice(const char* text) {
 void postMode(uint64_t t, GameMode mode, bool live) {
     const RuntimeProfile target = activeProfileFor(runtimeInstallScope(), mode);
     TextureLodBiasPreset preset;
-    if (target == RuntimeProfile::Flat || target == RuntimeProfile::Vr) {
+    if (target == RuntimeProfile::Flat) {
         // The destination ini is picked and parsed at commit. Have the scale
         // ready in case that ini asks for auto, without reading it from Present.
-        preset = readTextureLodBiasPreset(target == RuntimeProfile::Flat);
+        preset = readTextureLodBiasPreset(true);
     }
     std::lock_guard<std::mutex> lock(g_postMutex);
     g_posted = {t, mode, live, preset};
@@ -427,8 +425,7 @@ void commitPosted(const PostedMode& posted) {
     const unsigned long long t = static_cast<unsigned long long>(posted.time);
     const char* cls = gameModeName(mode);
     const char* from = posted.live ? "live-rise" : "file";
-    RuntimeProfile cur = runtimeProfileValue();
-    if (cur == RuntimeProfile::LegacyVr) cur = RuntimeProfile::Vr;
+    const RuntimeProfile cur = runtimeProfileValue();
     RuntimeProfile target = activeProfileFor(runtimeInstallScope(), mode);
     // Without the ResizeBuffers hook the flat profile cannot run this session (device_hook.cpp hookSwapChain): the switch runs as passthrough.
     const bool flatRefused = target == RuntimeProfile::Flat && !flatSwitchAvailable();
@@ -453,7 +450,6 @@ void commitPosted(const PostedMode& posted) {
         if (cur == RuntimeProfile::Flat) {
             flatRuntimeResize();
             engineVelocityFlatAbandon();
-        } else if (cur == RuntimeProfile::Vr) {
             uiLayerProfileSwitch();
         }
         fsr3ReleaseFeatures();
@@ -463,7 +459,6 @@ void commitPosted(const PostedMode& posted) {
     g_switches.fetch_add(1, std::memory_order_relaxed);
 
     runtimeProfileSet(target);
-    setVrProfileActive(target == RuntimeProfile::Vr || target == RuntimeProfile::LegacyVr);
     Config::get().switchProfile();
     // After the settings file is re-picked (the VR approvals in [addons] are read from it) and the profile is in effect: a switch to flat
     // suspends the addons, a switch to VR resumes them, and a session that began flat runs its deferred discovery now.
@@ -491,9 +486,7 @@ void commitPosted(const PostedMode& posted) {
                   kept.empty() ? "none" : kept.c_str());
     Log::get().note("%s", line);
 
-    if (target == RuntimeProfile::Vr) {
-        setNotice("ED-UP switched to its VR fixes");
-    } else if (target == RuntimeProfile::Flat) {
+    if (target == RuntimeProfile::Flat) {
         setNotice("ED-UP switched to its flat fixes");
     } else if (flatRefused) {
         setNotice("ED-UP is paused: its flat fixes are unavailable this session");

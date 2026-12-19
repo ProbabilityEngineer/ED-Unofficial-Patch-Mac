@@ -784,11 +784,6 @@ void hmdResetLabel(int slot, char (&out)[17]) {
     for (int i = 0; i < 16; ++i) if (static_cast<unsigned char>(out[i]) < 32 || static_cast<unsigned char>(out[i]) > 126) out[i] = out[i] ? '?' : out[i];
 }
 
-void setVrProfileActive(bool active) {
-    Shared* s = map();
-    if (s) InterlockedExchange(&s->vrProfileState, static_cast<LONG>(active ? kVrProfileWordVr : kVrProfileWordNotVr));
-}
-
 bool vrProfileActive() {
     // No answer (no block, or a refused partner) reads as VR, so the runtime's own frames stay off.
     Shared* s = map();

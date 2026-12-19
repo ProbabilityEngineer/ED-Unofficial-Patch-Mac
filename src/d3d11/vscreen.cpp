@@ -4890,6 +4890,7 @@ private:
 };
 
 void STDMETHODCALLTYPE hookedDraw(ID3D11DeviceContext* self, UINT count, UINT start) {
+    if (!runtimeFeaturesAllowed()) { g_state->realDraw(self, count, start); return; }
     if (gpuPassProfileCapturing()) gpuPassProfileNoteDraw(self, 'D', count, 1);
     if (runtimeFlatProfile()) {
         if (flatSpaceDustSkipsDraw(self, 'D', count, 1)) return;
@@ -5009,6 +5010,7 @@ void STDMETHODCALLTYPE hookedDrawAuto(ID3D11DeviceContext* self) {
 }
 void STDMETHODCALLTYPE hookedDrawIndexed(ID3D11DeviceContext* self, UINT count,
                                          UINT startIndex, INT baseVertex) {
+    if (!runtimeFeaturesAllowed()) { g_state->realDrawIndexed(self, count, startIndex, baseVertex); return; }
     if (gpuPassProfileCapturing()) gpuPassProfileNoteDraw(self, 'I', count, 1);
     if (runtimeFlatProfile()) {
         if (flatSpaceDustSkipsDraw(self, 'I', count, 1)) return;
@@ -5103,6 +5105,7 @@ void STDMETHODCALLTYPE hookedDrawIndexed(ID3D11DeviceContext* self, UINT count,
 void STDMETHODCALLTYPE hookedDrawInstanced(ID3D11DeviceContext* self, UINT perInstance,
                                            UINT instances, UINT startVertex,
                                            UINT startInstance) {
+    if (!runtimeFeaturesAllowed()) { g_state->realDrawInstanced(self, perInstance, instances, startVertex, startInstance); return; }
     if (gpuPassProfileCapturing()) gpuPassProfileNoteDraw(self, 'N', perInstance, instances);
     if (runtimeFlatProfile()) {
         if (flatSpaceDustSkipsDraw(self, 'N', perInstance, instances)) return;
@@ -5205,6 +5208,7 @@ void STDMETHODCALLTYPE hookedDrawIndexedInstanced(ID3D11DeviceContext* self,
                                                   UINT perInstance, UINT instances,
                                                   UINT startIndex, INT baseVertex,
                                                   UINT startInstance) {
+    if (!runtimeFeaturesAllowed()) { g_state->realDrawIndexedInstanced(self, perInstance, instances, startIndex, baseVertex, startInstance); return; }
     if (gpuPassProfileCapturing()) gpuPassProfileNoteDraw(self, 'X', perInstance, instances);
     if (runtimeFlatProfile()) {
         if (flatSpaceDustSkipsDraw(self, 'X', perInstance, instances)) return;

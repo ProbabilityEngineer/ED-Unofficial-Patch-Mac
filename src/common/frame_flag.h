@@ -213,11 +213,7 @@ uint64_t hmdResetPressTick();
 void publishHmdResetLabels(const char (&labels)[2][16]);
 void hmdResetLabel(int slot, char (&out)[17]);
 
-// Whether the game is in its VR profile, written by d3d11.dll at launch and at every profile switch (design
-// unified-install section 12). While it reads not-VR and the game makes no frame call, openvr_api.dll's owner runs
-// its own empty frames so the headset does not keep the last frame the game left. Nobody has written it -- an absent
-// or mismatched graphics half -- reads as VR, so nothing changes for a pair that never announced a profile.
-void setVrProfileActive(bool active);
+// Whether the game is in its VR profile (retained for vrProfileActive compatibility).
 bool vrProfileActive();
 
 // The word's encoding, pure so the rig can pin the default: 0 (nobody wrote) and 1 read as VR.

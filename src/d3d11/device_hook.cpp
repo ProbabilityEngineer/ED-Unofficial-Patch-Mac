@@ -703,7 +703,6 @@ HRESULT STDMETHODCALLTYPE hookedCreateLayout(ID3D11Device* self,const D3D11_INPU
     if(self==g_state->device && SUCCEEDED(hr) && bytecode && len && out && *out)
         guardedBudget(g_createBudget,[&]{
             if(runtimeScopeIncludesFlat() && elements && count<=32) {
-                cross_profile::CaptureScope capture(!runtimeFlatProfile());   // the flat layout capture, while VR runs (cross_profile_cost.h)
                 std::vector<FlatPacketInputElement> kept;bool valid=true;
                 for(UINT i=0;i<count;++i){const auto& e=elements[i];FlatPacketInputElement k{};
                     if(!e.SemanticName || std::strlen(e.SemanticName)>=sizeof(k.semantic)){valid=false;break;}
@@ -731,7 +730,7 @@ HRESULT STDMETHODCALLTYPE hookedCreateVS(ID3D11Device* self, const void* bytecod
         if (FAILED(hr) || !bytecode || len == 0 || !out || !*out) return;
         const uint64_t hash = fnv1a64(bytecode, len);
         captureFlatShader('v', hash, bytecode, len);
-        { cross_profile::CaptureScope capture(!runtimeFlatProfile()); rememberFlatProbeShader('v', hash, bytecode, len); }
+        rememberFlatProbeShader('v', hash, bytecode, len);
         registerShaderHash(*out, hash);
         engineVelocityRememberVs(static_cast<ID3D11VertexShader*>(*out),hash,bytecode,static_cast<size_t>(len),linkage!=nullptr);
         weaponMotionRememberShader(static_cast<ID3D11VertexShader*>(*out),hash,bytecode,static_cast<size_t>(len));
@@ -748,7 +747,7 @@ HRESULT STDMETHODCALLTYPE hookedCreateVS(ID3D11Device* self, const void* bytecod
 HRESULT packetCreateShader(ID3D11Device* self,const void* bytes,SIZE_T n,ID3D11ClassLinkage* link,void** out,PFN_CreateShader real,char stage) {
     const HRESULT hr=real(self,bytes,n,link,out);
     if(self==g_state->device && SUCCEEDED(hr) && bytes && n && out && *out)
-        guardedBudget(g_createBudget,[&]{cross_profile::CaptureScope capture(!runtimeFlatProfile());const uint64_t hash=fnv1a64(bytes,n);rememberFlatProbeShader(stage,hash,bytes,n);registerShaderHash(*out,hash);
+        guardedBudget(g_createBudget,[&]{const uint64_t hash=fnv1a64(bytes,n);rememberFlatProbeShader(stage,hash,bytes,n);registerShaderHash(*out,hash);
             if(stage=='g')packetGeometryCreation(static_cast<ID3D11GeometryShader*>(*out),nullptr,0,nullptr,0,0,false);});
     return hr;
 }
@@ -757,7 +756,7 @@ HRESULT STDMETHODCALLTYPE hookedCreateDS(ID3D11Device* d,const void* b,SIZE_T n,
 HRESULT STDMETHODCALLTYPE hookedCreateGS(ID3D11Device* d,const void* b,SIZE_T n,ID3D11ClassLinkage* l,void** o){return packetCreateShader(d,b,n,l,o,g_state->realCreateGS,'g');}
 HRESULT STDMETHODCALLTYPE hookedCreateGSSO(ID3D11Device* d,const void* b,SIZE_T n,const D3D11_SO_DECLARATION_ENTRY* e,UINT ec,const UINT* s,UINT sc,UINT r,ID3D11ClassLinkage* l,void** o) {
     const HRESULT hr=g_state->realCreateGSSO(d,b,n,e,ec,s,sc,r,l,o);
-    if(d==g_state->device && SUCCEEDED(hr) && b && n && o && *o)guardedBudget(g_createBudget,[&]{cross_profile::CaptureScope capture(!runtimeFlatProfile());const uint64_t h=fnv1a64(b,n);rememberFlatProbeShader('g',h,b,n);registerShaderHash(*o,h);packetGeometryCreation(static_cast<ID3D11GeometryShader*>(*o),e,ec,s,sc,r,true);});return hr;
+    if(d==g_state->device && SUCCEEDED(hr) && b && n && o && *o)guardedBudget(g_createBudget,[&]{const uint64_t h=fnv1a64(b,n);rememberFlatProbeShader('g',h,b,n);registerShaderHash(*o,h);packetGeometryCreation(static_cast<ID3D11GeometryShader*>(*o),e,ec,s,sc,r,true);});return hr;
 }
 
 HRESULT STDMETHODCALLTYPE hookedCreatePS(ID3D11Device* self, const void* bytecode,
@@ -785,12 +784,11 @@ HRESULT STDMETHODCALLTYPE hookedCreatePS(ID3D11Device* self, const void* bytecod
         if (FAILED(hr) || !bytecode || len == 0 || !out || !*out) return;
         const uint64_t hash = fnv1a64(bytecode, len);
         captureFlatShader('p', hash, bytecode, len);
-        { cross_profile::CaptureScope capture(!runtimeFlatProfile()); rememberFlatProbeShader('p', hash, bytecode, len); }
+        rememberFlatProbeShader('p', hash, bytecode, len);
         registerShaderHash(*out, hash);
         concoursePaneNoteShader(hash, bytecode, static_cast<size_t>(len));
         engineVelocityRememberPs(static_cast<ID3D11PixelShader*>(*out),hash,bytecode,static_cast<size_t>(len),linkage!=nullptr);
         if (runtimeScopeIncludesFlat()) {
-            cross_profile::CaptureScope capture(!runtimeFlatProfile());
             FlatOverlayLayer::rememberPixelShader(static_cast<ID3D11PixelShader*>(*out),
                 bytecode,static_cast<size_t>(len),linkage!=nullptr);
         }
@@ -1137,7 +1135,7 @@ HRESULT STDMETHODCALLTYPE hookedCreateCS(ID3D11Device* self, const void* bytecod
         const uint64_t hash = fnv1a64(bytecode, len);
         registerShaderHash(*out, hash);
         // COMPUTE shaders dump too (2026-09-07), and they had to start.
-        { cross_profile::CaptureScope capture(!runtimeFlatProfile()); rememberFlatProbeShader('c', hash, bytecode, len); }
+        rememberFlatProbeShader('c', hash, bytecode, len);
         //
         // This hook has registered their hashes since it was written, so a
         // census could NAME a dispatch -- and the dump wrote only vs_ and
@@ -1611,6 +1609,7 @@ void presentFrameBoundary() {
     tkCrossProfile.run([] { perfMonitorCrossProfileFrame(); });
     // The 3D mode watch's commit (mode_watch.h): a posted mode is applied here, at the one point no draw of the next frame has started.
     tkModeWatch.run([] { modeWatchFrameBoundary(); });
+    if (!runtimeFeaturesAllowed()) return;
     tkFlatOriginCapture.run([] {
         // A failed config read leaves the latch unset/off; only this diagnostic
         // tick retries or stands down. It cannot retire profile selection.
@@ -1815,6 +1814,11 @@ HRESULT STDMETHODCALLTYPE hookedPresent(IDXGISwapChain* self, UINT syncInterval,
     // frame boundary. See vtable_hook.h.
     if (self != g_state->swapChain) {
         return g_state->realPresent(self, syncInterval, flags);
+    }
+    if (!runtimeFeaturesAllowed()) {
+        const HRESULT hr = g_state->realPresent(self, syncInterval, flags);
+        tkModeWatch.run([] { modeWatchFrameBoundary(); });
+        return hr;
     }
     // THE DEVICE, READ ONCE, AND MAYBE NULL. advanced.d3d11_fixes = 0 keeps this Present hook but hookDevice returns
     // before it records the device, so g_state->device is null for the whole session. Every use of it below that

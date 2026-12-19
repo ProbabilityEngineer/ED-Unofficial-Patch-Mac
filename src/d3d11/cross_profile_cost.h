@@ -138,18 +138,6 @@ inline void countSitePlain(Site s, bool inactive) noexcept {
     calls.store(calls.load(std::memory_order_relaxed) + 1u, std::memory_order_relaxed);
 }
 
-// Times one creation-time capture for the scope's life. inactive is the caller's gate, as above. Every call is timed.
-class CaptureScope {
-public:
-    explicit CaptureScope(bool inactive) noexcept : probe_(inactive ? Probe::begin(g_captures, true) : Probe()) {}
-    ~CaptureScope() { probe_.stop(); }
-    CaptureScope(const CaptureScope&) = delete;
-    CaptureScope& operator=(const CaptureScope&) = delete;
-
-private:
-    Probe probe_;
-};
-
 // One reading of the counters, and a window as the difference of two readings. The frames are counted per profile: a frame belongs to
 // the profile that was active in it, so an owner's counters divide by the frames of the other profile (framesOf).
 struct Totals {
