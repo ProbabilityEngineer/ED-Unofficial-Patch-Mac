@@ -8,6 +8,7 @@
 #include <cstring>
 #include <string>
 #include "../../src/common/flat_profile_keys.h"
+#include "../../src/d3d11/flat_borderless_note.h"
 #include "../../src/d3d11/flat_notice_queue.h"
 #include "../../src/d3d11/menu_flat_status.h"
 #include "../../src/d3d11/menu_restart.h"
@@ -584,6 +585,42 @@ void panelBoxCases() {
     }
 }
 
+void borderlessNoteCases() {
+    const char* xmlBorderless =
+        "<DisplayConfig><ScreenWidth>3024</ScreenWidth><ScreenHeight>1964</ScreenHeight><FullScreen>2</FullScreen></DisplayConfig>";
+    const DisplaySettingsSaved s = flatParseDisplaySettingsXml(xmlBorderless, std::strlen(xmlBorderless));
+    check(s.known && s.width == 3024 && s.height == 1964 && s.fullScreen == 2,
+          "borderless note: parses ScreenWidth, ScreenHeight, and FullScreen=2");
+    check(flatBorderlessOversized(s, 1, 1512, 982),
+          "borderless note: fires when Borderless saved size exceeds windowed output");
+    check(!flatBorderlessOversized(s, 1, 3024, 1964),
+          "borderless note: silent when saved size matches output");
+    check(!flatBorderlessOversized(s, 0, 1512, 982),
+          "borderless note: silent in exclusive fullscreen swapchain");
+    check(!flatBorderlessOversized(s, -1, 1512, 982),
+          "borderless note: silent while windowed state is unknown");
+    check(!flatBorderlessOversized(s, 1, 0, 0),
+          "borderless note: silent while output size is zero");
+
+    const char* xmlFullscreen =
+        "<DisplayConfig><ScreenWidth>3024</ScreenWidth><ScreenHeight>1964</ScreenHeight><FullScreen>1</FullScreen></DisplayConfig>";
+    const DisplaySettingsSaved sf = flatParseDisplaySettingsXml(xmlFullscreen, std::strlen(xmlFullscreen));
+    check(sf.known && sf.fullScreen == 1 && !flatBorderlessOversized(sf, 1, 1512, 982),
+          "borderless note: silent when DisplaySettings.xml is not Borderless");
+
+    const char* xmlBad = "<DisplayConfig><ScreenWidth>3024</ScreenWidth></DisplayConfig>";
+    check(!flatParseDisplaySettingsXml(xmlBad, std::strlen(xmlBad)).known,
+          "borderless note: missing tags yields known=false");
+
+    auto measure = [](const char* text, void*) { return static_cast<int>(std::strlen(text) * 8); };
+    FlatSettingsWarning note;
+    flatComposeBorderlessNote(s, 1, 1512, 982, 480, measure, nullptr, &note);
+    check(note.count > 0 && std::string(note.line[0]).find("3024x1964") != std::string::npos,
+          "borderless note: composed lines name the saved size");
+    flatComposeBorderlessNote(s, 1, 3024, 1964, 480, measure, nullptr, &note);
+    check(note.count == 0, "borderless note: empty when sizes match");
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -606,6 +643,7 @@ int main(int argc, char** argv) {
     statusCases();
     flatLayoutCases();
     panelBoxCases();
+    borderlessNoteCases();
     std::printf("menu_policy_test: %u checks, %u failures\n", checks, failures);
     return failures ? 1 : 0;
 }
