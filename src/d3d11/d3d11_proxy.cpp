@@ -424,6 +424,68 @@ void pruneOldLogs(edvr::Config& cfg) {
     }
 }
 
+// Log the active x86-64 emulator or host machine once at startup so logs
+// distinguish CrossArch, FEX, Rosetta, and native x86-64 runs.
+void logEmulatorInfo() {
+    constexpr USHORT kMachineAmd64 = 0x8664;
+    constexpr USHORT kMachineArm64 = 0xAA64;
+    using IsWow64Process2Fn = BOOL(WINAPI*)(HANDLE, USHORT*, USHORT*);
+
+    USHORT processMachine = 0;
+    USHORT nativeMachine = 0;
+    bool haveMachines = false;
+    if (HMODULE kernel32 = GetModuleHandleW(L"kernel32.dll")) {
+        auto fn = reinterpret_cast<IsWow64Process2Fn>(GetProcAddress(kernel32, "IsWow64Process2"));
+        if (fn && fn(GetCurrentProcess(), &processMachine, &nativeMachine)) {
+            haveMachines = true;
+        }
+    }
+
+    char envEmulator[64] = {};
+    wchar_t envEmulatorW[64] = {};
+    const DWORD envLen = GetEnvironmentVariableW(
+        L"CX_X86_EMULATOR", envEmulatorW, static_cast<DWORD>(sizeof(envEmulatorW) / sizeof(envEmulatorW[0])));
+    if (envLen > 0 && envLen < sizeof(envEmulatorW) / sizeof(envEmulatorW[0])) {
+        WideCharToMultiByte(CP_UTF8, 0, envEmulatorW, -1, envEmulator, static_cast<int>(sizeof(envEmulator)), nullptr, nullptr);
+    }
+
+    const bool hasCrossArch = GetModuleHandleW(L"libcrossarchitecture.dll") != nullptr;
+    const bool hasFex = GetModuleHandleW(L"libarm64ecfex.dll") != nullptr;
+
+    const char* label = "unknown";
+    if (envEmulator[0] != '\0') {
+        label = envEmulator;
+    } else if (hasCrossArch) {
+        label = "crossarch";
+    } else if (hasFex) {
+        label = "fex";
+    } else if (haveMachines && nativeMachine == kMachineArm64) {
+        label = "arm64-unknown";
+    } else if (haveMachines && nativeMachine == kMachineAmd64) {
+        label = "native-or-rosetta";
+    }
+
+    if (haveMachines) {
+        edvr::Log::get().note(
+            "emulator: %s (CX_X86_EMULATOR=%s, native=0x%04X, process=0x%04X, "
+            "libcrossarchitecture.dll=%s, libarm64ecfex.dll=%s)",
+            label,
+            envEmulator[0] != '\0' ? envEmulator : "(unset)",
+            static_cast<unsigned>(nativeMachine),
+            static_cast<unsigned>(processMachine),
+            hasCrossArch ? "loaded" : "no",
+            hasFex ? "loaded" : "no");
+    } else {
+        edvr::Log::get().note(
+            "emulator: %s (CX_X86_EMULATOR=%s, native=unknown, process=unknown, "
+            "libcrossarchitecture.dll=%s, libarm64ecfex.dll=%s)",
+            label,
+            envEmulator[0] != '\0' ? envEmulator : "(unset)",
+            hasCrossArch ? "loaded" : "no",
+            hasFex ? "loaded" : "no");
+    }
+}
+
 BOOL CALLBACK initOnceCallback(PINIT_ONCE, PVOID, PVOID*) {
     edvr::breadcrumb("gfx: first export call, opening log");
     edvr::Config& cfg = edvr::Config::get();
@@ -455,6 +517,7 @@ BOOL CALLBACK initOnceCallback(PINIT_ONCE, PVOID, PVOID*) {
     edvr::pinGraphicsModuleOnce(reinterpret_cast<const void*>(&initOnceCallback));
     edvr::Log::get().note("%s", edvr::runtimeProfileLogLine().c_str());
     edvr::Log::get().note("game command line: %s", edvr::runtimeGameCommandLine().c_str());
+    logEmulatorInfo();
     if (edvr::runtimeFeaturesAllowed()) {
         // As early as the profile and the settings allow: Windows fixes a window's DPI awareness when the window is made.
         edvr::nativeResolutionStartup();
