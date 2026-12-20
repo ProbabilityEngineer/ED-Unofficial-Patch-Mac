@@ -2944,10 +2944,7 @@ void STDMETHODCALLTYPE hookedVSSetConstantBuffers(ID3D11DeviceContext* self, UIN
 
 void STDMETHODCALLTYPE hookedPSSetConstantBuffers(ID3D11DeviceContext* self, UINT start,
                                                   UINT n, ID3D11Buffer* const* bufs) {
-    // Hot: every PS constant-buffer bind. Installed for the flat scope, so a VR launch passes through here.
-    if (!runtimeFlatProfile()) {
-        // Inactive while VR runs: counted without QPC timing; forwards immediately (cross_profile_cost.h).
-        cross_profile::countSitePlain(cross_profile::Site::FlatPsConstantBuffers, true);
+    if (!runtimeFeaturesAllowed()) {
         g_state->realPSSetConstantBuffers(self, start, n, bufs);
         return;
     }
@@ -4476,78 +4473,32 @@ static bool flatSpaceDustSkipsDraw(ID3D11DeviceContext* self, char kind,
 // and args= names the buffer. Kind 'Z' indexed, 'Y' not.
 void STDMETHODCALLTYPE hookedDrawIndexedInstancedIndirect(
     ID3D11DeviceContext* self, ID3D11Buffer* args, UINT off) {
-    if (runtimeFlatProfile()) {
-        if (flatSpaceDustSkipsDraw(self, 'Z', 0, 0)) return;
-        if (self == g_state->ownerCtx && flatTemporalCapturing()) flatTemporalDraw(self, 0, 0);
-        FlatRuntimeDrawScope flatDraw(self, 0, 'Z');
-        if (flatDraw.needsActualDraw()) flatDraw.beginActualDraw(args, off);
-        {
-            ConcoursePaneScope pane(self, 0, 0, 0, 'Z', kConcoursePaneCalls);   // the outside's indirect draws are withheld like its direct ones; no mirror (the counts are on the GPU)
-            if (!pane.withheld()) g_state->realDrawIndexedInstancedIndirect(self, args, off);
-        }
-        if (flatDraw.needsActualDraw()) flatDraw.endActualDraw();
-        flatDraw.uiReissue([&] { HdrNitsScope reissueNits(self, self == g_state->ownerCtx && hdrOutputOn()); ReissueClock flatClock(ReissueCaller::FlatUi); g_state->realDrawIndexedInstancedIndirect(self, args, off); });
-        return;
-    }
-    if (g_internalCall) { g_state->realDrawIndexedInstancedIndirect(self, args, off); return; }
-    if (self == g_state->ownerCtx && uiLayerIssueBlocked()) return;
-    gpuFrameCommandIfLive(self);
-    // F45 (TEMPORARY instrument): an indirect draw's instance range is on the GPU; the marker probe only counts it.
-    noteStaleForward(kSlotDrawIndexedInstancedIndirect, reinterpret_cast<const void*>(g_state->realDrawIndexedInstancedIndirect),
-                     "DrawIndexedInstancedIndirect");
-    if (drawCensusArmed()) {
-        drawCensusDrawDirect(self, 'Z', 0, 0, foreignContext(self), args, off);
-    }
-    if (blendProbeWantsDraws() && self == g_state->ownerCtx && g_state->rtv0Eye) blendProbeNoteIndirect();   // TEMPORARY: counted, not replayable
-    if (!foreignContext(self)) {
-        depthProbeNoteIndirectDraw(self, bindingGet(BindSlot::Dsv0));
-        engineVelocityBeforeDraw(self, g_state->rtv0Eye);
-        if (pixelProbeLive(g_state)) pixelProbeBefore(g_state, self);
-    }
+    if (!runtimeFeaturesAllowed()) { g_state->realDrawIndexedInstancedIndirect(self, args, off); return; }
+    if (flatSpaceDustSkipsDraw(self, 'Z', 0, 0)) return;
+    if (self == g_state->ownerCtx && flatTemporalCapturing()) flatTemporalDraw(self, 0, 0);
+    FlatRuntimeDrawScope flatDraw(self, 0, 'Z');
+    if (flatDraw.needsActualDraw()) flatDraw.beginActualDraw(args, off);
     {
-        ConcoursePaneScope pane(self, 0, 0, 0, 'Z', kConcoursePaneCalls);   // withheld like a direct draw; no mirror (the counts are on the GPU)
+        ConcoursePaneScope pane(self, 0, 0, 0, 'Z', kConcoursePaneCalls);   // the outside's indirect draws are withheld like its direct ones; no mirror (the counts are on the GPU)
         if (!pane.withheld()) g_state->realDrawIndexedInstancedIndirect(self, args, off);
     }
-    // Indirect: the GPU-side argument buffer means count/instances are not
-    // knowable here, the same reason drawCensusDrawDirect above logs 0,0.
-    if (!foreignContext(self) && pixelProbeLive(g_state)) pixelProbeAfterEye(g_state, self, 0, 0, true);
+    if (flatDraw.needsActualDraw()) flatDraw.endActualDraw();
+    flatDraw.uiReissue([&] { HdrNitsScope reissueNits(self, self == g_state->ownerCtx && hdrOutputOn()); ReissueClock flatClock(ReissueCaller::FlatUi); g_state->realDrawIndexedInstancedIndirect(self, args, off); });
 }
 
 void STDMETHODCALLTYPE hookedDrawInstancedIndirect(ID3D11DeviceContext* self,
                                                    ID3D11Buffer* args, UINT off) {
-    if (runtimeFlatProfile()) {
-        if (flatSpaceDustSkipsDraw(self, 'Y', 0, 0)) return;
-        if (self == g_state->ownerCtx && flatTemporalCapturing()) flatTemporalDraw(self, 0, 0);
-        FlatRuntimeDrawScope flatDraw(self, 0, 'Y');
-        if (flatDraw.needsActualDraw()) flatDraw.beginActualDraw(args, off);
-        {
-            ConcoursePaneScope pane(self, 0, 0, 0, 'Y', kConcoursePaneCalls);   // the outside's indirect draws are withheld like its direct ones; no mirror (the counts are on the GPU)
-            if (!pane.withheld()) g_state->realDrawInstancedIndirect(self, args, off);
-        }
-        if (flatDraw.needsActualDraw()) flatDraw.endActualDraw();
-        flatDraw.uiReissue([&] { HdrNitsScope reissueNits(self, self == g_state->ownerCtx && hdrOutputOn()); ReissueClock flatClock(ReissueCaller::FlatUi); g_state->realDrawInstancedIndirect(self, args, off); });
-        return;
-    }
-    if (g_internalCall) { g_state->realDrawInstancedIndirect(self, args, off); return; }
-    if (self == g_state->ownerCtx && uiLayerIssueBlocked()) return;
-    gpuFrameCommandIfLive(self);
-    // F45 (TEMPORARY instrument): an indirect draw's instance range is on the GPU; the marker probe only counts it.
-    noteStaleForward(kSlotDrawInstancedIndirect, reinterpret_cast<const void*>(g_state->realDrawInstancedIndirect),
-                     "DrawInstancedIndirect");
-    if (drawCensusArmed()) {
-        drawCensusDrawDirect(self, 'Y', 0, 0, foreignContext(self), args, off);
-    }
-    if (blendProbeWantsDraws() && self == g_state->ownerCtx && g_state->rtv0Eye) blendProbeNoteIndirect();   // TEMPORARY: counted, not replayable
-    if (!foreignContext(self)) {
-        depthProbeNoteIndirectDraw(self, bindingGet(BindSlot::Dsv0));
-        engineVelocityBeforeDraw(self, g_state->rtv0Eye);
-        if (pixelProbeLive(g_state)) pixelProbeBefore(g_state, self);
-    }
+    if (!runtimeFeaturesAllowed()) { g_state->realDrawInstancedIndirect(self, args, off); return; }
+    if (flatSpaceDustSkipsDraw(self, 'Y', 0, 0)) return;
+    if (self == g_state->ownerCtx && flatTemporalCapturing()) flatTemporalDraw(self, 0, 0);
+    FlatRuntimeDrawScope flatDraw(self, 0, 'Y');
+    if (flatDraw.needsActualDraw()) flatDraw.beginActualDraw(args, off);
     {
-        ConcoursePaneScope pane(self, 0, 0, 0, 'Y', kConcoursePaneCalls);   // withheld like a direct draw; no mirror (the counts are on the GPU)
+        ConcoursePaneScope pane(self, 0, 0, 0, 'Y', kConcoursePaneCalls);   // the outside's indirect draws are withheld like its direct ones; no mirror (the counts are on the GPU)
         if (!pane.withheld()) g_state->realDrawInstancedIndirect(self, args, off);
     }
-    if (!foreignContext(self) && pixelProbeLive(g_state)) pixelProbeAfterEye(g_state, self, 0, 0, true);
+    if (flatDraw.needsActualDraw()) flatDraw.endActualDraw();
+    flatDraw.uiReissue([&] { HdrNitsScope reissueNits(self, self == g_state->ownerCtx && hdrOutputOn()); ReissueClock flatClock(ReissueCaller::FlatUi); g_state->realDrawInstancedIndirect(self, args, off); });
 }
 
 void STDMETHODCALLTYPE hookedCopyStructureCount(ID3D11DeviceContext* self,
@@ -4892,317 +4843,145 @@ private:
 void STDMETHODCALLTYPE hookedDraw(ID3D11DeviceContext* self, UINT count, UINT start) {
     if (!runtimeFeaturesAllowed()) { g_state->realDraw(self, count, start); return; }
     if (gpuPassProfileCapturing()) gpuPassProfileNoteDraw(self, 'D', count, 1);
-    if (runtimeFlatProfile()) {
-        if (flatSpaceDustSkipsDraw(self, 'D', count, 1)) return;
-        const bool stationSkip = flatStationSkipsDraw(self);
-        bool hideSkip = false;
-        // Planet patch motion (celestial_motion.h): the flat profile's capture of a colour-pass patch draw, before the game's own issue.
-        if (self == g_state->ownerCtx && celestialMotionLive() && bindingShaderHash(BindSlot::Vs) == kCelestialPatchVs) celestialMotionNoteDraw(self);
-        // TEMPORARY (cockpit_glass_probe.h): the canopy draw's state, before anything substitutes a binding; one load while off.
-        if (cockpitGlassLegacyLive() && self == g_state->ownerCtx) cockpitGlassBeforeDraw(self); if (cockpitGlassProbeLive() && self == g_state->ownerCtx) cockpitGlassProbeDraw(self, 'D', count, 1);
-        ++g_state->thunkHits[kHitDraw];
-        // Capture original game bindings before the temporal scope substitutes
-        // the engine-motion PS/MRT or the output-copy SRV.
-        if (self == g_state->ownerCtx && flatTemporalCapturing()) flatTemporalDraw(self, count, 1);
-        {
-            DrawArgs args;
-            args.base = static_cast<int32_t>(start);
-            flatCensusDraw(self, 'D', count, 1, args);
-            hideSkip = flatCensusSkipsDraw(self, 'D', count);
-        }
-        FlatRuntimeDrawScope flatDraw(self, 1, 'D', count, 0, static_cast<int32_t>(start));
-        if (flatDraw.needsActualDraw()) flatDraw.beginActualDraw();
-        if (flat_pixel_history::g_active) pixelHistoryBefore(self);
-        FlatStationSunGate sun(self, flatDraw, stationSkip, hideSkip);   // built 2026-10-21: only a skipped sun draw is changed (no real call, or a masked one)
-        bool drew = false;
-        {
-            FlatParticleScope particle(self, 'D', count, 1);
-            // visual.star_light_colour (flat_star_light.h): the ring dust's light, for its two draws only; one relaxed load while off.
-            const bool hazeArmed = starLightLive() && self == g_state->ownerCtx;
-            StarLightHazeScope haze(self, hazeArmed, hazeArmed ? bindingShaderHash(BindSlot::Vs) : 0, hazeArmed ? bindingShaderHash(BindSlot::Ps) : 0);
-            HdrNitsScope hdrNits(self, self == g_state->ownerCtx && hdrOutputOn(), flatDraw.outputCopy);   // fix.hdr: the live nits at PS b13 for EDVR's tone and copy shaders
-            ConcoursePaneScope pane(self, count, start, 0, 'D', kConcoursePaneCalls);   // TEMPORARY (concourse_pane.h): the outside's non-indexed draws (beams, flares, the scatter) are withheld here; no mirror, the glass is indexed
-            if (sun.issues() && !pane.withheld()) {
-                g_state->realDraw(self, count, start);
-                drew = true;
-            }
-        }
-        sun.restore();
-        if (flat_pixel_history::g_active) pixelHistoryAfter(self);
-        if (flatDraw.needsActualDraw()) flatDraw.endActualDraw();
-        // visual.cockpit_glass = legacy (cockpit_glass.h): over the game's ice or condensation canopy draw, the legacy dirt, drawn again with EDVR's overlay; one relaxed load otherwise
-        if (!stationSkip && !hideSkip && cockpitGlassLegacyLive() && self == g_state->ownerCtx && cockpitGlassOverlayBegin(self, drew)) { g_state->realDraw(self, count, start); cockpitGlassOverlayEnd(self); }
-        if (!stationSkip && !hideSkip) flatDraw.uiReissue([&] { HdrNitsScope reissueNits(self, self == g_state->ownerCtx && hdrOutputOn()); ReissueClock flatClock(ReissueCaller::FlatUi); g_state->realDraw(self, count, start); });
-        return;
-    }
-    if (g_internalCall) { g_state->realDraw(self, count, start); return; }   // ED-UP's own draw (internal_call_scope.h)
-    gpuFrameCommandIfLive(self);
-    // F45 (TEMPORARY instrument): a non-instanced draw reads instance stream entry 0 (the marker probe's record match); staging copies only.
-    if (cockpitGlassLegacyLive() && self == g_state->ownerCtx) cockpitGlassBeforeDraw(self); if (cockpitGlassProbeLive() && self == g_state->ownerCtx) cockpitGlassProbeDraw(self, 'D', count, 1);   // TEMPORARY (cockpit_glass_probe.h): before the verdict
-    if (self == g_state->ownerCtx) { temporalPassCountDraw(); if (temporalPassWantsDraw()) temporalPassNoteDraw(self); }   // tags the camera write before it / counts a mini-render's draws
-    DrawClock clock;
+    if (flatSpaceDustSkipsDraw(self, 'D', count, 1)) return;
+    const bool stationSkip = flatStationSkipsDraw(self);
+    bool hideSkip = false;
+    // Planet patch motion (celestial_motion.h): the flat profile's capture of a colour-pass patch draw, before the game's own issue.
+    if (self == g_state->ownerCtx && celestialMotionLive() && bindingShaderHash(BindSlot::Vs) == kCelestialPatchVs) celestialMotionNoteDraw(self);
+    // TEMPORARY (cockpit_glass_probe.h): the canopy draw's state, before anything substitutes a binding; one load while off.
+    if (cockpitGlassLegacyLive() && self == g_state->ownerCtx) cockpitGlassBeforeDraw(self); if (cockpitGlassProbeLive() && self == g_state->ownerCtx) cockpitGlassProbeDraw(self, 'D', count, 1);
     ++g_state->thunkHits[kHitDraw];
-    noteStaleForward(kSlotDraw, reinterpret_cast<const void*>(g_state->realDraw),
-                     "Draw");
-    if (quadProbeWants()) g_state->qsBaseVertex = static_cast<INT>(start);
-    DrawArgs args;
-    args.base = static_cast<int32_t>(start);
-    DrawCallFlags flags;   // this draw's own (draw_call_flags.h)
-    const DrawVerdict v = beginPanelOverride(self, 'D', count, 1, args, flags);
-    const bool fast = drawPathFast(v);   // AA off, unclaimed, no subscriber: no verdict scope, no engine velocity (draw_fast_path.h)
-    if (!fast && v == DrawVerdict::kNone && self == g_state->ownerCtx) engineVelocityBeforeDraw(self, g_state->rtv0Eye);
-    if (self == g_state->ownerCtx && pixelProbeLive(g_state)) pixelProbeBefore(g_state, self);
+    // Capture original game bindings before the temporal scope substitutes
+    // the engine-motion PS/MRT or the output-copy SRV.
+    if (self == g_state->ownerCtx && flatTemporalCapturing()) flatTemporalDraw(self, count, 1);
+    {
+        DrawArgs args;
+        args.base = static_cast<int32_t>(start);
+        flatCensusDraw(self, 'D', count, 1, args);
+        hideSkip = flatCensusSkipsDraw(self, 'D', count);
+    }
+    FlatRuntimeDrawScope flatDraw(self, 1, 'D', count, 0, static_cast<int32_t>(start));
+    if (flatDraw.needsActualDraw()) flatDraw.beginActualDraw();
+    if (flat_pixel_history::g_active) pixelHistoryBefore(self);
+    FlatStationSunGate sun(self, flatDraw, stationSkip, hideSkip);   // built 2026-10-21: only a skipped sun draw is changed (no real call, or a masked one)
     bool drew = false;
-    if (fast) {
-        // forwardWithVerdict's own return for the owner's blocked UI layer is kept; the game's draw otherwise as it is issued there.
-        if (!(self == g_state->ownerCtx && uiLayerIssueBlocked())) {
-            const int64_t r0 = clock.on ? qpcNow() : 0;
-            {
-                ConcoursePaneScope pane(self, count, start, 0, 'D', kConcoursePaneCalls);   // TEMPORARY (concourse_pane.h): the outside's non-indexed draws (beams, flares, the scatter) are withheld here; no mirror, the glass is indexed
-                if (!pane.withheld()) {
-                    g_state->realDraw(self, count, start);
-                    drew = true;
-                }
-            }
-            if (clock.on) clock.realCall(r0);
+    {
+        FlatParticleScope particle(self, 'D', count, 1);
+        // visual.star_light_colour (flat_star_light.h): the ring dust's light, for its two draws only; one relaxed load while off.
+        const bool hazeArmed = starLightLive() && self == g_state->ownerCtx;
+        StarLightHazeScope haze(self, hazeArmed, hazeArmed ? bindingShaderHash(BindSlot::Vs) : 0, hazeArmed ? bindingShaderHash(BindSlot::Ps) : 0);
+        HdrNitsScope hdrNits(self, self == g_state->ownerCtx && hdrOutputOn(), flatDraw.outputCopy);   // fix.hdr: the live nits at PS b13 for EDVR's tone and copy shaders
+        ConcoursePaneScope pane(self, count, start, 0, 'D', kConcoursePaneCalls);   // TEMPORARY (concourse_pane.h): the outside's non-indexed draws (beams, flares, the scatter) are withheld here; no mirror, the glass is indexed
+        if (sun.issues() && !pane.withheld()) {
+            g_state->realDraw(self, count, start);
+            drew = true;
         }
-    } else forwardWithVerdict(self, v, flags, 'D', count, 1, args, [&](AlteredDraw altered) {
-        const int64_t r0 = clock.on ? qpcNow() : 0;
-        {
-            GpuCensusAlteredScope timed(self, altered);   // the game's own draw, and only it (gpu_census.h)
-            ConcoursePaneScope pane(self, count, start, 0, 'D', kConcoursePaneCalls);   // TEMPORARY (concourse_pane.h): the outside's non-indexed draws (beams, flares, the scatter) are withheld here; no mirror, the glass is indexed
-            if (!pane.withheld()) {
-                g_state->realDraw(self, count, start);
-                drew = true;
-            }
-        }
-        if (clock.on) clock.realCall(r0);
-        return true;
-    });
-    if (cockpitGlassLegacyLive() && self == g_state->ownerCtx && cockpitGlassOverlayBegin(self, drew)) { g_state->realDraw(self, count, start); cockpitGlassOverlayEnd(self); }
-    if (v == DrawVerdict::kPanel) endPanelOverride(self);
-    if (self == g_state->ownerCtx && pixelProbeLive(g_state)) pixelProbeAfterEye(g_state, self, count, 1, false);
+    }
+    sun.restore();
+    if (flat_pixel_history::g_active) pixelHistoryAfter(self);
+    if (flatDraw.needsActualDraw()) flatDraw.endActualDraw();
+    // visual.cockpit_glass = legacy (cockpit_glass.h): over the game's ice or condensation canopy draw, the legacy dirt, drawn again with EDVR's overlay; one relaxed load otherwise
+    if (!stationSkip && !hideSkip && cockpitGlassLegacyLive() && self == g_state->ownerCtx && cockpitGlassOverlayBegin(self, drew)) { g_state->realDraw(self, count, start); cockpitGlassOverlayEnd(self); }
+    if (!stationSkip && !hideSkip) flatDraw.uiReissue([&] { HdrNitsScope reissueNits(self, self == g_state->ownerCtx && hdrOutputOn()); ReissueClock flatClock(ReissueCaller::FlatUi); g_state->realDraw(self, count, start); });
 }
 void STDMETHODCALLTYPE hookedDrawAuto(ID3D11DeviceContext* self) {
+    if (!runtimeFeaturesAllowed()) { g_state->realDrawAuto(self); return; }
     if (gpuPassProfileCapturing()) gpuPassProfileNoteDraw(self, 'A', 0, 1);
-    if (runtimeFlatProfile()) {
-        if (flatSpaceDustSkipsDraw(self, 'A', 0, 0)) return;
-        if (self == g_state->ownerCtx && flatTemporalCapturing()) flatTemporalDraw(self, 0, 0);
-        FlatRuntimeDrawScope flatDraw(self, 0, 'A');
-        if (flatDraw.needsActualDraw()) flatDraw.beginActualDraw();
-        {
-            ConcoursePaneScope pane(self, 0, 0, 0, 'A', kConcoursePaneCalls);   // the outside's DrawAuto is withheld like its direct draws; no mirror (the count is on the GPU)
-            if (!pane.withheld()) g_state->realDrawAuto(self);
-        }
-        if (flatDraw.needsActualDraw()) flatDraw.endActualDraw();
-        flatDraw.uiReissue([&] { HdrNitsScope reissueNits(self, self == g_state->ownerCtx && hdrOutputOn()); ReissueClock flatClock(ReissueCaller::FlatUi); g_state->realDrawAuto(self); });
-        return;
-    }
-    if (g_internalCall) { g_state->realDrawAuto(self); return; }
-    if (self == g_state->ownerCtx && uiLayerIssueBlocked()) return;
-    gpuFrameCommandIfLive(self);
-    // No verdict on this path: the fast path's decision is the gate and the AA alone (draw_fast_path.h).
-    if (self == g_state->ownerCtx && !drawPathFast(DrawVerdict::kNone)) engineVelocityBeforeDraw(self, g_state->rtv0Eye);
+    if (flatSpaceDustSkipsDraw(self, 'A', 0, 0)) return;
+    if (self == g_state->ownerCtx && flatTemporalCapturing()) flatTemporalDraw(self, 0, 0);
+    FlatRuntimeDrawScope flatDraw(self, 0, 'A');
+    if (flatDraw.needsActualDraw()) flatDraw.beginActualDraw();
     {
-        ConcoursePaneScope pane(self, 0, 0, 0, 'A', kConcoursePaneCalls);   // withheld like a direct draw; no mirror (the count is on the GPU)
+        ConcoursePaneScope pane(self, 0, 0, 0, 'A', kConcoursePaneCalls);   // the outside's DrawAuto is withheld like its direct draws; no mirror (the count is on the GPU)
         if (!pane.withheld()) g_state->realDrawAuto(self);
     }
+    if (flatDraw.needsActualDraw()) flatDraw.endActualDraw();
+    flatDraw.uiReissue([&] { HdrNitsScope reissueNits(self, self == g_state->ownerCtx && hdrOutputOn()); ReissueClock flatClock(ReissueCaller::FlatUi); g_state->realDrawAuto(self); });
 }
 void STDMETHODCALLTYPE hookedDrawIndexed(ID3D11DeviceContext* self, UINT count,
                                          UINT startIndex, INT baseVertex) {
     if (!runtimeFeaturesAllowed()) { g_state->realDrawIndexed(self, count, startIndex, baseVertex); return; }
     if (gpuPassProfileCapturing()) gpuPassProfileNoteDraw(self, 'I', count, 1);
-    if (runtimeFlatProfile()) {
-        if (flatSpaceDustSkipsDraw(self, 'I', count, 1)) return;
-        const bool stationSkip = flatStationSkipsDraw(self);
-        bool hideSkip = false;
-        if (self == g_state->ownerCtx && celestialMotionLive() && bindingShaderHash(BindSlot::Vs) == kCelestialPatchVs) celestialMotionNoteDraw(self);
-        if (cockpitGlassLegacyLive() && self == g_state->ownerCtx) cockpitGlassBeforeDraw(self); if (cockpitGlassProbeLive() && self == g_state->ownerCtx) cockpitGlassProbeDraw(self, 'I', count, 1);   // TEMPORARY (cockpit_glass_probe.h)
-        ++g_state->thunkHits[kHitDrawIndexed];
-        if (self == g_state->ownerCtx && flatTemporalCapturing()) flatTemporalDraw(self, count, 1);
-        {
-            DrawArgs args;
-            args.start = startIndex;
-            args.base = baseVertex;
-            flatCensusDraw(self, 'I', count, 1, args);
-            hideSkip = flatCensusSkipsDraw(self, 'I', count);
-        }
-        FlatRuntimeDrawScope flatDraw(self, 1, 'I', count, startIndex, baseVertex);
-        if (flatDraw.needsActualDraw()) flatDraw.beginActualDraw();
-        if (flat_pixel_history::g_active) pixelHistoryBefore(self);
-        FlatStationSunGate sun(self, flatDraw, stationSkip, hideSkip);
-        bool drew = false;
-        {
-            FlatParticleScope particle(self, 'I', count, 1);
-            // visual.star_light_colour (flat_star_light.h): the ring dust's light, for its two draws only; one relaxed load while off.
-            const bool hazeArmed = starLightLive() && self == g_state->ownerCtx;
-            StarLightHazeScope haze(self, hazeArmed, hazeArmed ? bindingShaderHash(BindSlot::Vs) : 0, hazeArmed ? bindingShaderHash(BindSlot::Ps) : 0);
-            HdrNitsScope hdrNits(self, self == g_state->ownerCtx && hdrOutputOn(), flatDraw.outputCopy);   // fix.hdr: the live nits at PS b13 for EDVR's tone and copy shaders
-            ConcoursePaneScope pane(self, count, startIndex, baseVertex, 'I', kConcoursePaneCalls);
-            if (sun.issues() && !pane.withheld()) {
-                g_state->realDrawIndexed(self, count, startIndex, baseVertex);
-                while (pane.nextMirrorPass()) g_state->realDrawIndexed(self, count, startIndex, baseVertex);   // the mirror: the same draw again (concourse_pane.h)
-                drew = true;
-            }
-        }
-        sun.restore();
-        if (flat_pixel_history::g_active) pixelHistoryAfter(self);
-        if (flatDraw.needsActualDraw()) flatDraw.endActualDraw();
-        if (!stationSkip && !hideSkip && cockpitGlassLegacyLive() && self == g_state->ownerCtx && cockpitGlassOverlayBegin(self, drew)) { g_state->realDrawIndexed(self, count, startIndex, baseVertex); cockpitGlassOverlayEnd(self); }
-        if (!stationSkip && !hideSkip) flatDraw.uiReissue([&] { HdrNitsScope reissueNits(self, self == g_state->ownerCtx && hdrOutputOn()); ReissueClock flatClock(ReissueCaller::FlatUi); g_state->realDrawIndexed(self, count, startIndex, baseVertex); });
-        return;
-    }
-    if (g_internalCall) { g_state->realDrawIndexed(self, count, startIndex, baseVertex); return; }
-    gpuFrameCommandIfLive(self);
-    // F45 (TEMPORARY instrument): a non-instanced draw reads instance stream entry 0 (the marker probe's record match); staging copies only.
-    if (cockpitGlassLegacyLive() && self == g_state->ownerCtx) cockpitGlassBeforeDraw(self); if (cockpitGlassProbeLive() && self == g_state->ownerCtx) cockpitGlassProbeDraw(self, 'I', count, 1);   // TEMPORARY (cockpit_glass_probe.h): before the verdict
-    if (self == g_state->ownerCtx) { temporalPassCountDraw(); if (temporalPassWantsDraw()) temporalPassNoteDraw(self); }
-    DrawClock clock;
+    if (flatSpaceDustSkipsDraw(self, 'I', count, 1)) return;
+    const bool stationSkip = flatStationSkipsDraw(self);
+    bool hideSkip = false;
+    if (self == g_state->ownerCtx && celestialMotionLive() && bindingShaderHash(BindSlot::Vs) == kCelestialPatchVs) celestialMotionNoteDraw(self);
+    if (cockpitGlassLegacyLive() && self == g_state->ownerCtx) cockpitGlassBeforeDraw(self); if (cockpitGlassProbeLive() && self == g_state->ownerCtx) cockpitGlassProbeDraw(self, 'I', count, 1);   // TEMPORARY (cockpit_glass_probe.h)
     ++g_state->thunkHits[kHitDrawIndexed];
-    noteStaleForward(kSlotDrawIndexed,
-                     reinterpret_cast<const void*>(g_state->realDrawIndexed),
-                     "DrawIndexed");
-    DrawArgs args;
-    args.start = startIndex;
-    args.base = baseVertex;
-    DrawCallFlags flags;   // this draw's own (draw_call_flags.h)
-    const DrawVerdict v = beginPanelOverride(self, 'I', count, 1, args, flags);
-    const bool fast = drawPathFast(v);   // draw_fast_path.h
-    if (!fast && v == DrawVerdict::kNone && self == g_state->ownerCtx) engineVelocityBeforeDraw(self, g_state->rtv0Eye);
-    if (self == g_state->ownerCtx && pixelProbeLive(g_state)) pixelProbeBefore(g_state, self);
+    if (self == g_state->ownerCtx && flatTemporalCapturing()) flatTemporalDraw(self, count, 1);
+    {
+        DrawArgs args;
+        args.start = startIndex;
+        args.base = baseVertex;
+        flatCensusDraw(self, 'I', count, 1, args);
+        hideSkip = flatCensusSkipsDraw(self, 'I', count);
+    }
+    FlatRuntimeDrawScope flatDraw(self, 1, 'I', count, startIndex, baseVertex);
+    if (flatDraw.needsActualDraw()) flatDraw.beginActualDraw();
+    if (flat_pixel_history::g_active) pixelHistoryBefore(self);
+    FlatStationSunGate sun(self, flatDraw, stationSkip, hideSkip);
     bool drew = false;
-    if (fast) {
-        if (!(self == g_state->ownerCtx && uiLayerIssueBlocked())) {
-            const int64_t r0 = clock.on ? qpcNow() : 0;
-            {
-                ConcoursePaneScope pane(self, count, startIndex, baseVertex, 'I', kConcoursePaneCalls);   // TEMPORARY (concourse_pane.h)
-                if (!pane.withheld()) {
-                    g_state->realDrawIndexed(self, count, startIndex, baseVertex);
-                    while (pane.nextMirrorPass()) g_state->realDrawIndexed(self, count, startIndex, baseVertex);
-                    drew = true;
-                }
-            }
-            if (clock.on) clock.realCall(r0);
+    {
+        FlatParticleScope particle(self, 'I', count, 1);
+        // visual.star_light_colour (flat_star_light.h): the ring dust's light, for its two draws only; one relaxed load while off.
+        const bool hazeArmed = starLightLive() && self == g_state->ownerCtx;
+        StarLightHazeScope haze(self, hazeArmed, hazeArmed ? bindingShaderHash(BindSlot::Vs) : 0, hazeArmed ? bindingShaderHash(BindSlot::Ps) : 0);
+        HdrNitsScope hdrNits(self, self == g_state->ownerCtx && hdrOutputOn(), flatDraw.outputCopy);   // fix.hdr: the live nits at PS b13 for EDVR's tone and copy shaders
+        ConcoursePaneScope pane(self, count, startIndex, baseVertex, 'I', kConcoursePaneCalls);
+        if (sun.issues() && !pane.withheld()) {
+            g_state->realDrawIndexed(self, count, startIndex, baseVertex);
+            while (pane.nextMirrorPass()) g_state->realDrawIndexed(self, count, startIndex, baseVertex);   // the mirror: the same draw again (concourse_pane.h)
+            drew = true;
         }
-    } else forwardWithVerdict(self, v, flags, 'I', count, 1, args, [&](AlteredDraw altered) {
-        const int64_t r0 = clock.on ? qpcNow() : 0;
-        {
-            GpuCensusAlteredScope timed(self, altered);   // the game's own draw, and only it (gpu_census.h)
-            ConcoursePaneScope pane(self, count, startIndex, baseVertex, 'I', kConcoursePaneCalls);   // TEMPORARY (concourse_pane.h)
-            if (!pane.withheld()) {
-                g_state->realDrawIndexed(self, count, startIndex, baseVertex);
-                while (pane.nextMirrorPass()) g_state->realDrawIndexed(self, count, startIndex, baseVertex);
-                drew = true;
-            }
-        }
-        if (clock.on) clock.realCall(r0);
-        return true;
-    });
-    if (cockpitGlassLegacyLive() && self == g_state->ownerCtx && cockpitGlassOverlayBegin(self, drew)) { g_state->realDrawIndexed(self, count, startIndex, baseVertex); cockpitGlassOverlayEnd(self); }
-    if (v == DrawVerdict::kPanel) endPanelOverride(self);
-    if (self == g_state->ownerCtx && pixelProbeLive(g_state)) pixelProbeAfterEye(g_state, self, count, 1, false);
+    }
+    sun.restore();
+    if (flat_pixel_history::g_active) pixelHistoryAfter(self);
+    if (flatDraw.needsActualDraw()) flatDraw.endActualDraw();
+    if (!stationSkip && !hideSkip && cockpitGlassLegacyLive() && self == g_state->ownerCtx && cockpitGlassOverlayBegin(self, drew)) { g_state->realDrawIndexed(self, count, startIndex, baseVertex); cockpitGlassOverlayEnd(self); }
+    if (!stationSkip && !hideSkip) flatDraw.uiReissue([&] { HdrNitsScope reissueNits(self, self == g_state->ownerCtx && hdrOutputOn()); ReissueClock flatClock(ReissueCaller::FlatUi); g_state->realDrawIndexed(self, count, startIndex, baseVertex); });
 }
 void STDMETHODCALLTYPE hookedDrawInstanced(ID3D11DeviceContext* self, UINT perInstance,
                                            UINT instances, UINT startVertex,
                                            UINT startInstance) {
     if (!runtimeFeaturesAllowed()) { g_state->realDrawInstanced(self, perInstance, instances, startVertex, startInstance); return; }
     if (gpuPassProfileCapturing()) gpuPassProfileNoteDraw(self, 'N', perInstance, instances);
-    if (runtimeFlatProfile()) {
-        if (flatSpaceDustSkipsDraw(self, 'N', perInstance, instances)) return;
-        const bool stationSkip = flatStationSkipsDraw(self);
-        bool hideSkip = false;
-        if (self == g_state->ownerCtx && celestialMotionLive() && bindingShaderHash(BindSlot::Vs) == kCelestialPatchVs) celestialMotionNoteDraw(self);
-        if (cockpitGlassLegacyLive() && self == g_state->ownerCtx) cockpitGlassBeforeDraw(self); if (cockpitGlassProbeLive() && self == g_state->ownerCtx) cockpitGlassProbeDraw(self, 'N', perInstance, instances);   // TEMPORARY (cockpit_glass_probe.h)
-        if (self == g_state->ownerCtx && flatTemporalCapturing())
-            flatTemporalDraw(self, perInstance, instances);
-        {
-            DrawArgs args;
-            args.base = static_cast<int32_t>(startVertex);
-            args.startInstance = startInstance;
-            flatCensusDraw(self, 'N', perInstance, instances, args);
-            hideSkip = flatCensusSkipsDraw(self, 'N', perInstance);
-        }
-        FlatRuntimeDrawScope flatDraw(self, instances, 'N', perInstance, 0,
-                                      static_cast<int32_t>(startVertex), startInstance);
-        if (flatDraw.needsActualDraw()) flatDraw.beginActualDraw();
-        if (flat_pixel_history::g_active) pixelHistoryBefore(self);
-        FlatStationSunGate sun(self, flatDraw, stationSkip, hideSkip);
-        bool drew = false;
-        {
-            FlatParticleScope particle(self, 'N', perInstance, instances);
-            // visual.star_light_colour (flat_star_light.h): the ring dust's light, for its two draws only; one relaxed load while off.
-            const bool hazeArmed = starLightLive() && self == g_state->ownerCtx;
-            StarLightHazeScope haze(self, hazeArmed, hazeArmed ? bindingShaderHash(BindSlot::Vs) : 0, hazeArmed ? bindingShaderHash(BindSlot::Ps) : 0);
-            HdrNitsScope hdrNits(self, self == g_state->ownerCtx && hdrOutputOn(), flatDraw.outputCopy);   // fix.hdr: the live nits at PS b13 for EDVR's tone and copy shaders
-            ConcoursePaneScope pane(self, perInstance, startVertex, 0, 'N', kConcoursePaneCalls);   // TEMPORARY (concourse_pane.h): the outside's non-indexed draws (beams, flares, the scatter) are withheld here; no mirror, the glass is indexed
-            if (sun.issues() && !pane.withheld()) {
-                g_state->realDrawInstanced(self, perInstance, instances, startVertex, startInstance);
-                drew = true;
-            }
-        }
-        sun.restore();
-        if (flat_pixel_history::g_active) pixelHistoryAfter(self);
-        if (flatDraw.needsActualDraw()) flatDraw.endActualDraw(drew && !stationSkip && !hideSkip);
-        if (!stationSkip && !hideSkip && cockpitGlassLegacyLive() && self == g_state->ownerCtx && cockpitGlassOverlayBegin(self, drew)) { g_state->realDrawInstanced(self, perInstance, instances, startVertex, startInstance); cockpitGlassOverlayEnd(self); }
-        if (!stationSkip && !hideSkip) flatDraw.uiReissue([&] { HdrNitsScope reissueNits(self, self == g_state->ownerCtx && hdrOutputOn()); ReissueClock flatClock(ReissueCaller::FlatUi); g_state->realDrawInstanced(self, perInstance, instances, startVertex, startInstance); });
-        return;
+    if (flatSpaceDustSkipsDraw(self, 'N', perInstance, instances)) return;
+    const bool stationSkip = flatStationSkipsDraw(self);
+    bool hideSkip = false;
+    if (self == g_state->ownerCtx && celestialMotionLive() && bindingShaderHash(BindSlot::Vs) == kCelestialPatchVs) celestialMotionNoteDraw(self);
+    if (cockpitGlassLegacyLive() && self == g_state->ownerCtx) cockpitGlassBeforeDraw(self); if (cockpitGlassProbeLive() && self == g_state->ownerCtx) cockpitGlassProbeDraw(self, 'N', perInstance, instances);   // TEMPORARY (cockpit_glass_probe.h)
+    if (self == g_state->ownerCtx && flatTemporalCapturing())
+        flatTemporalDraw(self, perInstance, instances);
+    {
+        DrawArgs args;
+        args.base = static_cast<int32_t>(startVertex);
+        args.startInstance = startInstance;
+        flatCensusDraw(self, 'N', perInstance, instances, args);
+        hideSkip = flatCensusSkipsDraw(self, 'N', perInstance);
     }
-    if (g_internalCall) { g_state->realDrawInstanced(self, perInstance, instances, startVertex, startInstance); return; }
-    gpuFrameCommandIfLive(self);
-    // F44 (TEMPORARY instrument): before the verdict, so the bindings read are the game's; copies into EDVR's staging only.
-    if (cockpitGlassLegacyLive() && self == g_state->ownerCtx) cockpitGlassBeforeDraw(self); if (cockpitGlassProbeLive() && self == g_state->ownerCtx) cockpitGlassProbeDraw(self, 'N', perInstance, instances);   // TEMPORARY (cockpit_glass_probe.h): before the verdict
-    if (self == g_state->ownerCtx) { temporalPassCountDraw(); if (temporalPassWantsDraw()) temporalPassNoteDraw(self); }
-    noteStaleForward(kSlotDrawInstanced, reinterpret_cast<const void*>(g_state->realDrawInstanced),
-                     "DrawInstanced");
-    DrawClock clock;
-    // See hookedDraw: the start vertex, before the call that reads it.
-    if (quadProbeWants()) g_state->qsBaseVertex = static_cast<INT>(startVertex);
-    DrawArgs args;
-    args.base = static_cast<int32_t>(startVertex);
-    args.startInstance = startInstance;
-    DrawCallFlags flags;   // this draw's own (draw_call_flags.h)
-    const DrawVerdict v = beginPanelOverride(self, 'N', perInstance, instances, args, flags);
-    const bool fast = drawPathFast(v);   // draw_fast_path.h
-    if (!fast && v == DrawVerdict::kNone && self == g_state->ownerCtx) {
-        engineVelocityBeforeDraw(self, g_state->rtv0Eye);
-        engineVelocityNoteSkinDraw(self, startInstance, instances);   // F2: a skinned family's draw lists the instance entries it reads
-    }
-    if (self == g_state->ownerCtx && pixelProbeLive(g_state)) pixelProbeBefore(g_state, self);
-    // The glare clamp only ever applies in this thunk -- the train is
-    // DrawInstanced -- so it lives here rather than in the shared tail,
-    // where three other thunks could never receive it.
-    const UINT drawn = g_state->glareClamp && g_state->glareClamp < instances
-                           ? g_state->glareClamp
-                           : instances;
+    FlatRuntimeDrawScope flatDraw(self, instances, 'N', perInstance, 0,
+                                  static_cast<int32_t>(startVertex), startInstance);
+    if (flatDraw.needsActualDraw()) flatDraw.beginActualDraw();
+    if (flat_pixel_history::g_active) pixelHistoryBefore(self);
+    FlatStationSunGate sun(self, flatDraw, stationSkip, hideSkip);
     bool drew = false;
-    if (fast) {
-        if (!(self == g_state->ownerCtx && uiLayerIssueBlocked())) {
-            const int64_t r0 = clock.on ? qpcNow() : 0;
-            {
-                ConcoursePaneScope pane(self, perInstance, startVertex, 0, 'N', kConcoursePaneCalls);   // TEMPORARY (concourse_pane.h): the outside's non-indexed draws (beams, flares, the scatter) are withheld here; no mirror, the glass is indexed
-                if (!pane.withheld()) {
-                    g_state->realDrawInstanced(self, perInstance, drawn, startVertex, startInstance);
-                    drew = true;
-                }
-            }
-            if (clock.on) clock.realCall(r0);
+    {
+        FlatParticleScope particle(self, 'N', perInstance, instances);
+        // visual.star_light_colour (flat_star_light.h): the ring dust's light, for its two draws only; one relaxed load while off.
+        const bool hazeArmed = starLightLive() && self == g_state->ownerCtx;
+        StarLightHazeScope haze(self, hazeArmed, hazeArmed ? bindingShaderHash(BindSlot::Vs) : 0, hazeArmed ? bindingShaderHash(BindSlot::Ps) : 0);
+        HdrNitsScope hdrNits(self, self == g_state->ownerCtx && hdrOutputOn(), flatDraw.outputCopy);   // fix.hdr: the live nits at PS b13 for EDVR's tone and copy shaders
+        ConcoursePaneScope pane(self, perInstance, startVertex, 0, 'N', kConcoursePaneCalls);   // TEMPORARY (concourse_pane.h): the outside's non-indexed draws (beams, flares, the scatter) are withheld here; no mirror, the glass is indexed
+        if (sun.issues() && !pane.withheld()) {
+            g_state->realDrawInstanced(self, perInstance, instances, startVertex, startInstance);
+            drew = true;
         }
-    } else forwardWithVerdict(self, v, flags, 'N', perInstance, drawn, args, [&](AlteredDraw altered) {
-        const int64_t r0 = clock.on ? qpcNow() : 0;
-        {
-            GpuCensusAlteredScope timed(self, altered);   // the game's own draw, and only it (gpu_census.h)
-            ConcoursePaneScope pane(self, perInstance, startVertex, 0, 'N', kConcoursePaneCalls);   // TEMPORARY (concourse_pane.h): the outside's non-indexed draws (beams, flares, the scatter) are withheld here; no mirror, the glass is indexed
-            if (!pane.withheld()) {
-                g_state->realDrawInstanced(self, perInstance, drawn, startVertex, startInstance);
-                drew = true;
-            }
-        }
-        if (clock.on) clock.realCall(r0);
-        return true;
-    });
-    if (cockpitGlassLegacyLive() && self == g_state->ownerCtx && cockpitGlassOverlayBegin(self, drew)) { g_state->realDrawInstanced(self, perInstance, drawn, startVertex, startInstance); cockpitGlassOverlayEnd(self); }
-    if (v == DrawVerdict::kPanel) endPanelOverride(self);
-    if (self == g_state->ownerCtx && pixelProbeLive(g_state)) pixelProbeAfterEye(g_state, self, perInstance, drawn, false);
+    }
+    sun.restore();
+    if (flat_pixel_history::g_active) pixelHistoryAfter(self);
+    if (flatDraw.needsActualDraw()) flatDraw.endActualDraw(drew && !stationSkip && !hideSkip);
+    if (!stationSkip && !hideSkip && cockpitGlassLegacyLive() && self == g_state->ownerCtx && cockpitGlassOverlayBegin(self, drew)) { g_state->realDrawInstanced(self, perInstance, instances, startVertex, startInstance); cockpitGlassOverlayEnd(self); }
+    if (!stationSkip && !hideSkip) flatDraw.uiReissue([&] { HdrNitsScope reissueNits(self, self == g_state->ownerCtx && hdrOutputOn()); ReissueClock flatClock(ReissueCaller::FlatUi); g_state->realDrawInstanced(self, perInstance, instances, startVertex, startInstance); });
 }
 void STDMETHODCALLTYPE hookedDrawIndexedInstanced(ID3D11DeviceContext* self,
                                                   UINT perInstance, UINT instances,
@@ -5210,175 +4989,45 @@ void STDMETHODCALLTYPE hookedDrawIndexedInstanced(ID3D11DeviceContext* self,
                                                   UINT startInstance) {
     if (!runtimeFeaturesAllowed()) { g_state->realDrawIndexedInstanced(self, perInstance, instances, startIndex, baseVertex, startInstance); return; }
     if (gpuPassProfileCapturing()) gpuPassProfileNoteDraw(self, 'X', perInstance, instances);
-    if (runtimeFlatProfile()) {
-        if (flatSpaceDustSkipsDraw(self, 'X', perInstance, instances)) return;
-        const bool stationSkip = flatStationSkipsDraw(self);
-        bool hideSkip = false;
-        if (self == g_state->ownerCtx && celestialMotionLive() && bindingShaderHash(BindSlot::Vs) == kCelestialPatchVs) celestialMotionNoteDraw(self);
-        if (cockpitGlassLegacyLive() && self == g_state->ownerCtx) cockpitGlassBeforeDraw(self); if (cockpitGlassProbeLive() && self == g_state->ownerCtx) cockpitGlassProbeDraw(self, 'X', perInstance, instances);   // TEMPORARY (cockpit_glass_probe.h)
-        if (self == g_state->ownerCtx && flatTemporalCapturing())
-            flatTemporalDraw(self, perInstance, instances);
-        {
-            DrawArgs args;
-            args.start = startIndex;
-            args.base = baseVertex;
-            args.startInstance = startInstance;
-            flatCensusDraw(self, 'X', perInstance, instances, args);
-            hideSkip = flatCensusSkipsDraw(self, 'X', perInstance);
-        }
-        FlatRuntimeDrawScope flatDraw(self, instances, 'X', perInstance, startIndex,
-                                      baseVertex, startInstance);
-        bool drew = false;
-        if (flatDraw.needsActualDraw()) flatDraw.beginActualDraw();
-        if (flat_pixel_history::g_active) pixelHistoryBefore(self);
-        FlatStationSunGate sun(self, flatDraw, stationSkip, hideSkip);
-        {
-            FlatParticleScope particle(self, 'X', perInstance, instances);
-            // visual.star_light_colour (flat_star_light.h): the ring dust's light, for its two draws only; one relaxed load while off.
-            const bool hazeArmed = starLightLive() && self == g_state->ownerCtx;
-            StarLightHazeScope haze(self, hazeArmed, hazeArmed ? bindingShaderHash(BindSlot::Vs) : 0, hazeArmed ? bindingShaderHash(BindSlot::Ps) : 0);
-            HdrNitsScope hdrNits(self, self == g_state->ownerCtx && hdrOutputOn(), flatDraw.outputCopy);   // fix.hdr: the live nits at PS b13 for EDVR's tone and copy shaders
-            ConcoursePaneScope pane(self, perInstance, startIndex, baseVertex, 'X', kConcoursePaneCalls);
-            if (sun.issues() && !pane.withheld()) {
-                g_state->realDrawIndexedInstanced(self, perInstance, instances, startIndex, baseVertex, startInstance);
-                while (pane.nextMirrorPass()) g_state->realDrawIndexedInstanced(self, perInstance, instances, startIndex, baseVertex, startInstance);
-                drew = true;
-            }
-        }
-        sun.restore();
-        if (flat_pixel_history::g_active) pixelHistoryAfter(self);
-        if (flatDraw.needsActualDraw()) flatDraw.endActualDraw();
-        if (!stationSkip && !hideSkip && cockpitGlassLegacyLive() && self == g_state->ownerCtx && cockpitGlassOverlayBegin(self, drew)) { g_state->realDrawIndexedInstanced(self, perInstance, instances, startIndex, baseVertex, startInstance); cockpitGlassOverlayEnd(self); }
-        if (!stationSkip && !hideSkip) flatDraw.uiReissue([&] { HdrNitsScope reissueNits(self, self == g_state->ownerCtx && hdrOutputOn()); ReissueClock flatClock(ReissueCaller::FlatUi); g_state->realDrawIndexedInstanced(self, perInstance, instances, startIndex, baseVertex, startInstance); });
-        return;
+    if (flatSpaceDustSkipsDraw(self, 'X', perInstance, instances)) return;
+    const bool stationSkip = flatStationSkipsDraw(self);
+    bool hideSkip = false;
+    if (self == g_state->ownerCtx && celestialMotionLive() && bindingShaderHash(BindSlot::Vs) == kCelestialPatchVs) celestialMotionNoteDraw(self);
+    if (cockpitGlassLegacyLive() && self == g_state->ownerCtx) cockpitGlassBeforeDraw(self); if (cockpitGlassProbeLive() && self == g_state->ownerCtx) cockpitGlassProbeDraw(self, 'X', perInstance, instances);   // TEMPORARY (cockpit_glass_probe.h)
+    if (self == g_state->ownerCtx && flatTemporalCapturing())
+        flatTemporalDraw(self, perInstance, instances);
+    {
+        DrawArgs args;
+        args.start = startIndex;
+        args.base = baseVertex;
+        args.startInstance = startInstance;
+        flatCensusDraw(self, 'X', perInstance, instances, args);
+        hideSkip = flatCensusSkipsDraw(self, 'X', perInstance);
     }
-    if (g_internalCall) { g_state->realDrawIndexedInstanced(self, perInstance, instances, startIndex, baseVertex, startInstance); return; }
-    gpuFrameCommandIfLive(self);
-    // F44 (TEMPORARY instrument): before the verdict, so the bindings read are the game's; copies into EDVR's staging only.
-    if (cockpitGlassLegacyLive() && self == g_state->ownerCtx) cockpitGlassBeforeDraw(self); if (cockpitGlassProbeLive() && self == g_state->ownerCtx) cockpitGlassProbeDraw(self, 'X', perInstance, instances);   // TEMPORARY (cockpit_glass_probe.h): before the verdict
-    if (self == g_state->ownerCtx) { temporalPassCountDraw(); if (temporalPassWantsDraw()) temporalPassNoteDraw(self); }
-    noteStaleForward(kSlotDrawIndexedInstanced, reinterpret_cast<const void*>(g_state->realDrawIndexedInstanced),
-                     "DrawIndexedInstanced");
-    DrawClock clock;
-    // The sub-draw probe re-issues this draw from the verdict path, which
-    // never sees these arguments. Stashed only while armed.
-    if (g_state->quadSkipArmed || quadProbeWants()) {
-        g_state->qsIndexCount = perInstance;
-        g_state->qsInstances = instances;
-        g_state->qsStartIndex = startIndex;
-        g_state->qsBaseVertex = baseVertex;
-        g_state->qsStartInstance = startInstance;
-    }
-    DrawArgs args;
-    args.start = startIndex;
-    args.base = baseVertex;
-    args.startInstance = startInstance;
-    DrawCallFlags flags;   // this draw's own (draw_call_flags.h)
-    const DrawVerdict v = beginPanelOverride(self, 'X', perInstance, instances, args, flags);
-    // Engine-record velocity (with fix.temporal_aa): nine compares (the Vs, Ps,
-    // Rtv0, Dsv0 and Blend generations, the VsSrv33 and VsCb1 pointers, the eye
-    // and the guarded SRV3); the pool families' substituted shaders and MRT6 are
-    // bound only when the game has rebound something since the last look. After
-    // the verdict, which refreshes rtv0Eye; a draw a verdict claims is left alone.
-    if (v == DrawVerdict::kNone && self == g_state->ownerCtx) {
-        engineVelocityBeforeDraw(self, g_state->rtv0Eye);
-        engineVelocityNoteSkinDraw(self, startInstance, instances);   // F2: a skinned family's draw lists the instance entries it reads
-    }
-    if (self == g_state->ownerCtx && pixelProbeLive(g_state)) pixelProbeBefore(g_state, self);
+    FlatRuntimeDrawScope flatDraw(self, instances, 'X', perInstance, startIndex,
+                                  baseVertex, startInstance);
     bool drew = false;
-    forwardWithVerdict(self, v, flags, 'X', perInstance, instances, args, [&](AlteredDraw altered) {
-        const int64_t r0 = clock.on ? qpcNow() : 0;
-        {
-            // The game's own draw, and only it (gpu_census.h): the weapon and screen motion
-            // reissues below have sections of their own.
-            GpuCensusAlteredScope timed(self, altered);
-            ConcoursePaneScope pane(self, perInstance, startIndex, baseVertex, 'X', kConcoursePaneCalls);   // TEMPORARY (concourse_pane.h)
-            if (!pane.withheld()) {
-                g_state->realDrawIndexedInstanced(self, perInstance, instances, startIndex, baseVertex, startInstance);
-                while (pane.nextMirrorPass())
-                    g_state->realDrawIndexedInstanced(self, perInstance, instances, startIndex,
-                                                      baseVertex, startInstance);
-                drew = true;
-            }
+    if (flatDraw.needsActualDraw()) flatDraw.beginActualDraw();
+    if (flat_pixel_history::g_active) pixelHistoryBefore(self);
+    FlatStationSunGate sun(self, flatDraw, stationSkip, hideSkip);
+    {
+        FlatParticleScope particle(self, 'X', perInstance, instances);
+        // visual.star_light_colour (flat_star_light.h): the ring dust's light, for its two draws only; one relaxed load while off.
+        const bool hazeArmed = starLightLive() && self == g_state->ownerCtx;
+        StarLightHazeScope haze(self, hazeArmed, hazeArmed ? bindingShaderHash(BindSlot::Vs) : 0, hazeArmed ? bindingShaderHash(BindSlot::Ps) : 0);
+        HdrNitsScope hdrNits(self, self == g_state->ownerCtx && hdrOutputOn(), flatDraw.outputCopy);   // fix.hdr: the live nits at PS b13 for EDVR's tone and copy shaders
+        ConcoursePaneScope pane(self, perInstance, startIndex, baseVertex, 'X', kConcoursePaneCalls);
+        if (sun.issues() && !pane.withheld()) {
+            g_state->realDrawIndexedInstanced(self, perInstance, instances, startIndex, baseVertex, startInstance);
+            while (pane.nextMirrorPass()) g_state->realDrawIndexedInstanced(self, perInstance, instances, startIndex, baseVertex, startInstance);
+            drew = true;
         }
-        // Stop the draw-hook clock here: the weapon-motion re-issue below is EDVR's own work, counted under "draw reissue CPU:" and not inside "draw hook CPU:".
-        if (clock.on) clock.realCall(r0);
-        // The weapon's temporal-AA motion vectors, from the pool the draw just read.
-        if (self == g_state->ownerCtx && !g_state->rtv0Eye &&
-            (vsMaySkip(bindingVsMayWant(), kVsMayWeaponMotion) ? (maskNoteSkip(MaskSkip::WeaponMotion), false)
-                                                                : weaponMotionWants(bindingShaderHash(BindSlot::Vs)))) {
-            GpuCensusScope census(self, GpuCensusSection::FrameWeaponMotion);
-            weaponMotionDraw(self, reissueDrawIndexedInstanced<ReissueCaller::WeaponMotion>, perInstance, instances,
-                             startIndex, baseVertex, startInstance);
-        }
-        if(self==g_state->ownerCtx) {
-            // ORDERED BY COST, not by narrative. The common case here is an
-            // ordinary scene draw that none of these three want, and it used
-            // to reach that answer through a shader-hash read, two glitch
-            // predicates and two temporal ones. rtv0Eye, perInstance and
-            // instances are three loads already in registers and they decide
-            // it for everything that is not an eye-pass draw with geometry.
-            //
-            // No verdict changes: recognisedScene had these same three terms
-            // ahead of glitchFrameIsSceneDraw, and temporalWantsAny was only
-            // ever consumed under `recognisedScene &&`. All five predicates
-            // are pure reads of module state -- checked, 2026-09-22 -- so not
-            // calling one cannot change what a later one answers.
-            const bool eyeGeometry = g_state->rtv0Eye && perInstance && instances;
-            const uint64_t sceneVs = eyeGeometry ? bindingShaderHash(BindSlot::Vs) : 0;
-            const bool recognisedScene = eyeGeometry && glitchFrameIsSceneDraw(sceneVs);
-            int temporalEye = -1;
-            // temporalPassRigidDrawMayWant is the callee's own first test (temporal_pass.h), inline, so a build without the temporal pass makes no call.
-            if (recognisedScene && ((temporalPassRigidDrawMayWant(0) && temporalPassWantsRigidDraw(0)) ||
-                                    (temporalPassRigidDrawMayWant(1) && temporalPassWantsRigidDraw(1)))) {
-                int targetIndex = -1;
-                depthProbeCurrentSceneEyeOf(
-                    static_cast<ID3D11DepthStencilView*>(bindingGet(BindSlot::Dsv0)),
-                    &temporalEye, &targetIndex);
-            }
-            const bool temporalWantsScene = recognisedScene &&
-                temporalPassRigidDrawMayWant(temporalEye) && temporalPassWantsRigidDraw(temporalEye);
-            // At most one temporal VS-b1 query per identified eye/frame. A null
-            // binding is still recorded by the temporal provenance as a seen
-            // draw with no mapped write, rather than silently retried later.
-            if (temporalWantsScene) {
-                ID3D11Buffer* scene=nullptr;self->VSGetConstantBuffers(1,1,&scene);
-                temporalPassNoteRigidDraw(temporalEye, scene, sceneVs);
-                if(scene)scene->Release();
-            }
-            // TEMPORARY (the concourse cull's VR bake, concourse_pane.h): while a bake runs, each eye's camera rows (VS b1 269..278) are copied on the GPU at its first
-            // recognised scene draw of the frame. One relaxed load otherwise.
-            if (recognisedScene && concourseVrBakeSnapArmed()) concoursePaneVrBakeSnapDraw(self);
-            // screenMotionLive() is the first term of both (screen_motion.h);
-            // with fix.temporal_aa off these were two calls per draw that only
-            // ever returned. Neither runs for a draw the UI layer took
-            // (ui_layer.h): its pixels are not in the pass's input, and the
-            // bound target and viewport are the layer's.
-            if (screenMotionLive() && !uiLayerRedirecting()) {
-                // The census (issue #38) times screen_motion.cpp's own GPU
-                // work now, not this call site: most calls into either
-                // function return above, at screenMotionLive()'s own flags
-                // or g.sourceFrame!=g.frame, before issuing anything.
-                // The may-want byte (vs_may_want.h) skips the call whose pair test would reject this vertex shader for any pixel shader.
-                const uint8_t mayWant = bindingVsMayWant();
-                if (vsMaySkip(mayWant, kVsMayScreenUi)) maskNoteSkip(MaskSkip::ScreenUi);
-                else screenMotionUiDraw(self,reissueDrawIndexedInstanced<ReissueCaller::ScreenMotionUi>,perInstance,instances,startIndex,baseVertex,startInstance);
-                if (vsMaySkip(mayWant, kVsMayScreenRecognize)) maskNoteSkip(MaskSkip::ScreenRecognize);
-                else screenMotionDraw(self,reissueDrawIndexedInstanced<ReissueCaller::ScreenMotion>,perInstance,instances,startIndex,baseVertex,startInstance);
-            }
-        }
-        return true;  // preserve the existing VR UI re-issue contract
-    });
-    if (cockpitGlassLegacyLive() && self == g_state->ownerCtx && cockpitGlassOverlayBegin(self, drew)) { g_state->realDrawIndexedInstanced(self, perInstance, instances, startIndex, baseVertex, startInstance); cockpitGlassOverlayEnd(self); }
-    if (v == DrawVerdict::kPanel) endPanelOverride(self);
-    if (v == DrawVerdict::kIntroPanel) introPanelEndDraw(self);
-    // The splash's numbers are put away after the draw and the dim have used them (forwardWithVerdict), and the flag with them, on every way out of
-    // that call: it cannot outlive the draw that set it.
-    if (g_state->introCurveThisDraw) {
-        g_state->introCurveThisDraw = false;
-        introCurveEndDraw();
     }
-    if (self == g_state->ownerCtx && pixelProbeLive(g_state)) pixelProbeAfterEye(g_state, self, perInstance, instances, false);
+    sun.restore();
+    if (flat_pixel_history::g_active) pixelHistoryAfter(self);
+    if (flatDraw.needsActualDraw()) flatDraw.endActualDraw();
+    if (!stationSkip && !hideSkip && cockpitGlassLegacyLive() && self == g_state->ownerCtx && cockpitGlassOverlayBegin(self, drew)) { g_state->realDrawIndexedInstanced(self, perInstance, instances, startIndex, baseVertex, startInstance); cockpitGlassOverlayEnd(self); }
+    if (!stationSkip && !hideSkip) flatDraw.uiReissue([&] { HdrNitsScope reissueNits(self, self == g_state->ownerCtx && hdrOutputOn()); ReissueClock flatClock(ReissueCaller::FlatUi); g_state->realDrawIndexedInstanced(self, perInstance, instances, startIndex, baseVertex, startInstance); });
 }
 
 // Read panel_distance_index, refusing anything that cannot be a float index.
@@ -6322,10 +5971,9 @@ void vScreenFrameBoundary() {
     // here, a running one advances, a spent one writes its tables.
     // F6's pixel history (flat_pixel_history.h, diagnostic): the probed frame is reported before the census advances, and armed for the
     // census's first frame once it has started.
-    if (runtimeFlatProfile()) flat_pixel_history::frameEnd(s->ownerCtx);
+    flat_pixel_history::frameEnd(s->ownerCtx);
     tkDrawCensusBoundary.run([&] { drawCensusFrameBoundary(s->frameNo); });
-    if (runtimeFlatProfile())
-        flat_pixel_history::frameStart(edvr::detail::g_drawCensusFramesLeft > 0 && drawCensusFrameOrdinal() == 0, drawCensusArmed());
+    flat_pixel_history::frameStart(edvr::detail::g_drawCensusFramesLeft > 0 && drawCensusFrameOrdinal() == 0, drawCensusArmed());
     gpuPassProfileFrameBoundary(g_state->ownerCtx, s->frameNo, s->eyeW, s->eyeH);
 
 

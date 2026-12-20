@@ -4609,7 +4609,7 @@ void concoursePaneTick(ID3D11Device* device, uint32_t frame, uint64_t nowMs) noe
     const uint32_t prevFrame = g_frameNow.exchange(frame, std::memory_order_relaxed);
     pollConfig(nowMs);
     const JournalRawStatus raw = journalRawStatus();
-    const bool known = journalOnFootKnown() || (runtimeFlatProfile() && raw.gameplay);
+    const bool known = journalOnFootKnown() || raw.gameplay;
     g_social = cc::concourseSocialOnFoot(journalStatusFlags2(), known, raw.gameplay);
     if (g_keyMode && g_keyMode->pressed()) {
         const uint32_t cur = g_mode.load(std::memory_order_relaxed);

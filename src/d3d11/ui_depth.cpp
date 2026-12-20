@@ -2438,11 +2438,11 @@ void uiDepthConfigure(Config& cfg) {
     g_cockpitMetres = kTemporalShipMetres;
     // UI and smoke depth are required inputs of every temporal mode.
     const std::string aa = cfg.getString("fix.temporal_aa", "off");
-    g_passOn = temporalModeEnabledFor(aa, runtimeFlatProfile());
+    g_passOn = temporalModeEnabledFor(aa, true);
     g_keyOn = g_passOn;
     // The legacy fixed bias is NVIDIA-only. Coverage and adaptive history
     // are used by every external, trained engine (NVIDIA's or AMD's).
-    g_trained = temporalExternalEngineFor(aa, runtimeFlatProfile());
+    g_trained = temporalExternalEngineFor(aa, true);
     // The direct list: the flight HUD, then the drives' smoke.
     g_familyCount = 0;
     g_families[g_familyCount++] = kFlightHud;

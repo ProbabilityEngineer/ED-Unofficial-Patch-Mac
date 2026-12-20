@@ -128,7 +128,7 @@ using engine_velocity_family::selfMarkingPair;
 static_assert(kFamilyCount <= kMaxFamilies, "familyDraws holds every family");
 bool anyKeyedPs(uint64_t hash) {
     for (int i = 0; i < kFamilyCount; ++i)
-        if ((!kFamilies[i].flatOnly || runtimeFlatProfile()) && keyedPs(i, hash, runtimeFlatProfile())) return true;
+        if (keyedPs(i, hash, true)) return true;
     return false;
 }
 // The remember gate: a shader the game creates once is kept when any profile's family keys it, because a live
@@ -230,14 +230,13 @@ bool g_skinDeclinedFlat = false;         // armSkinLocked ran in the flat profil
 // (flat_mono_resolve.cpp, prep t17 with debug.w bit 4); only the producer side was VR's alone. Set live by engineVelocitySetFlatSkin.
 std::atomic<bool> g_skinFlatWanted{false};
 // Whether this profile may take the second skin: VR always (as before), flat only with fix.character_motion on.
-inline bool skinProfileAllows() noexcept { return !runtimeFlatProfile() || g_skinFlatWanted.load(std::memory_order_acquire); }
-// The second skin's own GPU work (the join, its clear, the pose table) in the flat profile: run as EDVR's internal compute, so flat's dispatch and
-// binding hooks pass it straight through and do not take it for the game's (FlatRuntimeDispatchScope, the CS binding shadow). VR: unchanged.
+inline bool skinProfileAllows() noexcept { return g_skinFlatWanted.load(std::memory_order_acquire); }
+// The second skin's own GPU work (the join, its clear, the pose table): run as ED-UP's internal compute, so flat's dispatch and
+// binding hooks pass it straight through and do not take it for the game's (FlatRuntimeDispatchScope, the CS binding shadow).
 struct SkinGpuWorkScope {
-    bool flat = runtimeFlatProfile();
     bool previous = g_flatComputeInternal;
-    SkinGpuWorkScope() noexcept { if (flat) g_flatComputeInternal = true; }
-    ~SkinGpuWorkScope() { if (flat) g_flatComputeInternal = previous; }
+    SkinGpuWorkScope() noexcept { g_flatComputeInternal = true; }
+    ~SkinGpuWorkScope() { g_flatComputeInternal = previous; }
     SkinGpuWorkScope(const SkinGpuWorkScope&) = delete;
     SkinGpuWorkScope& operator=(const SkinGpuWorkScope&) = delete;
 };
@@ -768,7 +767,7 @@ void observeEmit(uintptr_t record, uintptr_t owner, int32_t before, int32_t afte
     // a diagnostic: off unless engine motion's diagnostics want it.
     emit::observe(record, owner, before, after, frameNow(), g_lookup.load(std::memory_order_acquire), *g_table, g_emit,
                   g_diagnosticsWanted.load(std::memory_order_relaxed) ? g_census.get() : nullptr,
-                  0,false,nullptr,(flatOriginCaptureEnabled() && runtimeFlatProfile())?&observeRawCurrentPose:nullptr);
+                  0,false,nullptr,flatOriginCaptureEnabled()?&observeRawCurrentPose:nullptr);
     if (sample) {
         g_emitSampled.fetch_add(1, std::memory_order_relaxed);
         g_emitSampledTicks.fetch_add(static_cast<uint64_t>(qpcNow() - t0), std::memory_order_relaxed);
@@ -794,7 +793,7 @@ void observePrimaryEmit(const emit::PrimaryIdentity& identity, uintptr_t owner, 
     } else primaryCopy::invalidateEmission(0); // ownership/fault: no stale CPU claim may survive
     emit::observePrimary(identity,owner,key,position,quaternion,before,after,frameNow(),
                          g_lookup.load(std::memory_order_acquire),*g_table,g_primaryEmit,sink,
-                         (flatOriginCaptureEnabled() && runtimeFlatProfile())?&observeRawCurrentPose:nullptr);
+                         flatOriginCaptureEnabled()?&observeRawCurrentPose:nullptr);
 }
 
 // The engine's pool copier (game job threads, once per copy-list entry). No
@@ -853,13 +852,13 @@ void deriveFamily(int f) {
     // family derived before the second skin was armed: a session that started flat arms it at its first switch to VR
     // (armSkinForProfileLocked), and a family derived in VR just ahead of that must take it too.
     const bool skinArmed = skinProfileAllows() && g_skinWanted.load(std::memory_order_acquire);
-    if (s.derived && (s.derivedFlat != runtimeFlatProfile() || (kFamilies[f].skinned && s.derivedSkin != skinArmed))) {
+    if (s.derived && (kFamilies[f].skinned && s.derivedSkin != skinArmed)) {
         s.patchedVs.clear(); s.patchedPs.clear(); s.guardedPs.clear(); s.psFailed.clear();
         s.psExports.clear(); s.psZeroes.clear();
         s.derived = s.valid = false; s.skin = false; s.skinWhy.clear(); s.reason.clear(); s.inputs = EngineVelocityInputs{};
     }
     if (s.derived) return;
-    s.derivedFlat = runtimeFlatProfile();
+    s.derivedFlat = true;
     s.derivedSkin = skinArmed;
     for (auto& [ptr, info] : g_vs) {
         if (info.family != f) continue;
@@ -1048,7 +1047,7 @@ HookBlend g_hookGameBlend;
 // disagreement), and read directly in VR or while the issue epoch is frozen. The hook record counts only while the
 // OM setters are tracked (flatOmSetTracked, this port's guard).
 ID3D11DepthStencilState* queryDepthState(ID3D11DeviceContext* ctx, Ptr<ID3D11DepthStencilState>& owned) {
-    const bool flat = runtimeFlatProfile() && !flatIssueEpochFrozen();
+    const bool flat = !flatIssueEpochFrozen();
     const uint32_t dsGenNow = bindingGeneration(BindSlot::DepthStencil);
     if (flat && !(g_depthStateMemo.valid && g_depthStateMemo.gen == dsGenNow) &&
         g_hookDepthState.valid && flatOmSetTracked() && g_hookDepthState.gen == dsGenNow) {
@@ -1139,7 +1138,7 @@ bool snapshotOverlayBase(ID3D11DeviceContext* ctx, Eye& e) {
     // The VR profile's eye passes keep MRT6 bound from one substituted draw to the next (nothing puts the game's targets back between
     // draws), so the first overlay draw after a keyed one always found it bound and was declined: a copy from a resource that is bound as a
     // render target is legal and the writes the earlier draws made are ordered before it, so there the copy is taken as it is.
-    if (runtimeFlatProfile()) {
+    {
         ID3D11RenderTargetView* rt[8] = {};
         ctx->OMGetRenderTargets(8, rt, nullptr);
         engineVelocityNoteStateCalls(1);
@@ -1331,7 +1330,7 @@ void readTargets(ID3D11DeviceContext* ctx, TargetRead* out) {
     engineVelocityNoteStateCalls(1);
     ID3D11RenderTargetView*& six = out->rtv[kEngineVelocityTarget];
     bool ours=six && six == g_eyes[kEngineVelocitySourceEye].slotsRtv.Get();
-    if(six && runtimeFlatProfile())for(const auto& plane:g_flatMarkerPlanes)
+    if(six)for(const auto& plane:g_flatMarkerPlanes)
         if(six==plane.rtv.Get()){ours=true;break;}
     if (ours) {
         six->Release();
@@ -1583,7 +1582,7 @@ bool ensureSlots(ID3D11DeviceContext* ctx, Eye& e, int eye, ID3D11Texture2D* dep
     // A single-sample, single-slice scene depth only: MRT6 must match the
     // pass's depth target exactly or the runtime drops the game's draw.
     if (dd.SampleDesc.Count != 1 || dd.ArraySize != 1) { ++g_draw.depthUnsupported; return false; }
-    if(runtimeFlatProfile() && eye==kEngineVelocitySourceEye) {
+    if(eye==kEngineVelocitySourceEye) {
         FlatMarkerPlane* plane=flatMarkerPlane(ctx,depth);
         if(!plane)return false;
         if(e.depth.Get()!=depth || e.slots!=plane->slots) {
@@ -1599,8 +1598,7 @@ bool ensureSlots(ID3D11DeviceContext* ctx, Eye& e, int eye, ID3D11Texture2D* dep
             makeSkinTarget(ctx, e, eye, dd.Width, dd.Height);
         return true;
     }
-    const DXGI_FORMAT slotFormat=runtimeFlatProfile() && eye==kEngineVelocitySourceEye?
-        DXGI_FORMAT_R32G32B32A32_FLOAT:DXGI_FORMAT_R32G32_FLOAT;
+    const DXGI_FORMAT slotFormat = DXGI_FORMAT_R32G32_FLOAT;
     // F2: target 7 beside the slot target, in VR (the eyes and the on-foot source; never in the flat profile) once the feature wants it (a failure to
     // make it is remembered for this size: the eye goes on without it).
     const bool wantSkin = skinProfileAllows() && g_skinWanted.load(std::memory_order_acquire);
@@ -1975,10 +1973,9 @@ bool bindTarget(ID3D11DeviceContext* ctx, Eye& e, ID3D11DepthStencilView* dsv) {
                 Ptr<ID3D11Texture2D> tex;
                 D3D11_TEXTURE2D_DESC td{};
                 if (res && SUCCEEDED(res.As(&tex))) tex->GetDesc(&td);
-                Log::get().note("skin join: target 7 taken by the game (first): format %u, dimension %u, %ux%u (eye target %ux%u), profile %s; "
+                Log::get().note("skin join: target 7 taken by the game (first): format %u, dimension %u, %ux%u (eye target %ux%u), profile flat; "
                                 "the second skin skips that pass binding and its patched draws write nothing to target 7.",
-                                unsigned(d.Format), unsigned(d.ViewDimension), td.Width, td.Height, e.width, e.height,
-                                runtimeFlatProfile() ? "flat" : "VR");
+                                unsigned(d.Format), unsigned(d.ViewDimension), td.Width, td.Height, e.width, e.height);
             }
         }
     }
@@ -2111,7 +2108,7 @@ void slowPath(ID3D11DeviceContext* ctx, bool rtv0Eye) {
     const uint64_t psHash = bindingShaderHash(BindSlot::Ps);
     int eye = -1, target = -1;
     const bool eyePass = rtv0Eye && dsv && depthProbeCurrentSceneEyeOf(dsv, &eye, &target) && (eye == 0 || eye == 1);
-    const int f = familyForProfile(vsHash, runtimeFlatProfile());
+    const int f = familyForProfile(vsHash, true);
     // The self-marking detail shaders (kSelfMarking) can draw in the eye's
     // pass without the eye's colour at slot 0 -- rtv0Eye never names those an
     // eye pass. The capture needs only which eye, and the depth probe's own
@@ -2149,7 +2146,7 @@ void slowPath(ID3D11DeviceContext* ctx, bool rtv0Eye) {
     // the camera term. Guarded in the flat profile's on-foot source pass since 2026-10; in the VR profile's eye passes since 2026-11-02 (the ship hull's
     // stale-slot streaks: under motion the stale pixels' camera term is 18 to 200 px off the joined hull's, docs/kinematic-motion-injection-2026-09-19.md).
     const bool overlayDraw = vsHash == 0x4B621C3D293A069Cull && psHash == 0x2CB80C50F6800E89ull;
-    const bool overlayPair = overlayDraw && ((sourcePass && runtimeFlatProfile()) || (eyePass && !runtimeFlatProfile()));
+    const bool overlayPair = overlayDraw && sourcePass;
     // A different pool producer can change MRT6's substrate. Other scene
     // draws cannot write our private target; their depth writes remain guarded
     // by the consumer's exact DSV comparison.
@@ -2174,7 +2171,7 @@ void slowPath(ID3D11DeviceContext* ctx, bool rtv0Eye) {
     // vertex patch where the family needs one. Nothing -- slot target, clear,
     // snapshot, MRT6 -- is prepared for a draw that cannot export ownership;
     // a declined draw puts the game's state back, as before.
-    if (runtimeFlatProfile() && keyedPs(f, psHash, true)) {
+    if (keyedPs(f, psHash, true)) {
         const auto psInfo = g_ps.find(ps);
         if (psInfo != g_ps.end() && psInfo->second.discards && discardWorkaroundOn(ctx)) {
             ++g_draw.flatWithheld;
@@ -2183,7 +2180,7 @@ void slowPath(ID3D11DeviceContext* ctx, bool rtv0Eye) {
             return;
         }
     }
-    if (!keyedPs(f, psHash, runtimeFlatProfile())) {
+    if (!keyedPs(f, psHash, true)) {
         if (selfMarkPs) {
             // Compatibility path for a marker-bearing shader: latch target
             // 6 without adding a second export. Known hashes are our own
@@ -2246,31 +2243,17 @@ void slowPath(ID3D11DeviceContext* ctx, bool rtv0Eye) {
         e.overlayGroup = false;
         e.rtvGen = e.dsvGen = 0;
         e.bindingStale = false;
-        // In flat profile, flatMarkerPlane() already cleared the slot target on first use this frame and target 7 is
-        // never created; skip opening a dead GpuTimer + census span around an empty no-op.
-        const bool needEyeClear = !runtimeFlatProfile() || (e.skinRtv && eye != kEngineVelocitySourceEye);
-        const float cleared[4] = {-1.0f, 0.0f, 0.0f, 0.0f};
+        const bool needEyeClear = e.skinRtv && eye != kEngineVelocitySourceEye;
         const int clearTimer = needEyeClear ? beginCapture(ctx, kCaptureClear) : -1;
         if (needEyeClear) {
-            // The census (issue #38): the eye-frame's clear, its own span --
-            // a separate call site from the snapshot below, not merged with it.
             GpuCensusScope census(ctx, GpuCensusSection::FrameEngineVelocity);
-            // The flat plane was cleared on its first use this frame. A
-            // pre-world foreign marker must survive the source's first draw.
-            if(!runtimeFlatProfile())ctx->ClearRenderTargetView(e.slotsRtv.Get(), cleared);
-            engineVelocityNoteStateCalls(1);
-            // F2: target 7 starts the eye-frame at zero: valid 0 everywhere, so a pixel no skinned draw wrote is "no history". The on-foot source's
-            // (3808x2142 in the F14 flight, 65 MB) is cleared at its first skinned draw instead (below): most frames on foot draw no character.
-            if (e.skinRtv && eye != kEngineVelocitySourceEye) {
-                const float zero[4] = {0.0f, 0.0f, 0.0f, 0.0f};
-                {
-                    // (F16: this clear alone, nested in the engine velocity span above: the census prices it on its own line)
-                    GpuCensusScope clearCensus(ctx, GpuCensusSection::FrameSkinEyeClear);
-                    ctx->ClearRenderTargetView(e.skinRtv.Get(), zero);
-                }
-                engineVelocityNoteStateCalls(1);
-                ++g_skinStats.eyeFrames;
+            const float zero[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+            {
+                GpuCensusScope clearCensus(ctx, GpuCensusSection::FrameSkinEyeClear);
+                ctx->ClearRenderTargetView(e.skinRtv.Get(), zero);
             }
+            engineVelocityNoteStateCalls(1);
+            ++g_skinStats.eyeFrames;
         }
         endCapture(ctx, clearTimer);
         const int snapTimer = beginCapture(ctx, kCaptureSnapshot);
@@ -2287,7 +2270,7 @@ void slowPath(ID3D11DeviceContext* ctx, bool rtv0Eye) {
     // If no positive odd slot has been written onto this flat plane yet this frame, every pixel has slots.x <= 0, so
     // the guarded shader's (base.x == slotCode >= 1) check is mathematically false everywhere; skip the full-frame copy.
     bool flatPlaneCleanForOverlay = false;
-    if (overlayPair && runtimeFlatProfile() && eye == kEngineVelocitySourceEye && !(e.overlayGroup && e.overlayBaseSrv)) {
+    if (overlayPair && eye == kEngineVelocitySourceEye && !(e.overlayGroup && e.overlayBaseSrv)) {
         for (const auto& plane : g_flatMarkerPlanes) {
             if (plane.depth.Get() == e.depth.Get() && plane.frame == frame) {
                 flatPlaneCleanForOverlay = !plane.hasPositiveOddWrite;
@@ -2380,7 +2363,7 @@ void slowPath(ID3D11DeviceContext* ctx, bool rtv0Eye) {
         // game's blend binding. A later run of substituted draws under the same generation has the same state, so it
         // does not read it again; the sampled frames read it as well and compare.
         const uint32_t blendGenNow = bindingGeneration(BindSlot::Blend);
-        const bool flat = runtimeFlatProfile() && g_flatGame.saved;   // the lazy bracket's draw, not VR's
+        const bool flat = g_flatGame.saved;
         if (flat && !(g_gameBlendMemo.valid && g_gameBlendMemo.gen == blendGenNow) &&
             g_hookGameBlend.valid && g_hookGameBlend.gen == blendGenNow) {
             g_gameBlendMemo.state = g_hookGameBlend.state;
@@ -2496,8 +2479,8 @@ void slowPath(ID3D11DeviceContext* ctx, bool rtv0Eye) {
                 g_guardVerified.game = gameSrv;
             }
             if (++g_draw.overlayGuardedDraws == 1)
-                Log::get().note("engine motion: %soverlay guard active at frame %u: exact BBE/DB3E, %ux%u base, "
-                                "private PS t3, original depth/stencil state retained.", runtimeFlatProfile() ? "flat " : "", frame, e.width, e.height);
+                Log::get().note("engine motion: flat overlay guard active at frame %u: exact BBE/DB3E, %ux%u base, "
+                                "private PS t3, original depth/stencil state retained.", frame, e.width, e.height);
         }
     }
     if (psInstalled) ++g_draw.settersSkipped;
@@ -2552,7 +2535,7 @@ void slowPath(ID3D11DeviceContext* ctx, bool rtv0Eye) {
     // The eye is usable only now: a draw that exports ownership is about to
     // be issued (MRT6 bound alone once counted as written).
     e.written = true;
-    if (runtimeFlatProfile() && eye == kEngineVelocitySourceEye) {
+    if (eye == kEngineVelocitySourceEye) {
         for (auto& plane : g_flatMarkerPlanes) {
             if (plane.depth.Get() == e.depth.Get() && plane.frame == frame) {
                 plane.hasPositiveOddWrite = true;
@@ -2841,7 +2824,7 @@ void summaryLocked(uint64_t now, ID3D11DeviceContext* ctx) {
     // The flat draw bracket's lazy form (engine_velocity.h): how many substituted draws there were, how many runs of
     // them EDVR's state was bound for, how many draws found it still bound from the one before, why the game's state
     // was put back, and what a substituted draw cost the context in calls. Flat only.
-    if (runtimeFlatProfile()) {
+    {
         uint64_t substituted = 0;
         for (uint64_t n : familyDraws) substituted += n;
         const auto& by = g_draw.flatFlushBy;
@@ -2967,17 +2950,17 @@ void summaryLocked(uint64_t now, ID3D11DeviceContext* ctx) {
     }
     if (g_draw.overlayCopies || g_draw.overlayGuardedDraws || g_guardedFast || g_draw.overlayDeclinedState ||
         g_draw.overlayDeclinedCreate || g_draw.overlayDeclinedShader)
-        Log::get().note("engine motion: %soverlay guard: copies %llu (%.1f MB), guarded draws %llu, "
+        Log::get().note("engine motion: flat overlay guard: copies %llu (%.1f MB), guarded draws %llu, "
                         "declined state %llu, resource %llu, shader %llu.",
-                        runtimeFlatProfile() ? "flat " : "", u(g_draw.overlayCopies), double(g_draw.overlayBytes) / 1e6, u(g_draw.overlayGuardedDraws + g_guardedFast),
+                        u(g_draw.overlayCopies), double(g_draw.overlayBytes) / 1e6, u(g_draw.overlayGuardedDraws + g_guardedFast),
                         u(g_draw.overlayDeclinedState), u(g_draw.overlayDeclinedCreate), u(g_draw.overlayDeclinedShader));
     if (g_draw.depthlessDeclined)
-        Log::get().note("engine motion: %skeyed draws that write no depth, drawn as the game's (their slot would not be the depth's surface): %llu, "
+        Log::get().note("engine motion: flat keyed draws that write no depth, drawn as the game's (their slot would not be the depth's surface): %llu, "
                         "last vs %016llX ps %016llX.",
-                        runtimeFlatProfile() ? "flat " : "", u(g_draw.depthlessDeclined), u(g_draw.depthlessVs), u(g_draw.depthlessPs));
+                        u(g_draw.depthlessDeclined), u(g_draw.depthlessVs), u(g_draw.depthlessPs));
     if (g_draw.depthFallbackCacheBypasses)
-        Log::get().note("engine motion: %sdepth-stencil shortcut fell back; bypassed DrawCache on %llu keyed draws (re-asking OMGetDepthStencilState).",
-                        runtimeFlatProfile() ? "flat " : "", u(g_draw.depthFallbackCacheBypasses));
+        Log::get().note("engine motion: flat depth-stencil shortcut fell back; bypassed DrawCache on %llu keyed draws (re-asking OMGetDepthStencilState).",
+                        u(g_draw.depthFallbackCacheBypasses));
     if (g_draw.selfMarkSeen || g_draw.selfMarkBinds)
         Log::get().note("engine motion: self-marking pixel shaders at the draw path: %llu draws seen, %llu with no "
                         "eye attributable (not the eye's colour at slot 0, and the depth probe named none), %llu "
@@ -3261,22 +3244,13 @@ void armSkinLocked() {
     if (state == SkinHookState::Armed) Log::get().note("%s", line);
     else Log::get().note("skin join: %s", line);
     g_skinWanted.store(true, std::memory_order_release);
-    Log::get().note("skin join: the second skin is live (%s): the skinned characters' vertex shaders (vs_D99A, 61AE, 114A, 7B0D, 8B58, A6A3) compute last frame's position "
+    Log::get().note("skin join: the second skin is live (flat, fix.character_motion): the skinned characters' vertex shaders (vs_D99A, 61AE, 114A, 7B0D, 8B58, A6A3) compute last frame's position "
                     "from last frame's palette and pose and the keyed pixel shaders export it to target 7; identity from the %s, checked against the palette "
                     "chain's own job table every frame. A character it cannot join has no history for that frame, never a guess.",
-                    runtimeFlatProfile() ? "flat, fix.character_motion" : "VR",
                     state == SkinHookState::Armed ? "game's entry list (read-only hook), the table's prefix as the fallback" : "job table's prefix");
 }
 
-// A session that started in the flat profile declined the second skin when engine motion went live (armSkinLocked). The profile
-// switch to VR reaches engineVelocityConfigure again with engine motion already live, which has nothing else to do, so this is
-// the ask: arm it once, now, before the first VR draw derives the skinned families. Only for the decline above: a VR session whose
-// emit hook came up late, or whose arm was never owed, is left as it was.
-void armSkinForProfileLocked() {
-    if (!g_skinDeclinedFlat || runtimeFlatProfile() || !g_emitLive.load(std::memory_order_acquire)) return;
-    Log::get().note("skin join: the session started in the flat profile and is now in VR: arming the second skin at the switch.");
-    armSkinLocked();
-}
+void armSkinForProfileLocked() {}
 }  // namespace engine_velocity_detail
 
 void engineVelocityConfigure(bool on) {
@@ -3336,7 +3310,6 @@ bool engineVelocitySetFlatSkin(bool want) {
     engine_velocity_family::g_flatSkinnedFamilies.store(want, std::memory_order_relaxed);
     Log::get().note("skin join: fix.character_motion %s: the flat profile %s the skinned characters' families (vs_8B58, 7B0D, 114A, D99A, A6A3, 01DA, 33A5).",
                     want ? "on" : "off", want ? "keys" : "no longer keys");
-    if (!runtimeFlatProfile()) return true;
     if (want) {
         if (live.load(std::memory_order_acquire) && g_emitLive.load(std::memory_order_acquire) && !g_skinWanted.load(std::memory_order_acquire))
             armSkinLocked();
@@ -3467,7 +3440,7 @@ bool engineVelocityFlatDomainBeginDraw(ID3D11DeviceContext* ctx,ID3D11Texture2D*
     const bool pool=domain!=FlatEngineDomain::World;
     auto fail=[&](const char* why){if(reason)*reason=why;return false;};
     if(reason)*reason=nullptr;
-    if(!runtimeFlatProfile() || !ctx || !depth ||
+    if(!ctx || !depth ||
        ctx->GetType()!=D3D11_DEVICE_CONTEXT_IMMEDIATE)return fail("flat-domain-invalid-input");
     if(domain==FlatEngineDomain::ForeignPool) {
         if(!writerToken || writerToken>0xffffffu)return fail("flat-domain-writer-token-unavailable");
@@ -3616,7 +3589,7 @@ bool engineVelocityFlatDomainBeginDraw(ID3D11DeviceContext* ctx,ID3D11Texture2D*
     return true;
 }
 bool engineVelocityFlatSourceShaders(ID3D11DeviceContext* ctx,uint64_t vsHash,uint64_t psHash) {
-    if(!ctx||!runtimeFlatProfile())return false;
+    if(!ctx)return false;
     Ptr<ID3D11VertexShader> vs;Ptr<ID3D11PixelShader> ps;
     ctx->VSGetShader(&vs,nullptr,nullptr);ctx->PSGetShader(&ps,nullptr,nullptr);
     static uint64_t s_auxNullEpoch=0;
@@ -3826,7 +3799,7 @@ void beforeDrawSlow(ID3D11DeviceContext* ctx, bool rtv0Eye) {
     // The common case -- not a pool family's vertex shader, nothing of ours
     // bound -- costs no lock (terrain, the interface, every other pass).
     if (!g_anyBound.load(std::memory_order_acquire) &&
-        quickFamilyForProfile(bindingShaderHash(BindSlot::Vs), runtimeFlatProfile()) < 0) {
+        quickFamilyForProfile(bindingShaderHash(BindSlot::Vs), true) < 0) {
         cache.family = -1;
         cache.skin = false;
         ++g_draw.quickPaths;
@@ -4020,7 +3993,7 @@ void psShadowProbeSampled(ID3D11DeviceContext* ctx) {
 void engineVelocityNotePresentFrame(uint32_t presentFrame) noexcept {
     const uint32_t prev = g_frame.exchange(presentFrame, std::memory_order_acq_rel);
     g_prevFrame.store(prev, std::memory_order_release);
-    flatOriginWitnessFrameBoundary(presentFrame,flatOriginCaptureEnabled() && runtimeFlatProfile(),g_emitLive.load(std::memory_order_acquire));
+    flatOriginWitnessFrameBoundary(presentFrame,flatOriginCaptureEnabled(),g_emitLive.load(std::memory_order_acquire));
 }
 
 void engineVelocityNoteFlatOutputExtent(uint32_t width, uint32_t height) noexcept {
@@ -4119,7 +4092,7 @@ void engineVelocityFrameBoundary(ID3D11DeviceContext* ctx, bool clockAlreadyAdva
         const uint64_t packedOut = g_flatOutputExtent.load(std::memory_order_acquire);
         const uint32_t outputW = static_cast<uint32_t>(packedOut >> 32);
         const uint32_t outputH = static_cast<uint32_t>(packedOut & 0xFFFFFFFFu);
-        if (runtimeFlatProfile() && source.depth &&
+        if (source.depth &&
             flatDepthSlotEvictReason(frame, source.frame, source.width, source.height, activeW, activeH,
                                      outputW, outputH, kSourceIdleFrames,
                                      kFlatDepthSlotSizeMismatchGraceFrames) == FlatDepthEvictReason::SizeMismatch) {
@@ -4238,10 +4211,10 @@ bool engineVelocityTakeCaptureGpu(EngineVelocityCaptureGpu* out) {
 }
 
 bool engineVelocityPoolFamilyVs(uint64_t vsHash) noexcept {
-    return familyForProfile(vsHash, runtimeFlatProfile()) >= 0;
+    return familyForProfile(vsHash, true) >= 0;
 }
 bool engineVelocityPoolFamilyPair(uint64_t vsHash, uint64_t psHash) noexcept {
-    return keyedPs(familyForProfile(vsHash, runtimeFlatProfile()), psHash, runtimeFlatProfile());
+    return keyedPs(familyForProfile(vsHash, true), psHash, true);
 }
 
 void engineVelocityNoteSource(ID3D11Texture2D* sourceDepth, ID3D11Buffer* sceneConstants,
@@ -4294,7 +4267,7 @@ bool engineVelocitySourceViews(ID3D11Texture2D* sourceDepth, EngineVelocityViews
 
 bool engineVelocityPrepareSourceFree(ID3D11DeviceContext* ctx, ID3D11Texture2D* sceneDepth, ID3D11Buffer* sceneConstants,
                                      const float (&rows)[6][4]) {
-    if (!ctx || !sceneDepth || !runtimeFlatProfile() || !live.load(std::memory_order_acquire) ||
+    if (!ctx || !sceneDepth || !live.load(std::memory_order_acquire) ||
         !g_emitLive.load(std::memory_order_acquire)) return false;
     std::lock_guard<std::recursive_mutex> lock(g_mutex);
     Eye& e = g_eyes[kEngineVelocitySourceEye];

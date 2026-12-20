@@ -79,9 +79,8 @@ float stopsOf(float strength) {
 // What one pass is counted in. VR sharpens each eye it submits; the flat
 // profile sharpens one frame a call (flat_sharpen.h), and its log says frames,
 // because "per eye" there would read as a stereo pair that does not exist.
-bool flatPass() { return runtimeFlatProfile(); }
-const char* perUnit() { return flatPass() ? "frame" : "eye"; }
-const char* unitsSharpened() { return flatPass() ? "frames" : "eye-submits"; }
+const char* perUnit() { return "frame"; }
+const char* unitsSharpened() { return "frames"; }
 
 // The format allowlist, shared with the temporal pass (temporal_pass.cpp)
 // -- typeless and UNORM families read and written through the family's
@@ -716,11 +715,9 @@ void* sharpenInner(void* srcTex, int eye, const float* bounds, float strength) {
                     viaCopy ? " (copied out first: the source refuses a "
                               "shader view)"
                             : "",
-                    flatPass()
-                        ? "on the temporal resolve's output, before the game's "
-                          "own output copy -- the interface is drawn after it "
-                          "and is not sharpened"
-                        : "the last pass before the frame leaves");
+                    "on the temporal resolve's output, before the game's "
+                    "own output copy -- the interface is drawn after it "
+                    "and is not sharpened");
             }
         } else {
             failOnce("the parameter buffer could not be written");
@@ -763,13 +760,11 @@ void sharpenPassTick(ID3D11DeviceContext* ctx) {
     // on is a frame -- and it is said only if none has come (g_treats).
     // Otherwise the other half's absence, said from this side (the resolve's
     // note, for the same reason).
-    const bool say = flatPass()
-        ? g_treats == 0
-        : !glitchConsumerPresent() && !nativeSharpenActive();
+    const bool say = g_treats == 0;
     if (!say) return;
     g_noHookNoted = true;
     char text[640];
-    sharpenPassNeverRanText(text, sizeof(text), flatPass(),
+    sharpenPassNeverRanText(text, sizeof(text), true,
                             temporalModeEnabled(Config::get().activeTemporalMode()),
                             g_strength);
     Log::get().note("%s", text);

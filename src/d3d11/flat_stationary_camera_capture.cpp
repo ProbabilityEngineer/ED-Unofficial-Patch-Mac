@@ -287,7 +287,7 @@ void rendererDetour(uintptr_t owner, uintptr_t source, uintptr_t helper) {
     g_eyeSourceEpoch=previousEpoch; g_eyeSourceOrdinal=previousOrdinal;
     if (manual) e.inflight.fetch_sub(1,std::memory_order_acq_rel);
     if (watch) mapObserve(s, source);
-    if (automatic && runtimeFlatProfile()) observeSource(owner, source, helper, caller, before, beforeRead, epoch);
+    if (automatic && runtimeFeaturesAllowed()) observeSource(owner, source, helper, caller, before, beforeRead, epoch);
     else if (automatic) {
         s.profileDropped.store(true, std::memory_order_release);
         if (!watch) s.gate.store(0, std::memory_order_release);
@@ -526,7 +526,7 @@ void report(State& s, uint64_t frame) noexcept {
 
 void flatStationaryCameraFrame(uint64_t completedFrame) noexcept {
     if (!flatOriginCaptureEnabled()) return;
-    if (!runtimeFlatProfile()) return;
+    if (!runtimeFeaturesAllowed()) return;
     State* state = ensureState();
     if (!state) {
         static bool noted = false;
@@ -599,7 +599,6 @@ void flatStationaryCameraFrame(uint64_t completedFrame) noexcept {
 void flatStationaryCameraSceneCandidate(uint64_t frame, const float camera[6][4],
                                         const void* depth) noexcept {
     if (!flatOriginCaptureEnabled()) return;
-    if (!runtimeFlatProfile()) return;
     State* state = stateOrNull();
     if (!state) return;
     State& s = *state;
@@ -611,7 +610,6 @@ void flatStationaryCameraSceneCandidate(uint64_t frame, const float camera[6][4]
 
 void flatStationaryCameraSceneRejected(uint64_t frame, const char* reason) noexcept {
     if (!flatOriginCaptureEnabled()) return;
-    if (!runtimeFlatProfile()) return;
     State* state = stateOrNull();
     if (!state) return;
     State& s = *state;
@@ -623,7 +621,7 @@ void flatStationaryCameraSceneRejected(uint64_t frame, const char* reason) noexc
 void flatStationaryCameraSelected(uint64_t frame, const float camera[6][4], bool reset,
                                    bool menuContract, const void* depth) noexcept {
     if (!flatOriginCaptureEnabled()) return;
-    if (!runtimeFlatProfile() || !camera || !depth || menuContract) return;
+    if (!camera || !depth || menuContract) return;
     State* state = stateOrNull();
     if (!state) return;
     State& s = *state;
@@ -642,8 +640,7 @@ void flatStationaryCameraRefresh(uintptr_t camera, uintptr_t ctx, uint64_t callN
     State* state = stateOrNull();
     if (!state) return; // existing refresh hook can precede this instrument's first Present
     State& s = *state;
-    if (!runtimeFlatProfile()) {
-        // The map watch holds the gate open in the VR profile: not a capture's profile drop.
+    if (!runtimeFeaturesAllowed()) {
         if (s.gate.load(std::memory_order_acquire) && !s.mapWatch.load(std::memory_order_acquire)) {
             s.profileDropped.store(true, std::memory_order_release);
             s.gate.store(0, std::memory_order_release);
@@ -844,85 +841,7 @@ bool flatStationaryCameraEyeWrite(const wchar_t* path) noexcept {
 // ---- The VR map camera (docs/galaxy-map-vr-2026-11-03.md, Fix 2) ----------------------------------------------------------------------------------------
 // The watch on the renderer hook: stage 0 of each camera source, read after the game's renderer returns, published for the frame thread and the draw
 // threads (map_camera_core.h). VR profile only; the flat profile's capture above is as it was.
-void mapCameraFrame() noexcept {
-    State* existing = stateOrNull();
-    if (runtimeFlatProfile()) {
-        // A live switch to flat: the watch stands down and the gate stays open only for a capture that wants it. Switching back restores it.
-        if (!existing || !existing->mapWatch.load(std::memory_order_acquire)) return;
-        State& f = *existing;
-        f.mapWatch.store(false, std::memory_order_release);
-        if (!f.automaticLive.load(std::memory_order_acquire) && !f.eye.live.load(std::memory_order_acquire)) f.gate.store(0, std::memory_order_release);
-        f.mapGalaxyOpen.store(false, std::memory_order_release);
-        f.mapAnyOpen.store(false, std::memory_order_release);
-        f.mapGalaxyHold = mapcam::Hold::closedAt(f.map.galaxyPublishes());   // the counters keep their values: seeded, so the first VR frame after the switch back is no map opening
-        f.mapSystemHold = mapcam::Hold::closedAt(f.map.systemPublishes());
-        f.mapWasOpen = false;
-        return;
-    }
-    State* sp = allocateState();
-    if (!sp) {
-        static bool noted = false;
-        if (!noted) { noted = true; Log::get().note("map camera: the watch is off: its storage could not be allocated"); }
-        return;
-    }
-    State& s = *sp;
-    ++s.mapFrame;
-    if (!s.mapWatch.load(std::memory_order_acquire)) {
-        if (s.mapStood) return;
-        if (!s.hook.installed()) {
-            const uint64_t now = GetTickCount64();
-            if (s.mapTries && now - s.mapLastTryMs < 1000) return;
-            s.mapLastTryMs = now;
-            ++s.mapTries;
-            uint32_t missing = 0;
-            // Quiet while an unknown build's signatures are still resolving in the background (install() says it each time it fails).
-            const bool found = gameRvasFound(kHookRvas, std::size(kHookRvas), &missing) &&
-                gameRvasFound(stationcam::kGameRvas, stationcam::kGameAddresses, &missing);
-            if (!found || !install(s)) {
-                const char* why = !found ? "not-found-by-signature" : s.waitReason;
-                const bool transient = !found || std::strcmp(why, "game-module-unavailable") == 0;
-                if (!transient || s.mapTries >= 30) {
-                    s.mapStood = true;
-                    Log::get().note("map camera: the watch stands down after %u tries (%s): no map pose, so a map frame takes no history and the map's draws stay in the scene",
-                                    s.mapTries, why);
-                }
-                return;
-            }
-        }
-        s.mapWatch.store(true, std::memory_order_release);
-        s.mapWatchEver.store(true, std::memory_order_release);
-        s.gate.store(1, std::memory_order_release);
-        if (!s.mapOnSaid) {
-            s.mapOnSaid = true;
-            Log::get().note("map camera: the watch is on (VR profile): the renderer hook reads stage 0 of each camera source after the game's renderer returns; "
-                            "\"GalaxyMapView\" and \"SystemMapView\" publish a pose; no game getter called, nothing written");
-        }
-    }
-    const bool galaxy = s.mapGalaxyHold.step(s.mapFrame, s.map.galaxyPublishes());
-    const bool systemOpen = s.mapSystemHold.step(s.mapFrame, s.map.systemPublishes());
-    s.mapGalaxyOpen.store(galaxy, std::memory_order_release);
-    s.mapAnyOpen.store(galaxy || systemOpen, std::memory_order_release);
-    if ((galaxy || systemOpen) != s.mapWasOpen && s.mapEdgeNotes < 32) {
-        ++s.mapEdgeNotes;
-        Log::get().note("map camera: %s (%s); %llu map publishes, %llu of them moved the map so far",
-                        (galaxy || systemOpen) ? "a map is open" : "the map closed", galaxy ? "Galaxy Map" : systemOpen ? "System Map" : "last view",
-                        static_cast<unsigned long long>(s.map.galaxyPublishes() + s.map.systemPublishes()),
-                        static_cast<unsigned long long>(s.map.changes()));
-    }
-    s.mapWasOpen = galaxy || systemOpen;
-    // Each distinct stage 0 name once (at most mapcam::kMaxNames in a session): the flight names the screens' stages.
-    for (unsigned n = s.map.nameCount(); s.mapNamesSaid < n; ++s.mapNamesSaid) {
-        const float* at = s.map.namePosition(s.mapNamesSaid);
-        const char* name = s.map.nameAt(s.mapNamesSaid);
-        const mapcam::View v = mapcam::viewOfName(name);
-        Log::get().note("map camera: camera source stage 0 is named \"%s\" at (%.1f %.1f %.1f)%s", name, at ? at[0] : 0.0f, at ? at[1] : 0.0f, at ? at[2] : 0.0f,
-                        v == mapcam::View::kGalaxy ? ": the Galaxy Map's view" : v == mapcam::View::kSystem ? ": the System Map's view (unproven)" : "");
-    }
-    if (s.mapNamesSaid >= mapcam::kMaxNames && !s.mapNamesFullSaid) {
-        s.mapNamesFullSaid = true;
-        Log::get().note("map camera: %u stage 0 names said; later new names are not", mapcam::kMaxNames);
-    }
-}
+void mapCameraFrame() noexcept {}
 bool mapCameraGalaxyOpen() noexcept {
     const State* s = stateOrNull();
     return s && s->mapGalaxyOpen.load(std::memory_order_acquire);

@@ -202,7 +202,7 @@ void flatBackOff(const char* what, const char* why) {
     Log::get().note("ui quality: flat layer: %s backs off for %llu s (back-off %u this session) -- %s. The cockpit HUD is "
                     "drawn as it always was until it re-arms.",
                     what, static_cast<unsigned long long>(ms / 1000), g_flatBackOffs, why ? why : "a refusal");
-    if (runtimeFlatProfile() && std::strcmp(what, "the HDR HUD path") == 0) flatUiTrailReport();
+    if (std::strcmp(what, "the HDR HUD path") == 0) flatUiTrailReport();
 }
 
 // VR's HDR HUD path, the sharp weapons layer, the VR layer itself, and the shield ripple back off on timers of their own,
@@ -220,20 +220,7 @@ void crispStandDown(const char* why) {
     if (g_crispStoodDown) return;
     g_crispStoodDown = true;
     refreshLive();
-    if (runtimeFlatProfile()) {
-        flatBackOff("the HDR HUD path", why);
-        return;
-    }
-    const uint64_t now = backOffNowMs();
-    const uint64_t ms = backOffAdvance(now);
-    g_crispBackOffUntilMs = now + ms;
-    g_crispBackOffNo = g_flatBackOffs;
-    Log::get().note(
-        "ui quality: the HDR HUD path stands down for %llu s (back-off %u this session) -- %s. The "
-        "cockpit's holo panels, flight HUD, target sprite and holograms are drawn as they always "
-        "were (the rest of the layer is unaffected). It re-arms by itself after the back-off, and a failure in a row backs off longer "
-        "(2 s, 4, 8, 16, then 30 s); turning fix.ui_quality off and on re-arms it at once.",
-        static_cast<unsigned long long>(ms / 1000), g_flatBackOffs, why ? why : "a refusal");
+    flatBackOff("the HDR HUD path", why);
 }
 
 // The weapons layer's own failure: the layer, its source pass or its re-issue could not be trusted. The weapons fire, and the scope's gunsight mark that rides the layer,
@@ -333,20 +320,7 @@ void standDown(const char* why) {
             why ? why : "a refusal");
         return;
     }
-    if (runtimeFlatProfile()) {
-        flatBackOff("the layer", why);
-        return;
-    }
-    const uint64_t now = backOffNowMs();
-    const uint64_t ms = backOffAdvance(now);
-    g_layerBackOffUntilMs = now + ms;
-    g_layerBackOffNo = g_flatBackOffs;
-    Log::get().note(
-        "ui quality: the layer stands down for %llu s (back-off %u this session) -- %s. The UI goes into "
-        "the game's frame as before (and gets the UI depth and reactive mask again); the "
-        "panels stay as they are. It re-arms by itself after the back-off, and a failure in a row backs off longer "
-        "(2 s, 4, 8, 16, then 30 s); turning fix.ui_quality off and on re-arms it at once.",
-        static_cast<unsigned long long>(ms / 1000), g_flatBackOffs, why ? why : "a refusal");
+    flatBackOff("the layer", why);
 }
 
 // ------------------------------------------------- the flat profile's mono adapter (flat_ui_layer.cpp)
@@ -367,7 +341,6 @@ int g_lastDecision = 0;  // the last uiLayerDecide's UiLayerDecision, for the fl
 uint32_t g_decisionCount = 0;  // decisions come to (uiLayerDecisionCount: the blend probe's before/after compare)
 
 bool layerDrawJitter(uint32_t eye, uint64_t* seq, float* jx, float* jy, uint32_t* w, uint32_t* h) {
-    if (!runtimeFlatProfile()) return nativeTemporalDrawJitter(eye, seq, jx, jy, w, h);
     if (!g_flatDraw.valid || eye != 0) return false;
     if (seq) *seq = g_flatDraw.seq;
     if (jx) *jx = g_flatDraw.jx;
@@ -378,7 +351,6 @@ bool layerDrawJitter(uint32_t eye, uint64_t* seq, float* jx, float* jy, uint32_t
 }
 
 bool layerEyeSized(uint32_t w, uint32_t h) {
-    if (!runtimeFlatProfile()) return vScreenIsEyeSized(w, h);
     return g_flatDraw.renderW && w == g_flatDraw.renderW && h == g_flatDraw.renderH;
 }
 
@@ -1061,41 +1033,8 @@ void routeMovedMissing(int eye, uint64_t seq) {
 // Metal pass: a reporter's flat scene went from under 60 fps to 60 without
 // them). -1 too, with no accounting, for an eye-frame that is not one of the
 // sampled 16th (routeSampled). routePoll still drains what a VR frame left in flight.
-int routeBegin(ID3D11DeviceContext* ctx, UiRouteStage stage, int eye, uint64_t seq) {
-    if (!ctx || eye < 0 || eye > 1 || !seq) return -1;
-    if (runtimeFlatProfile()) return -1;
-    if (!routeSampled(seq)) return -1;
-    const GpuQueryOwnerScope queryOwner(GpuQueryOwner::UiRoute);  // the timer's Ends count as ui_route, not "other"
-    const size_t si = static_cast<size_t>(stage);
-    RouteSlot& s = g_route[g_routeHead % kRouteRing];
-    bool ok = false;
-    if (!s.inUse) {
-        Ptr<ID3D11Device> dev;
-        ctx->GetDevice(&dev);
-        ok = dev && (gpuTimingAccepts(ctx) || gpuTimingBind(dev.Get(), ctx)) &&
-             s.timer.begin(dev.Get(), ctx);
-    }
-    if (!ok) {
-        ++g_win.routeUntimed[si];
-        uiRouteLost(g_stageSum[si][eye], seq);
-        g_routeTotals[eye].lost(stage, seq);
-        if (g_routeCoverage.missing(stage, eye, seq)) routeApplyCoverage(eye, seq);
-        return -1;
-    }
-    s.inUse = true;
-    s.stage = stage;
-    s.eye = eye;
-    s.seq = seq;
-    // The moved HDR draw's census item (gpu_census.h AlteredHdrHud): opened with its route timer, closed in routeEnd. A begin that
-    // fails never reaches here, so the census never opens without its timer.
-    if (stage == UiRouteStage::kHdrMovedDraw) gpuCensusBegin(ctx, GpuCensusSection::AlteredHdrHud);
-    s.coverage = g_routeCoverage.begin(stage, eye, seq, g_hdrDrawTimingOn);
-    if (s.coverage.combined) ++g_routeCombinedArmedPending;
-    if (stage == UiRouteStage::kHdrMovedDraw) ++g_routeHdrMovedPending;
-    if (seq > g_routeLatestSeq) g_routeLatestSeq = seq;
-    const int idx = static_cast<int>(g_routeHead % kRouteRing);
-    ++g_routeHead;
-    return idx;
+int routeBegin(ID3D11DeviceContext*, UiRouteStage, int, uint64_t) {
+    return -1;
 }
 
 void routeEnd(ID3D11DeviceContext* ctx, int idx) {
@@ -1304,34 +1243,7 @@ void noteWeaponsLost(int eye, const Eye& e, uint64_t nextSeq, bool markOnly = fa
 // nothing; the description and the eye-table membership are what is known without it.
 // Cost: noteToneSightSlots runs only for a sighting that matched nothing while a layer's content was outstanding, and only while the episode has lines
 // left; noteHudLost runs only for a frame that lost its content.
-void noteToneSightSlots(ID3D11DeviceContext* ctx) {
-    if (!ctx || g_toneSightCount == 0 || g_hudLostLines >= kHudLostLines || runtimeFlatProfile()) return;
-    ToneSight& t = g_toneSights[(g_toneSightCount - 1) % 6];
-    guarded("uiLayer.toneSlots", [&] {
-        for (UINT s = 0; s < 4 && t.nSlots < 4; ++s) {
-            Ptr<ID3D11ShaderResourceView> srv;
-            ctx->PSGetShaderResources(s, 1, &srv);
-            if (!srv) continue;
-            D3D11_SHADER_RESOURCE_VIEW_DESC vd{};
-            srv->GetDesc(&vd);
-            if (vd.ViewDimension != D3D11_SRV_DIMENSION_TEXTURE2D) continue;
-            Ptr<ID3D11Resource> r;
-            srv->GetResource(&r);
-            Ptr<ID3D11Texture2D> tex;
-            if (!r || FAILED(r.As(&tex))) continue;
-            D3D11_TEXTURE2D_DESC d{};
-            tex->GetDesc(&d);
-            ToneSlot& o = t.slots[t.nSlots++];
-            o.res = r.Get();
-            o.w = d.Width;
-            o.h = d.Height;
-            o.fmt = static_cast<uint32_t>(d.Format);
-            o.bind = d.BindFlags;
-            o.eyeTable = static_cast<int8_t>(uiDepthEyeOfTargetReadOnly(r.Get()));
-            o.slot = static_cast<uint8_t>(s);
-        }
-    });
-}
+void noteToneSightSlots(ID3D11DeviceContext*) {}
 
 // The sightings, newest first, as the second line of a lost HUD frame: each sighting's frame, the eye it matched and why not, and, for one that carries slots, each
 // texture it read with its description.
@@ -1408,7 +1320,7 @@ bool makeTarget(ID3D11Device* dev, uint32_t w, uint32_t h, DXGI_FORMAT format,
 }
 
 bool ensureLayer(ID3D11Device* dev, Eye& e, uint32_t w, uint32_t h, int eye) {
-    const DXGI_FORMAT format = runtimeFlatProfile() && e.doorFormat == DXGI_FORMAT_R16G16B16A16_FLOAT
+    const DXGI_FORMAT format = e.doorFormat == DXGI_FORMAT_R16G16B16A16_FLOAT
         ? DXGI_FORMAT_R16G16B16A16_FLOAT : DXGI_FORMAT_R8G8B8A8_UNORM;
     if (e.tex && e.w == w && e.h == h && e.layerFormat == format) return true;
     e.coverage.reset();
@@ -1435,7 +1347,7 @@ bool ensureLayerFor(ID3D11DeviceContext* ctx, int eye) {
     const UiLayerSize s = uiLayerSize(e.door.fullW, e.door.fullH, layerTarget());
     if (!s.w || !s.h) return false;
     if (e.tex && e.w == s.w && e.h == s.h &&
-        e.layerFormat == (runtimeFlatProfile() && e.doorFormat == DXGI_FORMAT_R16G16B16A16_FLOAT
+        e.layerFormat == (e.doorFormat == DXGI_FORMAT_R16G16B16A16_FLOAT
             ? DXGI_FORMAT_R16G16B16A16_FLOAT : DXGI_FORMAT_R8G8B8A8_UNORM)) {
         e.basisW = e.door.fullW;
         e.basisH = e.door.fullH;
@@ -2522,18 +2434,7 @@ bool beginInner(ID3D11DeviceContext* ctx, int which) {
     if (which == 0 && g_draw.hdr && !g_draw.weapons && !g_draw.ripple && e.hdrSeq != g_draw.seq) {
         if (e.hdrSeq && e.hdrDraws && e.hdrToneSeq != e.hdrSeq) {
             ++g_win.hdrLost;
-            if (!runtimeFlatProfile()) noteHudLost(g_draw.eye, e, g_draw.seq);
-            // The missing-consumer deadline (review R1): a content-frame no
-            // tonemap re-issue published -- the already-published case does
-            // NOT count (hdrToneSeq == hdrSeq). The tonemap runs every frame
-            // when the path works; a streak of kCrispHdrMissFrames says the
-            // consumer is not coming, so stand down to stock rather than
-            // lose the HUD every frame. The streak resets where a
-            // publication lands (uiLayerCrispToneEnd). This draw is issued
-            // stock too, because the stand-down happened before its bind.
-            // The flat profile takes only behind a proven tonemap (flat_ui_layer.cpp), so one miss is already a broken
-            // proof: it backs off at the first, losing one frame's HUD instead of thirty.
-            const uint32_t missLimit = runtimeFlatProfile() ? 1u : kCrispHdrMissFrames;
+            const uint32_t missLimit = 1u;
             if (++e.hdrMissStreak >= missLimit) {
                 char why[200];
                 _snprintf_s(why, _TRUNCATE,
@@ -2557,9 +2458,7 @@ bool beginInner(ID3D11DeviceContext* ctx, int which) {
         e.hdrDraws = 0;
         e.hdrTarget = g_draw.targetRes;
         ++g_win.clears;
-        // The headset's bloom (uiLayerHeadsetGlowFeed): this eye now holds a frame's HUD light that its first level has not been asked about.
         ++e.hdrEyeFrames;
-        if (!runtimeFlatProfile()) detail::g_uiLayerHudGlowPending = true;
     }
     if (which == 1 && e.mSeq != g_draw.seq) {
         const int timer = routeBegin(ctx, UiRouteStage::kMultiply, g_draw.eye, g_draw.seq);
@@ -3084,9 +2983,9 @@ ID3D11UnorderedAccessView* inPlaceUavFor(Eye& e, ID3D11Device* dev, ID3D11Textur
 // The layer's SMAA resources for this composite, or null: a creation that failed is said once per size (the stand-down line) and the composite reads the raw
 // layer; a creation that succeeded says so once (the ready line). Two profiles run it (2026-11-03): the flat lines keep their wording ("flat ui layer smaa:"), and
 // VR's name the eye ("ui layer smaa (left eye):"), each eye having its own resources.
-UiLayerSmaa* edgeSmoothingFor(Eye& e, uint32_t eye, ID3D11Device* dev) {
+UiLayerSmaa* edgeSmoothingFor(Eye& e, uint32_t, ID3D11Device* dev) {
     UiLayerSmaaFail fail;
-    const char* who = runtimeFlatProfile() ? "flat ui layer smaa" : eye == 0 ? "ui layer smaa (left eye)" : "ui layer smaa (right eye)";
+    const char* who = "flat ui layer smaa";
     switch (uiLayerSmaaEnsure(e.smaa, dev, e.w, e.h, &fail, e.layerFormat)) {
         case UiLayerSmaaState::kMade:
             Log::get().note("%s: ready at %ux%u -- edges R8G8, weights R8G8B8A8, output %s, %.1f MB", who, e.w, e.h,
@@ -3107,9 +3006,9 @@ UiLayerSmaa* edgeSmoothingFor(Eye& e, uint32_t eye, ID3D11Device* dev) {
 
 // The HUD edge smoothing's resources for this composite: FXAA's, or SMAA's (edgeSmoothingFor), or none. The other mode's
 // targets are released at once, so a switch keeps only what it uses. Same lifecycle and stand-down contract as SMAA's.
-UiLayerFxaa* fxaaSmoothingFor(Eye& e, uint32_t eye, ID3D11Device* dev) {
+UiLayerFxaa* fxaaSmoothingFor(Eye& e, uint32_t, ID3D11Device* dev) {
     UiLayerSmaaFail fail;
-    const char* who = runtimeFlatProfile() ? "flat ui layer fxaa" : eye == 0 ? "ui layer fxaa (left eye)" : "ui layer fxaa (right eye)";
+    const char* who = "flat ui layer fxaa";
     switch (uiLayerFxaaEnsure(e.fxaa, dev, e.w, e.h, &fail, e.layerFormat)) {
         case UiLayerSmaaState::kMade:
             Log::get().note("%s: ready at %ux%u -- output %s (the layer's format), %.1f MB", who, e.w, e.h, viewName(e.layerFormat),
@@ -3132,7 +3031,7 @@ ID3D11Texture2D* compositeInner(Eye& e, uint32_t eye, ID3D11Texture2D* frame,
                                 bool ownedFrame, const char** why, HudAaMode aaMode) {
     D3D11_TEXTURE2D_DESC fd{};
     frame->GetDesc(&fd);
-    const DXGI_FORMAT view = uiLayerFrameView(fd.Format, runtimeFlatProfile());
+    const DXGI_FORMAT view = uiLayerFrameView(fd.Format, true);
     if (view == DXGI_FORMAT_UNKNOWN) {
         *why = "the frame at the door is not a supported UI color family (the composite blends "
                "in the space the game's UI composites did, and refuses to guess another)";
@@ -3377,16 +3276,6 @@ ID3D11Texture2D* compositeInner(Eye& e, uint32_t eye, ID3D11Texture2D* frame,
     g_flatEdge.result.applied = smoothed ? aaMode : HudAaMode::kOff;
     g_flatEdge.result.w = e.w;
     g_flatEdge.result.h = e.h;
-    // VR's window (the flat profile counts the same outcome in its own, from uiLayerFlatEdgeSmoothingResult): both eyes' composites.
-    if (!runtimeFlatProfile()) {
-        if (aaMode == HudAaMode::kOff) ++g_win.hudRawKeyOff;
-        else if (smoothed) ++g_win.hudSmoothed;
-        else ++g_win.hudRawFault;
-        g_win.hudKeyOn = aaMode != HudAaMode::kOff;
-        g_win.hudKeyMode = aaMode;
-        g_win.hudW = e.w;
-        g_win.hudH = e.h;
-    }
     if (inPlaceUav) {
         ++g_win.compositesInPlace;
         if (!g_inPlaceNoted) {
@@ -3430,7 +3319,7 @@ ID3D11Texture2D* compositeInner(Eye& e, uint32_t eye, ID3D11Texture2D* frame,
 bool doorCanComposite(ID3D11Texture2D* source) {
     D3D11_TEXTURE2D_DESC d{};
     source->GetDesc(&d);
-    const DXGI_FORMAT view = uiLayerFrameView(d.Format, runtimeFlatProfile());
+    const DXGI_FORMAT view = uiLayerFrameView(d.Format, true);
     static bool formatNoted = false, uavNoted = false, shaderNoted = false;
     if (view == DXGI_FORMAT_UNKNOWN || d.SampleDesc.Count != 1 || d.ArraySize != 1 ||
         d.MipLevels != 1) {
@@ -3633,87 +3522,8 @@ bool mapsGate(uint64_t now, uint64_t gateFrame, bool today, bool known, bool onF
 // flip of the combined gate is one line, either way, never rate-limited,
 // naming which signal held and the count it judged by.
 void onFootGateTick() {
-    // The frame that is ending: a draw that names the screen's source attributes itself to this count (ui_layer.h).
     const uint64_t gateFrame = detail::g_uiLayerGateFrame++;
-    // A VR question: the flat profile's half takes no 2D screen, so its frames run the gate as a layer that is not live
-    // always has (no journal or depth reading, no lines).
-    if (runtimeFlatProfile()) {
-        mapsLayerNotLive(gateFrame);
-        return;
-    }
-    if (!detail::g_uiQualityLive) {
-        mapsLayerNotLive(gateFrame);
-        return;
-    }
-    const bool active = journalWatchActive();
-    const bool known = journalOnFootKnown(), onFoot = journalOnFoot();
-    const uint64_t now = GetTickCount64();
-    const bool byJournal = uiLayerOnFootStep(g_onFoot, known, onFoot, now);
-    uint32_t draws = 0, sw = 0, sh = 0;
-    const bool counted = screenDepthDraws(&draws, &sw, &sh);
-    const bool byDepth = uiLayerWorldScreenStep(g_world, counted, draws);
-    ++g_win.gateReads;
-    if (byJournal && byDepth) {
-        ++g_win.heldBoth;
-    } else if (byJournal) {
-        ++g_win.heldJournal;
-    } else if (byDepth) {
-        ++g_win.heldDepth;
-    }
-    if (counted) {
-        ++g_win.depthCounted;
-        if (draws > g_win.depthMax) g_win.depthMax = draws;
-        uint32_t focus = 0;
-        const size_t slot = !journalGuiFocus(&focus)                 ? Window::kFocusSlots - 1
-                            : focus < Window::kFocusSlots - 2 ? focus
-                                                              : Window::kFocusSlots - 2;
-        g_win.focusSeen[slot] = true;
-        if (draws > g_win.focusMax[slot]) g_win.focusMax[slot] = draws;
-    }
-    if (!active && !g_journalOffNoted) {
-        g_journalOffNoted = true;
-        Log::get().note("ui quality: layer: the journal watcher is not reading the game's Status.json "
-                        "(d3d11.journal_watch off, or the journal folder not found) -- %s.",
-                        counted ? "the 2D screen is told to be the world by its own depth alone"
-                                : "and the depth probe is not counting the screen's depth either: the "
-                                  "2D screen is taken on foot too, where it is the world");
-    }
-    const int8_t before = g_screenHeld;
-    // Today's verdict, unless screen motion runs: then the world camera's naming
-    // decides and says so in its own lines (mapsGate), and the lines below -- which speak of the journal and the depth -- stay quiet.
-    bool decidedByNaming = false;
-    const bool held = mapsGate(now, gateFrame, byJournal || byDepth, known, onFoot, &decidedByNaming);
-    g_screenHeld = held ? 1 : 0;
-    if (g_screenHeld == before || decidedByNaming) return;
-    char depth[128];
-    if (counted) {
-        _snprintf_s(depth, sizeof(depth), _TRUNCATE, "%u draws a frame into its %ux%u depth target",
-                    draws, sw, sh);
-    } else {
-        _snprintf_s(depth, sizeof(depth), _TRUNCATE,
-                    "not counted (the depth probe is off, or the screen's size is not known)");
-    }
-    const char* journal = journalReading(active, known, onFoot);
-    if (held) {
-        g_heldSinceMs = now;
-        Log::get().note(
-            "ui quality: layer: the 2D screen shows the world%s -- held by %s (the journal: %s; the "
-            "screen's depth: %s, over %u for %u frames holds it) -- it stays in the game's frame for "
-            "the temporal pass, the helmet HUD with it; the rest of the UI goes into the layer as before.",
-            before < 0 ? ", at the gate's first reading" : "",
-            byJournal && byDepth ? "both signals" : byJournal ? "the journal" : "the screen's own depth",
-            journal, depth, kUiWorldEnterDraws, kUiWorldEnterFrames);
-    } else if (before < 0) {
-        Log::get().note("ui quality: layer: the 2D screen is not the world at the gate's first reading "
-                        "(the journal: %s; the screen's depth: %s) -- it goes into the layer.",
-                        journal, depth);
-    } else {
-        Log::get().note("ui quality: layer: the 2D screen no longer shows the world after %.1f s (the "
-                        "journal: %s; the screen's depth: %s, under %u for %u frames lets go) -- it goes "
-                        "into the layer again.",
-                        static_cast<double>(now - g_heldSinceMs) / 1000.0, journal, depth,
-                        kUiWorldLeaveDraws, kUiWorldLeaveFrames);
-    }
+    mapsLayerNotLive(gateFrame);
 }
 
 // The 30 s line of the world-screen gate: its state, both signals, the frames
@@ -4241,15 +4051,9 @@ void uiLayerConfigure(Config& cfg) {
             Log::get().note("ui quality: fix.ui_quality = 200 is above the 150%% ceiling and is read as 150%%.");
         }
     }
-    const bool temporalVr = temporalModeEnabledFor(cfg.getString("fix.temporal_aa", "off"), false);
-    // VR's half of the HUD edge smoothing (fix.hud_antialiasing, off by default, live; 2026-11-03): read on every configure and used by uiLayerComposite only while the
-    // profile is not flat (the flat adapter reads the key itself, a frame at a time). The layer's composite runs only while fix.ui_quality is not off and a temporal
-    // mode is on, so the key does nothing before then.
-    g_hudAaVr = runtimeFlatProfile() ? HudAaMode::kOff : hudAaParse(cfg.getString("fix.hud_antialiasing", "off").c_str());
-    // The flat profile reads its mode around the gate (fix.temporal_aa reads off there): its half of the layer -- the cockpit
-    // HUD families through the mono adapter, flat_ui_layer.cpp -- and its panel factor arm with the flat anti-aliasing.
-    const bool flatAa = runtimeFlatProfile() && temporalModeEnabledFor(cfg.activeTemporalMode(), true);
-    const bool temporal = runtimeFlatProfile() ? flatAa : temporalVr;
+    g_hudAaVr = HudAaMode::kOff;
+    const bool flatAa = temporalModeEnabledFor(cfg.activeTemporalMode(), true);
+    const bool temporal = flatAa;
     // The cancel follows the shipped jitter convention (as_is, no lag), always. The flat profile's jitter is the
     // flat phase machine's, read per draw from the camera rows (flat_ui_layer.cpp): as shipped by construction.
     const bool changed = !g_keyNoted || text != g_keyText || target != g_target ||
@@ -4296,15 +4100,9 @@ void uiLayerConfigure(Config& cfg) {
                 temporal ? "" : "; it waits: fix.temporal_aa is off, and the layer is composited at that pass's door");
         }
     }
-    // The panels follow the same key -- one setting, both halves -- and the
-    // instruments with them.
     uiSurfacesSetTarget(target);
-    // The panels' AA gate (2026-10-13): VR's temporal AA (the same reading as `temporal` here), set before the first
-    // configure with the key on can apply the patch.
-    if (!runtimeFlatProfile()) uiPanelScaleSetVrTemporal(temporalVr);
     uiPanelScaleSetTarget(target);
-    // The flat profile's panel factor (ui_panel_scale.cpp) needs its anti-aliasing on too.
-    if (runtimeFlatProfile()) uiPanelScaleSetFlatTemporal(flatAa);
+    uiPanelScaleSetFlatTemporal(flatAa);
     if (!changed) return;
     g_keyNoted = true;
     if (!recognized) {
@@ -4317,47 +4115,20 @@ void uiLayerConfigure(Config& cfg) {
                         "they always were.");
         return;
     }
-    if (runtimeFlatProfile()) {
-        Log::get().note(
-            "ui quality: %s (flat; the layer is %s) -- %s",
-            uiQualityLabel(target),
-            detail::g_uiLayerCrispOn ? "live" : uiLayerNotLiveReasonFor(g_target, g_temporal, g_jitterAsShipped, g_stoodDown)
-                                              ? uiLayerNotLiveReasonFor(g_target, g_temporal, g_jitterAsShipped, g_stoodDown)
-                                              : "not live: the HDR HUD path stood down",
-            flatAa ? "panels: the game's own panel formula makes every render-to-texture panel at the display's size "
-                     "times the target, whatever the render size, from the next panel init or view change (the \"ui "
-                     "quality: panels (flat)\" lines give the factor); cockpit HUD: the holo panels, the flight HUD and the "
-                     "target sprite (not the holograms, which stay in the frame) are drawn unjittered into an HDR layer at the display's size times "
-                     "the target, tonemapped by the game's own tonemap draw re-issued over it, and composited after the "
-                     "resolve and the sharpening, at the game's output copy (the \"flat ui layer\" lines count them)."
-                   : "waits: anti-aliasing is off, so the panels stay at the game's own size and the cockpit HUD in the "
-                     "game's frame until it is on.");
-        return;
-    }
-    float hmd = 0.0f;
-    const bool hmdKnown = deviceHookHmdQuality(&hmd) && hmd > 0.0f;
-    char hmdText[64] = "unknown";
-    if (hmdKnown) std::snprintf(hmdText, sizeof(hmdText), "%.2f", static_cast<double>(hmd));
     Log::get().note(
-        "ui quality: %s (HMD Quality %s) -- panels: the game's own panel formula makes every "
-        "render-to-texture panel at its untrimmed size at HMD Quality %.2f; layer: %s",
-        uiQualityLabel(target), hmdText, static_cast<double>(target),
-        !temporal ? "waits -- fix.temporal_aa is off, and the layer is composited at that "
-                    "pass's door."
-        : "the game's post-tonemap UI (the 2D screen, the menus, the loading screen) is drawn "
-              "by its own shaders into a per-eye layer at that size times the door's output, "
-              "unjittered, and composited after the upscale and RCAS, before ED-UP's menu -- "
-              "except the 2D screen while it shows the world -- on foot, or a 3D map -- where it "
-              "stays in the picture for the temporal pass (the game's Status.json says on foot, a "
-              "second or so late; the screen's own depth, busy with the world, says so within "
-              "two frames); the cockpit's holo panels, the flight HUD, the target sprite and the "
-              "holograms (the radar's icons and contacts -- the glass canopy stays) are drawn "
-              "into a per-eye HDR layer at the "
-              "same size and tonemapped over the finished eye by the game's own tonemap draw "
-              "re-issued with the layer as its HDR source (their bloom halo goes with the "
-              "upscaled frame; the \"crisp hud\" lines report it). Draws the layer takes get no "
-              "UI depth and no "
-              "reactive mask.");
+        "ui quality: %s (flat; the layer is %s) -- %s",
+        uiQualityLabel(target),
+        detail::g_uiLayerCrispOn ? "live" : uiLayerNotLiveReasonFor(g_target, g_temporal, g_jitterAsShipped, g_stoodDown)
+                                          ? uiLayerNotLiveReasonFor(g_target, g_temporal, g_jitterAsShipped, g_stoodDown)
+                                          : "not live: the HDR HUD path stood down",
+        flatAa ? "panels: the game's own panel formula makes every render-to-texture panel at the display's size "
+                 "times the target, whatever the render size, from the next panel init or view change (the \"ui "
+                 "quality: panels (flat)\" lines give the factor); cockpit HUD: the holo panels, the flight HUD and the "
+                 "target sprite (not the holograms, which stay in the frame) are drawn unjittered into an HDR layer at the display's size times "
+                 "the target, tonemapped by the game's own tonemap draw re-issued over it, and composited after the "
+                 "resolve and the sharpening, at the game's output copy (the \"flat ui layer\" lines count them)."
+               : "waits: anti-aliasing is off, so the panels stay at the game's own size and the cockpit HUD in the "
+                 "game's frame until it is on.");
 }
 
 int uiLayerTargetKind() {
@@ -4518,7 +4289,7 @@ bool uiLayerDecide(ID3D11DeviceContext* ctx, int familyInt, bool verdictForwards
                 const UiLayerSize ls = uiLayerSize(g_eye[f.eye].door.fullW, g_eye[f.eye].door.fullH, layerTarget());
                 sceneLayerW = ls.w;
                 sceneLayerH = ls.h;
-                f.layerWider = uiLayerSceneLinesFit(ls.w, ls.h, g_tc.info.a, g_tc.info.b, runtimeFlatProfile());
+                f.layerWider = uiLayerSceneLinesFit(ls.w, ls.h, g_tc.info.a, g_tc.info.b, true);
             }
             // The crisp take's publication deadline (review crisp-hud-phase3-
             // 2026-09-28, the missing ship/target mesh holograms): the game's
@@ -5152,7 +4923,7 @@ ID3D11ShaderResourceView* uiLayerGlowFeed(ID3D11DeviceContext* ctx, uint64_t fra
     UiGlowFeed v = UiGlowFeed::kNotReady;
     ID3D11ShaderResourceView* out = nullptr;
     do {
-        if (!ctx || !hdr || slot >= D3D11_COMMONSHADER_INPUT_RESOURCE_SLOT_COUNT || !runtimeFlatProfile()) break;
+        if (!ctx || !hdr || slot >= D3D11_COMMONSHADER_INPUT_RESOURCE_SLOT_COUNT) break;
         const Eye& e = g_eye[0];
         const bool hudLive = e.hdrSeq == frame && e.hdrDraws && e.hdrSrv;
         if (!hudLive && !(star && star->srv)) {
@@ -5204,7 +4975,6 @@ static bool g_mergeNoted = false;
 static uint64_t g_mergeCount = 0, g_mergeDeclines = 0;
 
 static const char* hudMergeTry(ID3D11DeviceContext* ctx, ID3D11ShaderResourceView** original) {
-    if (!runtimeFlatProfile()) return "not the flat profile";
     if (!g_crispPending.pending) return "no tone admitted";
     const CrispTonePending p = g_crispPending;
     if (p.eye != 0 || p.hdrSlot < 0 || p.hdrSlot > 3) return "not eye 0's tone";
@@ -5379,51 +5149,18 @@ uint64_t uiLayerHudMergeDeclines() { return g_mergeDeclines; }
 // re-issue with the scene's bloom zeroed (uiLayerCrispToneBegin: its t2 reads zero, "M with the scene's bloom zeroed"), and composited over the frame.
 // The HUD's light is therefore in the picture twice by design and never tonemapped twice: once as its own body, once, spread by the bloom, as the halo
 // the scene's tonemap adds to the scene.
-ID3D11ShaderResourceView* uiLayerHeadsetGlowFeed(ID3D11DeviceContext* ctx, uint32_t slot, const void* hdr, UiGlowStar* star, UiHeadsetGlow* out) {
-    UiGlowFeed v = UiGlowFeed::kNotReady;
-    ID3D11ShaderResourceView* fed = nullptr;
-    UiHeadsetHud pick = UiHeadsetHud::kNoLayer;
-    int eye = -1;
-    bool hudIn = false;
-    if (ctx && hdr && slot < D3D11_COMMONSHADER_INPUT_RESOURCE_SLOT_COUNT && !runtimeFlatProfile()) {
-        uint64_t seq = 0;
-        const bool haveSeq = layerDrawJitter(0, &seq, nullptr, nullptr, nullptr, nullptr);
-        UiHeadsetHudEye facts[2];
-        for (int e = 0; e < 2; ++e) {
-            const Eye& c = g_eye[e];
-            facts[e].drawnFromH = c.hdrTarget == hdr;
-            facts[e].fresh = haveSeq && c.hdrSeq == seq && c.hdrDraws && c.hdrSrv;
-            facts[e].toned = c.hdrToneSeq == c.hdrSeq;
-            facts[e].claimed = c.hdrGlowSeq == c.hdrSeq;
-        }
-        pick = uiHeadsetHudPick(facts, &eye);
-        Eye* hud = nullptr;
-        if (pick == UiHeadsetHud::kFeed) {
-            hud = &g_eye[eye];
-            hud->hdrGlowSeq = hud->hdrSeq;
-            // The eye is claimed: the hook stops asking once no eye still waits for its first level.
-            facts[eye].claimed = true;
-            detail::g_uiLayerHudGlowPending = uiHeadsetHudWaiting(facts);
-        }
-        if (!hud && !(star && star->srv)) {
-            v = UiGlowFeed::kNoHud;
-        } else if (!guardedBudget(g_glowBudget, [&] { fed = glowFeedPass(ctx, hud, slot, hdr, v, star); })) {
-            v = UiGlowFeed::kFault;
-            fed = nullptr;
-        }
-        hudIn = fed && hud;
-    }
+ID3D11ShaderResourceView* uiLayerHeadsetGlowFeed(ID3D11DeviceContext*, uint32_t, const void*, UiGlowStar* star, UiHeadsetGlow* out) {
     if (star) {
-        if (!fed) star->applied = false;
-        star->verdict = static_cast<int>(v);
+        star->applied = false;
+        star->verdict = static_cast<int>(UiGlowFeed::kNotReady);
     }
     if (out) {
-        out->hud = static_cast<int>(pick);
-        out->eye = eye;
-        out->hudIncluded = hudIn;
-        out->verdict = static_cast<int>(v);
+        out->hud = static_cast<int>(UiHeadsetHud::kNoLayer);
+        out->eye = -1;
+        out->hudIncluded = false;
+        out->verdict = static_cast<int>(UiGlowFeed::kNotReady);
     }
-    return fed;
+    return nullptr;
 }
 
 uint64_t uiLayerHudEyeFrames(int eye) { return eye >= 0 && eye < 2 ? g_eye[eye].hdrEyeFrames : 0; }
@@ -5918,7 +5655,7 @@ bool crispToneSeenBefore(uint8_t reason, uint64_t vs, uint64_t ps) {
 
 void crispToneDecline(CrispToneDecline d, uint64_t vs, uint64_t ps) {
     ++g_win.hdrDeclined[static_cast<size_t>(d)];
-    if (runtimeFlatProfile()) flatUiTrailNoteReissue(g_draw.seq, FlatUiTrailReissue::kDeclined, static_cast<uint8_t>(d), 0);
+    flatUiTrailNoteReissue(g_draw.seq, FlatUiTrailReissue::kDeclined, static_cast<uint8_t>(d), 0);
     if (crispToneSeenBefore(static_cast<uint8_t>(d), vs, ps)) return;
     Log::get().note("crisp hud: tonemap re-issue declined (vs %016llX ps %016llX): %s. The game's "
                     "own draw ran untouched.",
@@ -6121,7 +5858,7 @@ int uiLayerCrispAdmitFlat(ID3D11DeviceContext* ctx, int hdrSlot, const void* ali
         if (why && whyN) _snprintf_s(why, whyN, _TRUNCATE, "%s", text);
         return 0;
     };
-    if (!runtimeFlatProfile() || !ctx) return say("not the flat profile");
+    if (!ctx) return say("no context");
     if (!detail::g_uiLayerCrispOn) return say("the HDR HUD path is not live");
     if (hdrSlot < 0 || hdrSlot > 3) return say("the tone pair names no HDR slot");
     uint64_t seq = 0;
@@ -6378,31 +6115,15 @@ bool uiLayerCrispToneBegin(ID3D11DeviceContext* ctx) {
         // The bindings must still be the admitted draw's own: nothing ran
         // between its admission and here but its verdict's Begin (kNone for
         // the tonemap) and the draw itself, which changes no state.
-        bool drift = false;
-        if (runtimeFlatProfile()) {
-            // The flat profile reads the context itself: on the HDR route its resolve runs inside the tone draw's own
-            // scope (treatHdr, under FlatComputeInternalScope), and the binding shadow no longer names the draw's
-            // bindings afterwards -- the 12:31 flight's "bindings ... not the admitted draw's" with vs/ps 0 every time.
-            Ptr<ID3D11RenderTargetView> rtvNow;
-            ctx->OMGetRenderTargets(1, &rtvNow, nullptr);
-            Ptr<ID3D11Resource> outNow;
-            if (rtvNow) rtvNow->GetResource(&outNow);
-            Ptr<ID3D11ShaderResourceView> srvNow;
-            ctx->PSGetShaderResources(static_cast<UINT>(p.hdrSlot), 1, &srvNow);
-            Ptr<ID3D11Resource> hdrNow;
-            if (srvNow) srvNow->GetResource(&hdrNow);
-            drift = !outNow || outNow.Get() != p.rtvRes || !hdrNow || hdrNow.Get() != p.hdrRes;
-        } else {
-            void* rtv = bindingGet(BindSlot::Rtv0);
-            ResourceInfo ri;
-            drift = !rtv || !bindingResolve(rtv, &ri) || ri.resource != p.rtvRes;
-            if (!drift) {
-                void* srv = bindingGet(static_cast<BindSlot>(static_cast<uint32_t>(BindSlot::PsSrv0) +
-                                                             static_cast<uint32_t>(p.hdrSlot)));
-                ResourceInfo si;
-                drift = !srv || !bindingResolve(srv, &si) || si.resource != p.hdrRes;
-            }
-        }
+        Ptr<ID3D11RenderTargetView> rtvNow;
+        ctx->OMGetRenderTargets(1, &rtvNow, nullptr);
+        Ptr<ID3D11Resource> outNow;
+        if (rtvNow) rtvNow->GetResource(&outNow);
+        Ptr<ID3D11ShaderResourceView> srvNow;
+        ctx->PSGetShaderResources(static_cast<UINT>(p.hdrSlot), 1, &srvNow);
+        Ptr<ID3D11Resource> hdrNow;
+        if (srvNow) srvNow->GetResource(&hdrNow);
+        const bool drift = !outNow || outNow.Get() != p.rtvRes || !hdrNow || hdrNow.Get() != p.hdrRes;
         if (drift) {
             crispToneDecline(CrispToneDecline::kStateDrift, p.vs, p.ps);
             return;
@@ -6558,23 +6279,10 @@ bool uiLayerCrispToneBegin(ID3D11DeviceContext* ctx) {
                 Log::get().note("ui layer dump: the game's scene target was not copied (%s).", why);
         }
         crispBindStep(ctx, plan.steps[0]);
-        if (p.ps == kUiPsMapTone && !runtimeFlatProfile()) {
-            const char* b2Why = "";
-            const bool patched = crispMapToneBindB2(ctx, &b2Why);
-            if (patched && !g_mapTone.onNoted) {
-                g_mapTone.onNoted = true;
-                Log::get().note("crisp hud: the map tonemap (vs %016llX ps %016llX, PS b2 %u bytes): the re-issue binds a copy of the game's b2 with cb2[1].w = -1, the additive bloom branch, "
-                                "so the zeroed bloom leaves the layer's light as the tone gives it (said once).",
-                                static_cast<unsigned long long>(p.vs), static_cast<unsigned long long>(p.ps), g_mapTone.width);
-            } else if (!patched && !g_mapTone.declineNoted) {
-                g_mapTone.declineNoted = true;
-                Log::get().note("crisp hud: the map tonemap's b2 patch declined (%s): the plain re-issue, so the layer is scaled by 1 - cb2[1].w when the game's w is not negative (said once).", b2Why);
-            }
-        }
         g_crispSave.routeSlot = routeBegin(ctx, UiRouteStage::kHdrTonemap, p.eye, p.seq);
         g_crispSave.active = true;
         ok = true;
-        if (runtimeFlatProfile()) flatUiTrailNoteReissue(p.seq, FlatUiTrailReissue::kBegun, 0, 0);
+        flatUiTrailNoteReissue(p.seq, FlatUiTrailReissue::kBegun, 0, 0);
     });
     if (!ran) {
         // A fault mid-bind: put back whatever was saved, and stand the HDR
@@ -6743,7 +6451,7 @@ void uiLayerCrispToneEnd(ID3D11DeviceContext* ctx) {
     e.chainOpen = true;
     e.hdrToneSeq = seq;
     e.wToneSeq = seq;
-    if (runtimeFlatProfile()) flatUiTrailNoteReissue(seq, FlatUiTrailReissue::kPublished, 0, seq);
+    flatUiTrailNoteReissue(seq, FlatUiTrailReissue::kPublished, 0, seq);
     e.hdrMissStreak = 0;  // a publication landed: the R1 deadline's streak resets
     if (hadWeapons) {
         // Stamped ONLY by a bracket that carried the weapons layer's content: the drop test (weaponsLayerDropped) compares it with the content's frame. The streaks reset by kind: the
@@ -7163,7 +6871,7 @@ void uiLayerDoorSeen(uint64_t sequence, uint32_t eye, ID3D11Texture2D* source) {
         }
         D3D11_TEXTURE2D_DESC d{};
         source->GetDesc(&d);
-        e.doorFormat = uiLayerFrameView(d.Format, runtimeFlatProfile());
+        e.doorFormat = uiLayerFrameView(d.Format, true);
         if (d.Width != e.door.fullW || d.Height != e.door.fullH) {
             if (e.door.fullW && e.door.fullH) openSizeChange(e.door.fullW, e.door.fullH, d.Width, d.Height);
             if (detail::g_uiLayerLive) {
@@ -7226,8 +6934,7 @@ constexpr uint32_t kEyeRearmWindow = 2000, kEyeSwapPersist = 30;
 ID3D11Texture2D* uiLayerComposite(uint64_t sequence, uint32_t eye, ID3D11Texture2D* frame,
                                   const uint32_t region[4], const float layerUv[4], bool ownedFrame, bool resolved) {
     // The flat adapter's ask for this composite (uiLayerFlatSetEdgeSmoothing), taken whatever happens below so it never carries to another call.
-    const HudAaMode aaMode = !runtimeFlatProfile() ? g_hudAaVr   // VR: the key's, both eyes
-                                                    : (g_flatEdge.ask ? g_flatEdge.mode : HudAaMode::kOff);
+    const HudAaMode aaMode = g_flatEdge.ask ? g_flatEdge.mode : HudAaMode::kOff;
     g_flatEdge.ask = false;
     g_flatEdge.result = UiLayerEdgeSmoothingResult{};
     if (eye > 1 || !frame || !region || !layerUv) return nullptr;
@@ -7423,7 +7130,7 @@ void uiLayerFrameBoundary(ID3D11DeviceContext* ctx) {
     rippleIdleTick();
     layerIdleTick();
     // The flat profile's back-off (flatBackOff) lifts itself here.
-    if (runtimeFlatProfile() && g_flatBackOffUntilMs && !detail::g_uiLayerIssueBlocked &&
+    if (g_flatBackOffUntilMs && !detail::g_uiLayerIssueBlocked &&
         backOffNowMs() >= g_flatBackOffUntilMs) {
         g_flatBackOffUntilMs = 0;
         g_stoodDown = false;
@@ -7527,22 +7234,8 @@ void uiLayerFrameBoundary(ID3D11DeviceContext* ctx) {
     const uint64_t now = GetTickCount64();
     if (!g_winStartMs) g_winStartMs = now;
     if (now - g_winStartMs < kTotalsMs) return;
-    const bool anything = g_win.redirected || g_win.composites || g_win.compositeRefused;
-    if (runtimeFlatProfile()) {
-        // The flat profile: this file's per-eye layer is never live there (fix.temporal_aa reads off through the flat
-        // gate), so its totals would only say so. The panel half's line is the key's 30 s account in flat. The scene draws still run
-        // seedWritersCheck there, so the depth-view memo's counts are reported here, before g_win is cleared below. Only while the
-        // layer is live (or the window counted something before it stood down): flatUiLayerNoteSceneDraw returns early unless the
-        // layer took a draw this frame, so with the layer off nothing can reach the memo and the line would be zeros every 30 s. A
-        // live layer that nothing reached still logs its zeros.
-        uiPanelScaleLog();
-        if (detail::g_uiLayerLive || g_win.dsvMemoHits || g_win.dsvMemoMisses) logDsvMemo();
-    } else if (g_target > 0.0f || anything) {
-        uint64_t samples = 0;  // what logTotals is about to sort
-        for (const RouteStats& r : g_routeStats) samples += r.n;
-        PeriodicWorkScope timing(g_workTotals, samples);
-        logTotals(static_cast<double>(now - g_winStartMs) / 1000.0);
-    }
+    uiPanelScaleLog();
+    if (detail::g_uiLayerLive || g_win.dsvMemoHits || g_win.dsvMemoMisses) logDsvMemo();
     logSharpWeapons();
     logLegacyGlass();
     logShieldRipple();

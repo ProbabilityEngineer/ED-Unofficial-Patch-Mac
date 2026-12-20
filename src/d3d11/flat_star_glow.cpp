@@ -250,7 +250,7 @@ void logOff(int fromPercent) {
 bool flatStarGlowOn() { return g_percent.load(std::memory_order_relaxed) > 100; }
 
 void flatStarGlowFrame(uint64_t nextFrame, bool watched) {
-    if (!runtimeFlatProfile()) return;
+    if (!runtimeFeaturesAllowed()) return;
     Config& cfg = Config::get();
     // Live: the settings' generation is read BEFORE the values (config.h), so a swap that lands between costs one more read, never a stale one.
     const uint32_t generation = cfg.generation();

@@ -616,7 +616,7 @@ ShaderDumpResult dumpShaderBlob(const wchar_t* prefix, uint64_t hash, const void
 void captureFlatShader(char stage, uint64_t hash, const void* bytecode, SIZE_T len) {
     // hash is the repository fnv1a64 of these exact creation bytes, computed
     // upstream. One atomic admission per stage/hash per device, across streams.
-    const uint32_t bit = flatShaderCaptureBit(runtimeFlatProfile(), stage, hash);
+    const uint32_t bit = flatShaderCaptureBit(true, stage, hash);
     if (!bit || (g_state->flatShaderCaptureAttempted.fetch_or(bit, std::memory_order_relaxed) & bit)) return;
     Log::get().note("flat shader capture: attempted stage=%cs hash=%016llX bytes=%llu",
                     stage, static_cast<unsigned long long>(hash), static_cast<unsigned long long>(len));
@@ -1216,8 +1216,7 @@ HRESULT STDMETHODCALLTYPE hookedHdrResizeTarget(IDXGISwapChain* self,
 }
 
 HRESULT STDMETHODCALLTYPE hookedFlatResizeBuffers(IDXGISwapChain* self, UINT count, UINT width, UINT height, DXGI_FORMAT format, UINT flags) {
-    if (!runtimeFlatProfile()) {
-        cross_profile::enterSite(cross_profile::Site::FlatResizeBuffers, true).stop();   // inactive while VR runs (cross_profile_cost.h)
+    if (!runtimeFeaturesAllowed()) {
         return g_state->realResizeBuffers(self, count, width, height, format, flags);
     }
     const bool ours = self == g_state->swapChain;
@@ -1233,8 +1232,7 @@ HRESULT STDMETHODCALLTYPE hookedFlatResizeBuffers(IDXGISwapChain* self, UINT cou
 }
 
 HRESULT STDMETHODCALLTYPE hookedFlatResizeBuffers1(IDXGISwapChain3* self, UINT count, UINT width, UINT height, DXGI_FORMAT format, UINT flags, const UINT* masks, IUnknown* const* queues) {
-    if (!runtimeFlatProfile()) {
-        cross_profile::enterSite(cross_profile::Site::FlatResizeBuffers, true).stop();   // inactive while VR runs (cross_profile_cost.h)
+    if (!runtimeFeaturesAllowed()) {
         return g_state->realResizeBuffers1(self, count, width, height, format, flags, masks, queues);
     }
     const bool ours = static_cast<IDXGISwapChain*>(self) == g_state->swapChain;
@@ -1377,7 +1375,7 @@ void tickHotkeys() {
     // place anyone would look for the reason.
     if (g_state->censusKey.pressed()) {
         const FlatDrawCaptureRoute route = flatDrawCaptureRoute(
-            true, runtimeFlatProfile(), g_state->censusKey.kind() == HotkeyKind::Key &&
+            true, true, g_state->censusKey.kind() == HotkeyKind::Key &&
                  (g_state->censusKey.mods() & kHotkeyCtrl) == 0,
             (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0,
             (GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0);
@@ -1387,13 +1385,6 @@ void tickHotkeys() {
             flatTemporalArm(g_state->device, route == FlatDrawCaptureRoute::Full);
             // The flat profile's draw census, both tiers: every draw, offscreen included, for two frames (draw_census.h).
             drawCensusFlatRequest();
-        } else if (route == FlatDrawCaptureRoute::Vr) {
-            drawCensusRequest();
-            // Same key: the census says WHAT was drawn, the quad probe says
-            // WHERE. Two instruments on one press keeps the two answers on
-            // the same frame, which is the only way they can be compared.
-            quadProbeRequest();
-            perfMonitorNoteEvent(kEvCensus);
         }
     }
     if (g_state->gpuPassKey.pressed()) gpuPassProfileRequest();
@@ -1443,13 +1434,9 @@ void tickEliteBinds() {
 // Flat reads the word through its own accessor: the VR accessors answer flat with the no-journal values, so the gate stayed
 // unknown there and planet patch motion never ran in flat (edvr_gfx_20261022_044106: every 5 s line gated off).
 void tickCelestialStatus() {
-    if (runtimeFlatProfile()) {
-        bool supercruise = false;
-        const bool known = journalFlatSupercruise(&supercruise);
-        celestialMotionNoteStatus(known, known && supercruise);
-        return;
-    }
-    celestialMotionNoteStatus(journalSupercruiseKnown(), journalSupercruise());
+    bool supercruise = false;
+    const bool known = journalFlatSupercruise(&supercruise);
+    celestialMotionNoteStatus(known, known && supercruise);
 }
 
 // The FSS mode latch (tkFssModeLatch).
@@ -1614,7 +1601,7 @@ void presentFrameBoundary() {
         // A failed config read leaves the latch unset/off; only this diagnostic
         // tick retries or stands down. It cannot retire profile selection.
         if (!flatOriginCaptureControl.configured())
-            flatOriginCaptureInitialize(runtimeFlatProfile() && Config::get().getBool("diag.flat_origin_capture", false));
+            flatOriginCaptureInitialize(Config::get().getBool("diag.flat_origin_capture", false));
     });
     // The kinematic probe's clock: exactly once per owned Present. Here,
     // not beside vScreenFrameBoundary below -- that site sits behind the
@@ -1630,7 +1617,7 @@ void presentFrameBoundary() {
         // Publish the diagnostic clock before opening its post-store observer.
         // This runs even when graphics work stands down, so no-event/refusal
         // reports and pending six-frame samples cannot silently lose their tick.
-        const bool worldProbe=flatOriginCaptureEnabled() && runtimeFlatProfile() && engineVelocityLiveNow() && !graphicsRuntimeDisabled();
+        const bool worldProbe=flatOriginCaptureEnabled() && engineVelocityLiveNow() && !graphicsRuntimeDisabled();
         flatWorldWitnessFrameBoundary(frame,worldProbe,storeHookReady(),storeHookFlatWorldProbeGateOpen());
         storeHookSetFlatWorldProbe(worldProbe,frame);
     });
@@ -1654,7 +1641,7 @@ void presentFrameBoundary() {
     // The optimized station's tick: the setting, the seal and release rules, the held cell in the pad's frame, the 30 s summary.
     tkOptimizedStation.run([] { optimizedStationFrame(static_cast<uint32_t>(g_state->frameCounter)); });
     tkConcoursePane.run([] { concoursePaneTick(g_state->device, static_cast<uint32_t>(g_state->frameCounter), GetTickCount64()); });
-    tkLightGridCache.run([] { lightGridCacheNoteFrame(g_state->frameCounter); streamBoostNoteFrame(runtimeFlatProfile()); });   // the frame count for the grid cache's 30 s line and frame-time EMA for the streaming boost
+    tkLightGridCache.run([] { lightGridCacheNoteFrame(g_state->frameCounter); streamBoostNoteFrame(true); });   // the frame count for the grid cache's 30 s line and frame-time EMA for the streaming boost
     tkHotkeys.run(tickHotkeys);
     tkIntroSkipFlat.run([] { introSkipTickFlat(); });
     tkAaCompare.run([] { aaCompareTick(); });
@@ -1735,7 +1722,7 @@ void presentFrameBoundary() {
             else vScreenRefreshConfig();
             // The flat profile's launch-movie skip follows the file here too: vScreen's sweep above does it only while vScreen has a State,
             // and the skip needs no State. Idempotent beside that call (it acts on a change of the parsed mode only).
-            if (runtimeFlatProfile()) introSkipConfigure(Config::get());
+            introSkipConfigure(Config::get());
             // The vertex-buffer resync's 60 s count and its ten-minute heartbeat: it needs no vScreen State, so it is asked here, after the reload, in both profiles.
             vertexResyncPoll(stampMs());
             lightGridCachePoll(stampMs());
@@ -1747,7 +1734,7 @@ void presentFrameBoundary() {
             // The three diagnostic keys follow the file too (the menu's Hotkeys page).
             configureDiagnosticHotkeys();
             g_state->fssModeLatchWanted = true;
-            journalWatchSetEagerStatus(g_state->fssModeLatchWanted || runtimeFlatProfile());
+            journalWatchSetEagerStatus(true);
         });
         tkFrameFlagPeer.run(tickFrameFlagPeer);
         // The liveness pass, on the same once-a-second cadence. In-place
@@ -1831,11 +1818,10 @@ HRESULT STDMETHODCALLTYPE hookedPresent(IDXGISwapChain* self, UINT syncInterval,
     // The time blocked in the real Present is the monitor's, with the time
     // blocked in WaitGetPoses: the frame period less the two is the render
     // thread's own busy time.
-    if (runtimeFlatProfile())
-        flatTemporalBeforePresent(self, g_state->frameCounter, flags);
-    if (runtimeFlatProfile()) flatRuntimeBeforePresent();
-    if (runtimeFlatProfile()) menuFlatBeforePresent(self, flags);
-    if (runtimeFlatProfile()) flatRuntimeWeaponFootprintBeforePresent(self, flags);
+    flatTemporalBeforePresent(self, g_state->frameCounter, flags);
+    flatRuntimeBeforePresent();
+    menuFlatBeforePresent(self, flags);
+    flatRuntimeWeaponFootprintBeforePresent(self, flags);
     // fix.hdr's output transform, and it has to be HERE: the game draws its own
     // 2D interface onto the backbuffer after the final copy, and EDVR's menu
     // after that, so an encode done any earlier would present those in the
@@ -1873,15 +1859,14 @@ HRESULT STDMETHODCALLTYPE hookedPresent(IDXGISwapChain* self, UINT syncInterval,
     }
     // The desktop window's vertical sync (desktop_vsync.h): in VR the headset paces the frame, so Elite's Present never waits for the monitor; the flat
     // profile keeps Elite's own. The trace below keeps the value Elite asked for.
-    const bool flatProfileNow = runtimeFlatProfile();
-    const UINT presentSync = desktopVsyncPresented(flatProfileNow, syncInterval);
+    const UINT presentSync = desktopVsyncPresented(true, syncInterval);
     static DesktopVsyncNote vsyncNote;   // the render thread's
-    if (vsyncNote.changed(flatProfileNow, syncInterval)) {
+    if (vsyncNote.changed(true, syncInterval)) {
         char line[200];
-        formatDesktopVsync(line, sizeof(line), flatProfileNow, syncInterval);
+        formatDesktopVsync(line, sizeof(line), true, syncInterval);
         Log::get().note("%s", line);
     }
-    if (flatProfileNow && !(flags & DXGI_PRESENT_TEST)) concoursePaneBakePresent(self);   // TEMPORARY (the concourse bake): keeps the back buffer, or puts the kept image back. One load otherwise
+    if (!(flags & DXGI_PRESENT_TEST)) concoursePaneBakePresent(self);   // TEMPORARY (the concourse bake): keeps the back buffer, or puts the kept image back. One load otherwise
     const int64_t presentT0 = qpcNow();
     const HRESULT hr = g_state->realPresent(self, presentSync, flags);
     const int64_t presentT1 = qpcNow();
@@ -1901,9 +1886,8 @@ HRESULT STDMETHODCALLTYPE hookedPresent(IDXGISwapChain* self, UINT syncInterval,
     // EDVR's, so it is timed apart and kept out of the slowest three.
     g_frameTicks.markAt("present_pre", presentT0);
     g_frameTicks.external(presentT1);
-    if (runtimeFlatProfile())
-        flatTemporalAfterPresent(g_state->frameCounter, hr, flags);
-    if (runtimeFlatProfile()) flatRuntimePresent(self, g_state->frameCounter, hr, flags);
+    flatTemporalAfterPresent(g_state->frameCounter, hr, flags);
+    flatRuntimePresent(self, g_state->frameCounter, hr, flags);
     if (qpcFrequency() > 0) {
         perfMonitorNotePresentWait(static_cast<double>(presentT1 - presentT0) * 1000.0 /
                                    static_cast<double>(qpcFrequency()));
@@ -2153,7 +2137,7 @@ void configureDiagnosticHotkeys() {
         // "off" is spelled for a hotkey. A retained older INI may not contain this key; flat
         // discovery still needs a re-arm key without overwriting that user's file.
         {&s.censusKey, &s.censusKeyText,
-         Config::get().getString("hotkey.dump_draws", runtimeFlatProfile() ? "NUMLOCK" : ""),
+         Config::get().getString("hotkey.dump_draws", "NUMLOCK"),
          "hotkey.dump_draws", "draw census",
          "hotkey: dump_draws is set but bound nothing (the line above says why), so the draw census "
          "cannot be armed this session.",
@@ -2285,7 +2269,7 @@ State& ensureState() {
         journalWatchConfigure();
         g_state->fssModeLatchWanted = true;
         // Flat reads the GuiFocus of the open map (temporal AA off on the Galaxy Map, the System Map, the Orrery and the Full System Scanner) from Status.json, at the same 100 ms the FSS latch wants.
-        journalWatchSetEagerStatus(g_state->fssModeLatchWanted || runtimeFlatProfile());
+        journalWatchSetEagerStatus(true);
     }
     return *g_state;
 }
@@ -2297,32 +2281,15 @@ State& ensureState() {
 // runtime reads as inactive. Called at the first export call (so the runtime's start-up finds it before any frame) and from the journal's tick
 // every frame: a few atomic loads and one compare.
 void seatContextPublish() {
-    static uint32_t published = 0;
     static bool wrote = false;
-    uint32_t word = 0;
-    if (!runtimeFlatProfile()) {
-        SeatContext c;
-        c.published = true;
-        c.keep = true;     // the word's "active" bit; always set by this build
-        c.gameplay = journalGameplay();
-        c.seatedKnown = journalSeatedKnown();
-        c.seated = c.seatedKnown && journalSeated();
-        c.onFootKnown = journalOnFootKnown();
-        c.onFoot = c.onFootKnown && journalOnFoot();
-        c.cameraOpen = false;   // the word keeps the bit (seat_context.h); nothing in this build opens a camera session since Explorer Cam's removal
-        c.seatKind = journalSeatKind();
-        c.transitions = (journalEmbarks() + journalDisembarks() + journalLoadGames() + journalUndocks()) & kSeatTransitionMask;
-        word = encodeSeatContext(c);
-    }
-    if (!wrote || word != published) {
+    if (!wrote) {
         wrote = true;
-        published = word;
-        publishSeatContext(word);
+        publishSeatContext(0);
     }
 }
 
 bool captureFlatProbeShader(char stage, uint64_t hash) {
-    if (!g_state || !runtimeFlatProfile() || !hash ||
+    if (!g_state || !runtimeFeaturesAllowed() || !hash ||
         (stage != 'v' && stage != 'p' && stage != 'c' && stage!='h' && stage!='d' && stage!='g')) return false;
     auto& s = *g_state;
     std::lock_guard<std::mutex> lock(s.flatProbeShaderMutex);
@@ -2760,8 +2727,7 @@ void hookDevice(ID3D11Device* device) {
 
     s.shaderDump = sentinelCfg.getBool("advanced.glare_shader_dump", false);
     s.shaderDumpDir = sentinelCfg.logDir() + L"\\shaders";
-    if (runtimeFlatProfile())
-        Log::get().note("flat shader capture: armed targets=%u stages=VS,PS directory=%ls; watching successful creations, one attempt per exact stage/hash per device; absent attempted lines mean no capture attempt", unsigned(kFlatShaderCaptureCount), s.shaderDumpDir.c_str());
+    Log::get().note("flat shader capture: armed targets=%u stages=VS,PS directory=%ls; watching successful creations, one attempt per exact stage/hash per device; absent attempted lines mean no capture attempt", unsigned(kFlatShaderCaptureCount), s.shaderDumpDir.c_str());
     if (s.shaderDump) {
         Log::get().note("shader dump ARMED: every vertex and pixel shader "
                         "the game creates is written to edup_logs\\shaders "
@@ -2815,21 +2781,19 @@ void hookDevice(ID3D11Device* device) {
 #undef EDVR_HOOK_DEV_CREATE
     {
         const int aniso = 0;   // strip stage 2d: advanced.texture_anisotropy is removed (flat read it as 0)
-        const bool flat = runtimeFlatProfile();
-        const std::string biasKey = readTextureLodBiasKey(sentinelCfg, flat);
+        const std::string biasKey = readTextureLodBiasKey(sentinelCfg, true);
         const TextureLodBiasPreset preset = isAutomaticTextureLodBias(biasKey)
-            ? readTextureLodBiasPreset(flat) : TextureLodBiasPreset{};
+            ? readTextureLodBiasPreset(true) : TextureLodBiasPreset{};
         const TextureLodBiasResult resolved =
-            resolveTextureLodBias(flat, biasKey, preset.hmd, preset.ssaa, preset.source);
+            resolveTextureLodBias(true, biasKey, preset.hmd, preset.ssaa, preset.source);
         if (resolved.autoMissing) {
             // Say it here rather than leave it to the sampler line: a
             // failed auto leaves the bias at zero, which switches the
             // whole override off, which would print nothing at all.
             Log::get().note(
                 "texture filtering: advanced.texture_lod_bias = auto, but Elite's graphics "
-                "preset gave no usable %s. No bias is applied. "
-                "Set a number instead, or check the game has written its settings once.",
-                flat ? "SSAAMultiplier" : "HMDRenderTargetMultiplier");
+                "preset gave no usable SSAAMultiplier. No bias is applied. "
+                "Set a number instead, or check the game has written its settings once.");
         }
         s.samplerBiasAuto = resolved.isAuto;
         s.samplerBiasMult = resolved.activeMult;
@@ -3038,7 +3002,7 @@ void hookDevice(ID3D11Device* device) {
             installVScreenFixes(device, ctxMode);
             // visual.intro_video = skip in the flat profile (2026-10-14): armed here, at device creation, before the game opens the ident. vScreen's
             // own install does it too when it has a State; this call does not depend on that and is idempotent beside it.
-            if (runtimeFlatProfile()) introSkipConfigure(Config::get());
+            introSkipConfigure(Config::get());
             flatTemporalStart(device);
             // The game's own vertex-buffer cache repair (vertex_resync_hook.cpp): a CodeHook on Frontier's input-assembler flush, once, in BOTH profiles -- the stale
             // cache is the game's, not VR's. A build that is not 337337 is one log line and nothing patched.
@@ -3053,9 +3017,9 @@ void hookDevice(ID3D11Device* device) {
             // Fleet Carrier bulkhead doorway occlusion exemption (carrier_door_occlusion_hook.cpp, issue #343): CodeHooks on TestBox and TestSphere, idle until on foot aboard a Fleet Carrier in either VR or flat.
             carrierDoorOcclusionInstall();
             // The optimized station (optimized_station.cpp): reads fix.optimized_stations; its hooks attach while it is on (VR by default; flat off).
-            optimizedStationInstall(runtimeFlatProfile());
+            optimizedStationInstall(true);
             // The blend probe (TEMPORARY, blend_probe.cpp): armed by key only; nothing is observed until then. One line: whether the key is bound.
-            blendProbeInstall(runtimeFlatProfile(), g_state->blendProbeKey.bound(), g_state->blendProbeKeyText.c_str());
+            blendProbeInstall(true, g_state->blendProbeKey.bound(), g_state->blendProbeKeyText.c_str());
 
             // AFTER BOTH INSTALLERS, and the order is the whole point. EDVR's
             // own commit writes two dozen entries of this table in the shared
@@ -3207,14 +3171,8 @@ void hookSwapChain(IDXGISwapChain* swapChain) {
             Log::get().note("flat runtime resize hooks: skipped optional IDXGISwapChain3 probe on a non-system swap-chain wrapper");
         Log::get().note("flat runtime resize hooks: ResizeBuffers=%u ResizeBuffers1=%u; release owned backbuffer references before forwarding", resize?1u:0u, resize1?1u:0u);
         if (!resize) {
-            // The abort also takes the Present hook down. A VR launch keeps it: the flat hooks are only missing, and a switch into
-            // flat runs passthrough this session.
-            if (runtimeLaunchProfile() == RuntimeProfile::Flat) {
-                s.swapChainHook.uninstall();
-                return;
-            }
-            g_flatSwitchAvailable.store(false, std::memory_order_relaxed);
-            Log::get().note("flat runtime resize hooks: ResizeBuffers could not be hooked; a switch into the flat profile will run passthrough this session");
+            s.swapChainHook.uninstall();
+            return;
         }
     }
     if (!s.swapChainHook.commit()) {

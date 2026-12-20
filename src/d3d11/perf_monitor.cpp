@@ -1058,7 +1058,7 @@ void perfMonitorProfileSwitch() {
 
 void perfMonitorCrossProfileFrame() {
     cross_profile::Reporter::Lines lines;
-    g_crossProfile.frame(nowMs(), static_cast<uint64_t>(qpcFrequency()), runtimeFlatProfile(), false, lines);
+    g_crossProfile.frame(nowMs(), static_cast<uint64_t>(qpcFrequency()), true, false, lines);
     for (int i = 0; i < lines.count; ++i) Log::get().note("%s", lines.text[i]);
 }
 
@@ -1111,20 +1111,7 @@ void perfMonitorFrame(ID3D11Device* dev) {
     // menu tick's own head; the remainder of this function is marked at its end.
     f.ticks = g_frameTicks.cut("menu_tick", q, qpcFrequency());
     hookTickNote(f.ticks, nowMs());
-    // Engine motion's hooks, cut at the same edge (engine_motion_cpu.h): this
-    // thread is the render thread, the one that calls Present. The figures are
-    // this frame's own, every call clocked -- what the LONG FRAME line reads.
-    // Not in the flat profile: there the flat census is the driver of engine motion's clock and gate (flat_cpu.h), and a second cut here would take frames
-    // from its window and set the gate on a different schedule.
-    const bool flatProfile = runtimeFlatProfile();
-    if (!flatProfile) {
-        const emcpu::Figures em = g_engineMotion.onFrame(qpcFrequency(), nowMs());
-        f.emMeasured = em.measured;
-        f.emMs = static_cast<float>(em.renderMs);
-        f.emCalls = em.renderCalls > 0xFFFFFFFFull ? 0xFFFFFFFFu : static_cast<uint32_t>(em.renderCalls);
-        emcpu::WindowReport report;
-        if (g_engineMotion.takeReport(report)) logEngineMotion(report);
-    }
+    // The flat census is the driver of engine motion's clock and gate (flat_cpu.h), so no cut is taken here.
     // The frame's waits: Present's, noted by the swapchain hook a moment
     // ago; WaitGetPoses's, over the channel.
     f.presentWaitMs = s.pendingPresentWaitMs;
@@ -1303,8 +1290,8 @@ void perfMonitorFrame(ID3D11Device* dev) {
     }
     f.cpuDrawsMs = s.drawsMsRunning;
     s.drawWholeTicks = s.drawRealTicks = 0;
-    // The draw hooks' own-cost sample is the VR profile's (the flat profile has its census): the monitor rings flat frames without arming it.
-    detail::g_perfMonitorSampleDraws = !flatProfile && (s.frameNo % kDrawSampleEvery) == 0;
+    // The draw hooks' own-cost sample was VR-only (the flat profile has its census): the monitor rings flat frames without arming it.
+    detail::g_perfMonitorSampleDraws = false;
     const DeviceCreates made = deviceCreatesTake();
     f.createTextures = made.textures;
     f.createBuffers = made.buffers;

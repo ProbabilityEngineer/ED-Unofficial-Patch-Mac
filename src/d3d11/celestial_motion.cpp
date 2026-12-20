@@ -239,16 +239,8 @@ int flatSceneEye(ID3D11DepthStencilView* dsv) {
 void noteDrawImpl(ID3D11DeviceContext* ctx) {
     const uint64_t t0 = qpc();
     ++g_win.draws;
-    // A live change between the profiles is a gap in the frames: a VR eye's capture never pairs with a flat draw, nor the reverse.
-    const bool flat = runtimeFlatProfile();
-    if (flat != g_lastDrawFlat) {
-        dropCaptured();
-        g_lastDrawFlat = flat;
-    }
     auto* dsv = static_cast<ID3D11DepthStencilView*>(bindingGet(BindSlot::Dsv0));
-    int eye = -1, target = -1;
-    if (flat) eye = flatSceneEye(dsv);
-    else if (dsv && !depthProbeCurrentSceneEyeOf(dsv, &eye, &target)) eye = -1;
+    const int eye = flatSceneEye(dsv);
     if (eye != 0 && eye != 1) {
         ++g_win.declined[kDecOffEye];
         g_win.captureTicks += qpc() - t0;

@@ -3980,7 +3980,7 @@ void flatRuntimeNoteCameraApplied() { auto& s = state(); s.phase.noteApplied(); 
 // The work tier is Full: the relay gate is meant to be open (applyWork). Read by the camera injector's takeover after a live profile switch.
 bool flatRuntimeWorkFull() { return state().work==FlatWork::Full; }
 bool flatRuntimeLegacyPlanExists() { const auto& s=state(); return s.work==FlatWork::Full && s.projection!=nullptr; }
-void flatRuntimeArmProjectionAudit(bool full) { if(runtimeFlatProfile()) projectionAuditRequested.request(full); }
+void flatRuntimeArmProjectionAudit(bool full) { if(runtimeFeaturesAllowed()) projectionAuditRequested.request(full); }
 bool flatRuntimePassiveRearmBusy() {
     if (!owner()) return true;
     const auto& s = state();
@@ -4716,7 +4716,7 @@ void flatRuntimeWeaponFootprintBeforePresent(IDXGISwapChain* swap,UINT flags) {
     s.weaponFootprint.beforePresent(s.context.Get(),s.prefix.frame,s.prefix.sequence);
 }
 void flatRuntimePresent(IDXGISwapChain* swap, uint64_t frame, HRESULT hr, UINT flags) {
-    if (!runtimeFlatProfile() || !swap || (flags & DXGI_PRESENT_TEST)) return;
+    if (!runtimeFeaturesAllowed() || !swap || (flags & DXGI_PRESENT_TEST)) return;
     auto& s = state(); if (s.thread && !owner()) return;
     // The game window's own DPI awareness, once, at its first frame (native_resolution.h); later calls return at once.
     if (!s.dpiWindowNoted) {
@@ -5838,8 +5838,6 @@ void flatRuntimeReplayQueryEnd(ID3D11DeviceContext* ctx, ID3D11Asynchronous* asy
     if (ctx && ctx->GetType()==D3D11_DEVICE_CONTEXT_IMMEDIATE) {
         g_replayQueryObservedEnds.store(g_replayQueryObservedEnds.load(std::memory_order_relaxed) + 1u, std::memory_order_relaxed);
         const auto kind=replayQueryKind(async);
-        // EndOnly queries (EVENT, TIMESTAMP) never open a bracket; skip the observer lock while VR is active.
-        if (kind == FlatReplayQueryTracker::Kind::EndOnly && !runtimeFlatProfile()) return;
         ReplayQueryNote note;
         {
             auto& observer=replayQueryObserver();std::lock_guard<std::mutex> lock(observer.mutex);
@@ -6927,7 +6925,7 @@ bool flatProducerContinueEarly(State& s, ID3D11DeviceContext* context, const Fla
         d.instances = instances;
         if (d.key.camera) d.key.camera = d.camera;
         outSupported = held.supported;
-        const FlatPairFacts& pair = s.pairFacts.get(a.vs, a.ps, runtimeFlatProfile());
+        const FlatPairFacts& pair = s.pairFacts.get(a.vs, a.ps, true);
         flatProducerServe(s, context, d, held.reduceMemo, pair, offscreenArgs, auditing, offscreenTargetsBefore,
                           offscreenUncertainBefore, kind, count, instances, producer, gameHadTarget6, forwardIssue,
                           held.depthSceneExtent ? 1 : 0);
@@ -6960,7 +6958,7 @@ FlatRuntimeDrawScope::FlatRuntimeDrawScope(ID3D11DeviceContext* context, uint32_
                                             int32_t base, uint32_t startInstance) {
     // Manual packet evidence remains useful with AA off or a stood-down
     // frame. This path never prepares temporal resources or substitutes state.
-    if(!g_flatComputeInternal && runtimeFlatProfile() && state().drawPackets.armed() &&
+    if(!g_flatComputeInternal && state().drawPackets.armed() &&
        (!flatRuntimeActive() || state().work==FlatWork::Paused) &&
        context==state().drawPacketContext.Get() && GetCurrentThreadId()==state().drawPacketThread) {
         auto& s=state();FlatComputeInternalScope internal;drawPacketOnly=true;ctx=context;s.drawPacketOnlyObserved=true;
@@ -7161,7 +7159,7 @@ FlatRuntimeDrawScope::FlatRuntimeDrawScope(ID3D11DeviceContext* context, uint32_
         }
     }
     // Everything the shader pair alone says, remembered per pair (flat_pair_facts.h: the key is (vs, ps, flat profile) and nothing else).
-    const FlatPairFacts& pairFact = s.pairFacts.get(k.vs, k.ps, runtimeFlatProfile());
+    const FlatPairFacts& pairFact = s.pairFacts.get(k.vs, k.ps, true);
     d.supported = pairFact.supported; d.instances = instances;
     d.knownNotTone = (pairFact.toneSlot == ~0u);
     d.knownNotB1Unread = !pairFact.b1Unread;
@@ -9404,7 +9402,7 @@ extern "C" unsigned int __cdecl edvr_selftest_flat_sdk_snapshot(
     EdvrFlatSdkBenchSnapshot* out, unsigned int bytes) {
     if (!out || bytes != sizeof(EdvrFlatSdkBenchSnapshot) ||
         out->size != sizeof(EdvrFlatSdkBenchSnapshot) || out->version != 4 ||
-        !runtimeFlatProfile() || !owner())
+        !runtimeFeaturesAllowed() || !owner())
         return 0;
     const auto& s = state();
     EdvrFlatSdkBenchSnapshot snap{};
@@ -9490,7 +9488,7 @@ extern "C" unsigned int __cdecl edvr_selftest_flat_sdk_snapshot(
 extern "C" unsigned int __cdecl edvr_selftest_flat_sdk_foreground_map(
     ID3D11ShaderResourceView** out) {
     if (out) *out = nullptr;
-    if (!out || !runtimeFlatProfile() || !owner()) return 0;
+    if (!out || !runtimeFeaturesAllowed() || !owner()) return 0;
     const auto& s = state();
     for (const auto& candidate : s.foregroundCandidates) {
         auto view = candidate.motion.mapView();
@@ -9506,7 +9504,7 @@ extern "C" unsigned int __cdecl edvr_selftest_flat_sdk_foreground_map(
 extern "C" unsigned int __cdecl edvr_selftest_flat_sdk_owner_view(
     ID3D11ShaderResourceView** out) {
     if (out) *out = nullptr;
-    if (!out || !runtimeFlatProfile() || !owner()) return 0;
+    if (!out || !runtimeFeaturesAllowed() || !owner()) return 0;
     const auto& s = state();
     if (!s.namedDepth) return 0;
     return engineVelocityFlatDomainSlots(

@@ -37,7 +37,7 @@ std::atomic<bool> g_on{false};
 
 // The chain, atlas and HMD Quality instruments are VR's: the flat profile's panel factor reads the flat runtime's own
 // render and display sizes (ui_panel_scale.cpp), and its 2026-10-09 census observation is retired.
-bool instrumentsOn() { return g_on.load(std::memory_order_acquire) && !runtimeFlatProfile(); }
+bool instrumentsOn() { return false; }
 
 // HMD Quality, cached (review P3-2): read from the game's newest .fxcfg --
 // a folder scan and a file read -- on configure, and while the key is on
@@ -218,9 +218,6 @@ uint32_t g_atlasNotes = 0;  // creation lines (under g_lock), capped
 // --------------------------------------------------------------- the API
 
 void uiSurfacesSetTarget(float target) {
-    // Configure is the one place HMD Quality is read on this thread: it runs
-    // when the ini changes, not every frame.
-    if (target > 0.0f && !runtimeFlatProfile()) hmdReadNow();
     g_on.store(target > 0.0f, std::memory_order_release);
 }
 

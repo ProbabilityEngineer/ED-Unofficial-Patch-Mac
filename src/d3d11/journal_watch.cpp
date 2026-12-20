@@ -369,10 +369,8 @@ std::atomic<Session*> g_session{nullptr};
 std::atomic<bool> g_stopped{false};
 
 // Issue 140: the latch moved (a journal event, or the file changed). Said once per change, in the VR profile only (the flat profile never reads it).
-void noteVehicle(Session& s, bool scorpion, journal_vehicle::Event cause) {
+void noteVehicle(Session& s, bool scorpion, journal_vehicle::Event) {
     s.pub.srvScorpion = scorpion;
-    if (runtimeFlatProfile()) return;
-    Log::get().note("srv turret: the vehicle is %s (event %s)", scorpion ? "the Scorpion" : "not the Scorpion", journal_vehicle::eventName(cause));
 }
 
 std::atomic<uint8_t> g_stationKind{0};   // journal_station::Kind, for journalStationKind on the Present thread
@@ -700,16 +698,14 @@ void pollStatus(Session& s) {
         s.pub.guiFocus = sawGui ? gui : 0;
         // The flat profile's answer to "is GuiFocus in the file": one note per change of presence or value, so a flight shows what the
         // game wrote while the System Map was open, and whether the field was there at all.
-        if (runtimeFlatProfile()) {
-            const uint32_t value = sawGui ? gui : 0;
-            if (s.guiNotes < kGuiNoteCap && (!s.guiNoted || s.guiNotedPresent != sawGui || s.guiNotedValue != value)) {
-                s.guiNoted = true;
-                s.guiNotedPresent = sawGui;
-                s.guiNotedValue = value;
-                ++s.guiNotes;
-                Log::get().note("journal: Status.json GuiFocus present=%d value=%u (bytes=%lu)", sawGui ? 1 : 0, value,
-                                static_cast<unsigned long>(bytesRead));
-            }
+        const uint32_t value = sawGui ? gui : 0;
+        if (s.guiNotes < kGuiNoteCap && (!s.guiNoted || s.guiNotedPresent != sawGui || s.guiNotedValue != value)) {
+            s.guiNoted = true;
+            s.guiNotedPresent = sawGui;
+            s.guiNotedValue = value;
+            ++s.guiNotes;
+            Log::get().note("journal: Status.json GuiFocus present=%d value=%u (bytes=%lu)", sawGui ? 1 : 0, value,
+                            static_cast<unsigned long>(bytesRead));
         }
     } else if (++s.statusMisses >= 3) {
         s.pub.onFootKnown = false;
@@ -901,14 +897,6 @@ bool pass(Session& s, char* buf) {
             }
         }
         if (s.handle == INVALID_HANDLE_VALUE) return true;   // nothing yet
-    }
-
-    // F140: the suit loadout's weapon slots, from the first byte of this same journal (journal_loadout_reader.h says why it is not the tail below). F147: only in the VR
-    // profile and only once native on foot has been active (journalWatchSetLoadoutWanted); the first poll after that reads the file once from its start, every later one
-    // only what was appended, and a poll while it is not wanted does nothing. Its time is timed apart from the tail's.
-    if (g_loadoutWanted.load(std::memory_order_relaxed) && !runtimeFlatProfile()) {
-        PeriodicWorkScope timing(s.workLoadout);
-        s.loadoutReader.poll(s.dir, s.file);
     }
 
     // Read whatever has appeared since last time.
@@ -1189,24 +1177,11 @@ void journalWatchConfigure() {
     // Release: the session's fields above are what the first tick reads once
     // it sees the watcher active.
     g_v.active.store(true, std::memory_order_release);
-    if (runtimeFlatProfile()) {
-        // The flat profile's readers are the System Map's GuiFocus (journalFlatGuiFocus) and the supercruise bit for the planet
-        // patch motion (journalFlatSupercruise). The accessors above answer flat with the no-journal values, so this line is the
-        // only place the watcher says it runs there.
-        Log::get().note("journal: flat profile -- Status.json is read for the map's GuiFocus (temporal AA off on the maps and the Full System Scanner) and for "
-                        "supercruise (planet patch motion). The journal's events are tailed for the station's type (the concourse cull's bake), and not otherwise used in flat.");
-        return;
-    }
-    Log::get().note("journal: watching the game's own event stream for the "
-                    "boundaries it states outright -- gameplay starting "
-                    "(LoadGame), on-foot sessions beginning (Disembark), and "
-                    "jumps (StartJump, resolved by FSDJump or "
-                    "SupercruiseEntry) for the witchspace star fix. Event "
-                    "names only are kept, with one exception: while native "
-                    "on foot is on, the suit loadout's weapon slots (module "
-                    "name, scope or not, mods) are also read from the whole "
-                    "journal, by their own reader, once native on foot first "
-                    "becomes active; the commander's loadout name is not kept.");
+    // The flat profile's readers are the System Map's GuiFocus (journalFlatGuiFocus) and the supercruise bit for the planet
+    // patch motion (journalFlatSupercruise). The accessors above answer flat with the no-journal values, so this line is the
+    // only place the watcher says it runs there.
+    Log::get().note("journal: flat profile -- Status.json is read for the map's GuiFocus (temporal AA off on the maps and the Full System Scanner) and for "
+                    "supercruise (planet patch motion). The journal's events are tailed for the station's type (the concourse cull's bake), and not otherwise used in flat.");
 }
 
 void journalWatchTick() {
@@ -1249,7 +1224,7 @@ void journalWatchTick() {
 // motion (journalFlatSupercruise), both below. Every other accessor answers in
 // flat with the value a stopped watcher gives (false, or 0), which is what the
 // flat consumers got before the watcher ran there, so none of them changes.
-bool journalWatchActive() { return !runtimeFlatProfile() && g_v.active.load(std::memory_order_acquire); }
+bool journalWatchActive() { return false; }
 
 void journalWatchSetEagerStatus(bool eager) {
     if (g_eager.exchange(eager, std::memory_order_relaxed) == eager) return;
@@ -1257,23 +1232,15 @@ void journalWatchSetEagerStatus(bool eager) {
     if (Session* s = g_session.load(std::memory_order_acquire)) SetEvent(s->wake);
 }
 
-bool journalFssFocusKnown() { return journalWatchActive() && peek(g_v.fssFocusKnown); }
-bool journalFssFocus() { return journalWatchActive() && peek(g_v.fssFocus); }
-bool journalGuiFocus(uint32_t* focus) {
-    if (!journalWatchActive() || !peek(g_v.fssFocusKnown)) return false;
-    if (focus) *focus = peek(g_v.guiFocus);
-    return true;
-}
+bool journalFssFocusKnown() { return false; }
+bool journalFssFocus() { return false; }
+bool journalGuiFocus(uint32_t*) { return false; }
 bool journalFlatGuiFocus(uint32_t* focus) {
-    if (!runtimeFlatProfile() || !g_v.active.load(std::memory_order_acquire) || !peek(g_v.fssFocusKnown)) return false;
+    if (!g_v.active.load(std::memory_order_acquire) || !peek(g_v.fssFocusKnown)) return false;
     if (focus) *focus = peek(g_v.guiFocus);
     return true;
 }
-JournalHeldItem journalHeldItem() {
-    if (runtimeFlatProfile()) return kHeldUnknown;
-    const uint8_t k = peek(g_v.heldKind);
-    return k == kHeldNone ? kHeldNone : k == kHeldItem ? kHeldItem : kHeldUnknown;
-}
+JournalHeldItem journalHeldItem() { return kHeldUnknown; }
 // The held item's name under the seqlock the worker publishes it with; false after four torn reads. cap is above 0 and out is not null.
 static bool copyHeldName(char* out, size_t cap) {
     for (int tries = 0; tries < 4; ++tries) {
@@ -1294,24 +1261,21 @@ static bool copyHeldName(char* out, size_t cap) {
 }
 bool journalHeldItemName(char* out, size_t cap) {
     if (out && cap) out[0] = '\0';
-    if (!out || !cap || runtimeFlatProfile() || peek(g_v.heldKind) == kHeldUnknown) return false;
-    return copyHeldName(out, cap);
+    return false;
 }
-// S0 (scope zoom, measure only): the flat profile's readers of the on-foot bit, the ADS bit and the held item, on journalFlatGuiFocus's pattern. Every accessor above answers flat
-// with a stopped watcher's value, and still does; these answer only in flat, with the watcher running, and only for a field the last Status.json sample carried.
 bool journalFlatOnFoot(bool* onFoot) {
-    if (!runtimeFlatProfile() || !g_v.active.load(std::memory_order_acquire) || !peek(g_v.onFootKnown)) return false;
+    if (!g_v.active.load(std::memory_order_acquire) || !peek(g_v.onFootKnown)) return false;
     if (onFoot) *onFoot = peek(g_v.onFoot);
     return true;
 }
 bool journalFlatAds(bool* ads) {
-    if (!runtimeFlatProfile() || !g_v.active.load(std::memory_order_acquire) || !peek(g_v.adsKnown)) return false;
+    if (!g_v.active.load(std::memory_order_acquire) || !peek(g_v.adsKnown)) return false;
     if (ads) *ads = peek(g_v.ads);
     return true;
 }
 bool journalFlatHeldItemName(char* out, size_t cap) {
     if (out && cap) out[0] = '\0';
-    if (!out || !cap || !runtimeFlatProfile() || !g_v.active.load(std::memory_order_acquire) || peek(g_v.heldKind) == kHeldUnknown) return false;
+    if (!out || !cap || !g_v.active.load(std::memory_order_acquire) || peek(g_v.heldKind) == kHeldUnknown) return false;
     return copyHeldName(out, cap);
 }
 void journalWatchSetEagerStatusOnFoot(bool eager) {
@@ -1322,88 +1286,48 @@ void journalWatchSetEagerStatusSrv(bool eager) {
     if (g_eagerSrv.exchange(eager, std::memory_order_relaxed) == eager) return;
     if (Session* s = g_session.load(std::memory_order_acquire)) SetEvent(s->wake);
 }
-void journalWatchSetLoadoutWanted(bool wanted) {
-    if (wanted && runtimeFlatProfile()) return;
-    if (g_loadoutWanted.exchange(wanted, std::memory_order_relaxed) == wanted) return;
-    if (wanted) {
-        if (Session* s = g_session.load(std::memory_order_acquire)) SetEvent(s->wake);
-    }
-}
+void journalWatchSetLoadoutWanted(bool) {}
 bool journalFlatSupercruise(bool* supercruise) {
-    if (!runtimeFlatProfile() || !g_v.active.load(std::memory_order_acquire) || !peek(g_v.supercruiseKnown)) return false;
+    if (!g_v.active.load(std::memory_order_acquire) || !peek(g_v.supercruiseKnown)) return false;
     if (supercruise) *supercruise = peek(g_v.supercruise);
     return true;
 }
-bool journalSupercruiseKnown() {
-    return journalWatchActive() && peek(g_v.supercruiseKnown);
-}
-bool journalSupercruise() { return journalWatchActive() && peek(g_v.supercruise); }
-bool journalGameplay() { return !runtimeFlatProfile() && peek(g_v.gameplay); }
-uint32_t journalDisembarks() { return runtimeFlatProfile() ? 0u : peek(g_v.disembarks); }
-uint32_t journalEmbarks() { return runtimeFlatProfile() ? 0u : peek(g_v.embarks); }
-uint32_t journalLoadGames() { return runtimeFlatProfile() ? 0u : peek(g_v.loadGames); }
-uint32_t journalUndocks() { return runtimeFlatProfile() ? 0u : peek(g_v.undocks); }
-
-bool journalInJumpTunnel() {
-    if (runtimeFlatProfile()) return false;
-    const uint64_t armed = peek(g_v.jumpArmedMs);
-    if (!armed) return false;
-    // A cancelled hyperspace charge emits no resolving event, so an armed
-    // state that outlives any real tunnel expires on its own. Real tunnels
-    // run 10-25 seconds after a ~5 second countdown; 45 covers them with
-    // room, and bounds how long a cancelled charge could mis-scope a
-    // consumer to well under a minute.
-    if (stampMs() - armed > 45000) return false;
-    // Inside the armed window, the tunnel itself: the Status flag when the
-    // game publishes it (about one-second granularity, plenty for an
-    // effect that lasts tens of seconds), a countdown-length delay when it
-    // does not. StartJump fires at the countdown, and the five seconds
-    // before the tunnel are normal space with the same sprite family
-    // drawn correctly -- the phase the field caught being pinned.
-    if (peek(g_v.fsdJumpKnown)) return peek(g_v.fsdJumpLive);
-    return stampMs() - armed > 5500;
-}
-bool journalOnFootKnown() { return journalWatchActive() && peek(g_v.onFootKnown); }
-bool journalOnFoot() { return !runtimeFlatProfile() && peek(g_v.onFoot); }
-// F22: LoadGame seen, or Status.json says on foot now (a training scenario writes no LoadGame). See journal_watch.h.
+bool journalSupercruiseKnown() { return false; }
+bool journalSupercruise() { return false; }
+bool journalGameplay() { return false; }
+uint32_t journalDisembarks() { return 0u; }
+uint32_t journalEmbarks() { return 0u; }
+uint32_t journalLoadGames() { return 0u; }
+uint32_t journalUndocks() { return 0u; }
+bool journalInJumpTunnel() { return false; }
+bool journalOnFootKnown() { return false; }
+bool journalOnFoot() { return false; }
 bool journalSessionOrOnFoot(bool* viaOnFoot) {
     if (viaOnFoot) *viaOnFoot = false;
-    if (journalGameplay()) return true;
-    if (!journalOnFootKnown() || !journalOnFoot()) return false;
-    if (viaOnFoot) *viaOnFoot = true;
-    return true;
+    return false;
 }
-bool journalBreathableKnown() { return journalWatchActive() && peek(g_v.breathableKnown); }
-bool journalBreathable() { return !runtimeFlatProfile() && peek(g_v.breathable); }
-bool journalAdsKnown() { return journalWatchActive() && peek(g_v.adsKnown); }
-bool journalAds() { return !runtimeFlatProfile() && peek(g_v.ads); }
-JournalAdsStatus journalAdsStatus() {
-    if (runtimeFlatProfile()) return JournalAdsStatus{};
-    JournalAdsStatus r;
-    r.known = peek(g_v.active) && peek(g_v.adsKnown);
-    r.value = peek(g_v.ads);
-    r.polls = peek(g_v.statusSamples);
-    r.contentRevision = peek(g_v.statusContentRevision);
-    r.contentMs = peek(g_v.statusContentMs);
-    return r;
-}
+bool journalBreathableKnown() { return false; }
+bool journalBreathable() { return false; }
+bool journalAdsKnown() { return false; }
+bool journalAds() { return false; }
+JournalAdsStatus journalAdsStatus() { return JournalAdsStatus{}; }
 uint32_t journalFlags2() { return peek(g_v.flags2); }
-bool journalSrvTurretView() { return !runtimeFlatProfile() && srv_turret::turretViewFromFlags(peek(g_v.flags)); }
-bool journalSrvScorpion() { return !runtimeFlatProfile() && peek(g_v.srvScorpion); }
-bool journalDockedKnown() { return journalWatchActive() && peek(g_v.dockedKnown); }
+bool journalSrvTurretView() { return false; }
+bool journalSrvScorpion() { return false; }
+bool journalDockedKnown() { return false; }
 bool journalStatusDockedKnown() { return g_v.active.load(std::memory_order_acquire) && peek(g_v.dockedKnown); }
 bool journalStatusDocked() { return peek(g_v.docked); }
 bool journalStatusSeatedKnown() { return g_v.active.load(std::memory_order_acquire) && peek(g_v.seatedKnown); }
 bool journalStatusSeated() { return peek(g_v.seated); }
 uint32_t journalStatusFlags() { return peek(g_v.flags); }
 uint32_t journalStatusFlags2() { return peek(g_v.flags2); }
-bool journalDocked() { return !runtimeFlatProfile() && peek(g_v.docked); }
-bool journalSeatedKnown() { return journalWatchActive() && peek(g_v.seatedKnown); }
-bool journalSeated() { return !runtimeFlatProfile() && peek(g_v.seated); }
-bool journalVehicleKnown() { return journalWatchActive() && peek(g_v.vehicleKnown); }
-bool journalVehicle() { return !runtimeFlatProfile() && peek(g_v.vehicle); }
-uint32_t journalSeatKind() { return runtimeFlatProfile() ? 0u : peek(g_v.seatKind); }
-uint32_t journalStatusSamples() { return runtimeFlatProfile() ? 0u : peek(g_v.statusSamples); }
+bool journalDocked() { return false; }
+bool journalSeatedKnown() { return false; }
+bool journalSeated() { return false; }
+bool journalVehicleKnown() { return false; }
+bool journalVehicle() { return false; }
+uint32_t journalSeatKind() { return 0u; }
+uint32_t journalStatusSamples() { return 0u; }
 
 journal_station::Kind journalStationKind() { return static_cast<journal_station::Kind>(g_stationKind.load(std::memory_order_relaxed)); }
 uint32_t journalCarrierJumps() { return g_carrierJumps.load(std::memory_order_relaxed); }

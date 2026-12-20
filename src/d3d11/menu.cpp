@@ -464,7 +464,7 @@ bool menuRowControlsPages(const MenuRowDef& d) {
 }
 
 std::string rowValue(const MenuRowDef& d) {
-    if (runtimeFlatProfile() && strcmp(d.section, "fix") == 0 &&
+    if (strcmp(d.section, "fix") == 0 &&
         strcmp(d.key, "temporal_aa") == 0)
         return Config::get().requestedTemporalMode();
     // Intro movie (2026-12-10): the flat row offers stock and skip. screen, the VR profile's spelling and the old default,
@@ -522,9 +522,7 @@ bool isDlssPresetRow(const MenuRowDef& d) {
 }
 
 bool dlssPresetDisabled() {
-    if (runtimeFlatProfile()) return !flatDlssSelected();
-    return temporalEngineFor(Config::get().getString("fix.temporal_aa", "off")) !=
-           TemporalEngine::Nvidia;
+    return !flatDlssSelected();
 }
 
 // fix.render_sharpness (the Sharpening row). VR sharpens whatever it submits,
@@ -537,7 +535,7 @@ bool isSharpenRow(const MenuRowDef& d) {
 }
 
 bool sharpenRowDisabled() {
-    return flatSharpenRowDim(runtimeFlatProfile(),
+    return flatSharpenRowDim(true,
                              temporalModeEnabled(Config::get().activeTemporalMode()));
 }
 
@@ -557,8 +555,7 @@ bool hudAntiAliasingUiQualityOn() {
 }
 
 bool hudAntiAliasingModeOn() {
-    return runtimeFlatProfile() ? temporalModeEnabledFor(Config::get().activeTemporalMode(), true)
-                                : temporalModeEnabledFor(Config::get().getString("fix.temporal_aa", "off"), false);
+    return temporalModeEnabledFor(Config::get().activeTemporalMode(), true);
 }
 
 bool hudAntiAliasingRowDisabled() {
@@ -624,10 +621,9 @@ bool isDustAppearanceRow(const MenuRowDef& d) {
 
 const char* dustAppearanceDisabledHint() {
     // Follow the menu's pending values so the row reacts in the same frame as a settings edit.
-    const bool flat = runtimeFlatProfile();
     const bool dustOn = shownValue("fix", "normal_space_dust") != "off";
     const bool qualityOn = uiQualityParse(shownValue("fix", "ui_quality").c_str(), nullptr) > 0.0f;
-    const bool aaOn = temporalModeEnabledFor(shownValue("fix", "temporal_aa"), flat);
+    const bool aaOn = temporalModeEnabledFor(shownValue("fix", "temporal_aa"), true);
     return normalSpaceDustDisabledHint(dustOn, qualityOn, aaOn);
 }
 
@@ -643,9 +639,9 @@ bool flatAntiAliasingIsXess() { return _stricmp(shownValue("fix", "temporal_aa")
 
 bool xessFgToggleOn() { return boolOf(shownValue("fix", "xess_frame_generation"), false); }
 
-bool xessFgToggleRowDisabled() { return xessFgToggleRowDim(runtimeFlatProfile(), flatAntiAliasingIsXess()); }
+bool xessFgToggleRowDisabled() { return xessFgToggleRowDim(true, flatAntiAliasingIsXess()); }
 
-bool xessFgFramesRowDisabled() { return xessFgFramesRowDim(runtimeFlatProfile(), flatAntiAliasingIsXess(), xessFgToggleOn()); }
+bool xessFgFramesRowDisabled() { return xessFgFramesRowDim(true, flatAntiAliasingIsXess(), xessFgToggleOn()); }
 
 // The highlighted dimmed row's hint, and the line a refused change leaves: the AA mode comes first, because turning the toggle on does nothing without it.
 const char* xessFgDimHint(bool framesRow) {
@@ -691,7 +687,7 @@ RestartState rowConditionalState(int def) {
     const MenuRowDef& d = kMenuRows[def];
     if (!conditionalRestartFor(d.section, d.key)) return RestartState::NotPending;
     RestartInput in;
-    in.flatProfile = runtimeFlatProfile();
+    in.flatProfile = true;
     in.aaIsXess = flatAntiAliasingIsXess();
     in.fgOn = xessFgToggleOn();
     in.bridged = xessFgBridged();
@@ -1267,10 +1263,7 @@ struct ChoiceItem {
 };
 
 const char* nvidiaLabel() {
-    if (runtimeFlatProfile()) return flatRuntimeNativeScale() ? "DLAA" : "DLSS";
-    float quality = 0.0f;
-    deviceHookHmdQuality(&quality);
-    return temporalNvidiaLabel(quality);
+    return flatRuntimeNativeScale() ? "DLAA" : "DLSS";
 }
 
 std::vector<ChoiceItem> choicesOf(const MenuRowDef& d) {
@@ -1294,7 +1287,7 @@ std::vector<ChoiceItem> choicesOf(const MenuRowDef& d) {
             if (strcmp(d.section, "fix") == 0 && strcmp(d.key, "temporal_aa") == 0 && c.value == "dlss") {
                 c.label = nvidiaLabel();
             }
-            if (runtimeFlatProfile() && strcmp(d.section, "fix") == 0 &&
+            if (strcmp(d.section, "fix") == 0 &&
                 strcmp(d.key, "temporal_aa") == 0) {
                 if (c.value == "off") c.label = "Off";
                 else if (c.value == "on") c.label = "TAA";
@@ -1649,7 +1642,7 @@ void starGlowBloomTick() {
 // a change redraws the page.
 void mfxAsFsrTick() {
     State& s = g_s;
-    const int now = runtimeFlatProfile() ? (flatRuntimeMfxAsFsr() | (flatRuntimeStructuralRefusal(nullptr, nullptr) ? 4 : 0)) : 0;
+    const int now = flatRuntimeMfxAsFsr() | (flatRuntimeStructuralRefusal(nullptr, nullptr) ? 4 : 0);
     if (now != s.mfxAsFsrShown) {
         s.mfxAsFsrShown = now;
         s.contentDirty = true;
@@ -2261,7 +2254,7 @@ Page makePage(const MenuPageDef& d) {
         case MenuPageSource::FlatDebug: addFlatDebugRows(p); break;
         case MenuPageSource::Hotkeys: {
             int rows[32];
-            const int n = hotkeyPageRowsFor(kMenuRows, kRowDefCount, runtimeFlatProfile(), s.developer, rows, 32);
+            const int n = hotkeyPageRowsFor(kMenuRows, kRowDefCount, true, s.developer, rows, 32);
             for (int i = 0; i < n; ++i) {
                 Entry e;
                 e.kind = EntryKind::Setting;
@@ -2269,8 +2262,7 @@ Page makePage(const MenuPageDef& d) {
                 p.entries.push_back(e);
             }
             // Flat's Controls tab: the input settings below the keys (kFlatControlsRows).
-            if (runtimeFlatProfile())
-                for (const FlatPageRow& r : kFlatControlsRows)
+            for (const FlatPageRow& r : kFlatControlsRows)
                     for (int i = 0; i < kRowDefCount; ++i) {
                         const MenuRowDef& d = kMenuRows[i];
                         if (d.tier != MenuTier::Fix || strcmp(d.section, r.section) != 0 || strcmp(d.key, r.key) != 0) continue;
@@ -2309,7 +2301,6 @@ Page makePage(const MenuPageDef& d) {
 // box, its footer and the locked readout line if any -- measured by the layout itself, as the least height of this page. Not in VR,
 // whose pages keep their own heights under the raster's 2048-px guard.
 void fillToSettingsHeight(MenuContent& c) {
-    if (!runtimeFlatProfile()) return;
     MenuContent probe = c;
     probe.toast = probe.notice = false;
     probe.compact = false;
@@ -2359,7 +2350,7 @@ void buildPages() {
     const int keepScroll = s.pages.empty() ? 0 : s.pages[s.page].scroll;
     const size_t keepCount = s.pages.empty() ? 0 : s.pages[s.page].entries.size();
     s.pages.clear();
-    const bool flat = runtimeFlatProfile();
+    const bool flat = true;
     for (size_t i = 0; i < kMenuPageCount; ++i) {
         if (menuPageShown(kMenuPages[i], flat, s.developer)) s.pages.push_back(makePage(kMenuPages[i]));
     }
@@ -2445,192 +2436,7 @@ void statusLine(MenuContent& c, const char* left, const char* right) {
 void buildFlatStatus(MenuContent& c);   // below, with the output's published size it reads
 
 void buildStatus(MenuContent& c) {
-    if (runtimeFlatProfile()) {
-        buildFlatStatus(c);
-        return;
-    }
-    char buf[200];
-    snprintf(buf, sizeof(buf), "%s / game build %s", EDVR_VERSION_STRING, gameBuildVersion().c_str());
-    statusLine(c, "ED-UP", buf);
-    statusLine(c, "Runtime",
-               nativeMenuActive() ? "native OpenXR (experimental)"
-               : (glitchConsumerPresent() ? "not identified" : "no compositor consumer"));
-    if (!nativeMenuActive()) {
-        // Nothing else publishes a runtime kind now that the legacy OpenVR
-        // proxy is gone, so the three lines below would read `unknown` for
-        // the whole session and the row's refusals would promise a publish
-        // that never comes; one line says why instead.
-        statusLine(c, "Headset", "native OpenXR only (not in use on this runtime)");
-    } else {
-        // The worn headset as the native host named it: the raw names for
-        // eyes, the sanitised key (at most 61 bytes, never cut) for a user
-        // with edup.ini open, and the recommendation the widths are
-        // measured against. `unknown` before the first query.
-        NativeRenderLabels labels{};
-        EdvrNativeRenderSizing sizing{};
-        if (nativeRenderLabels(&labels)) {
-            if (labels.systemName[0]) {
-                snprintf(buf, sizeof(buf), "%s via %s", labels.systemName, labels.runtimeName);
-            } else {
-                snprintf(buf, sizeof(buf), "%s (runtime reported no system name)", labels.runtimeName);
-            }
-            statusLine(c, "Headset", buf);
-            statusLine(c, "Headset key",
-                       edvr::native_render::headsetKey(labels.runtimeToken, labels.systemToken).c_str());
-        } else {
-            statusLine(c, "Headset", "unknown");
-            statusLine(c, "Headset key", "unknown");
-        }
-        if (readNativeRenderSizing(&sizing)) {
-            snprintf(buf, sizeof(buf), "%ux%u / eye (%.1f MP)", sizing.eyes[0].originalWidth,
-                     sizing.eyes[0].originalHeight,
-                     edvr::native_render::megapixels(sizing.eyes[0].originalWidth,
-                                                     sizing.eyes[0].originalHeight));
-        } else {
-            snprintf(buf, sizeof(buf), "not published yet");
-        }
-        statusLine(c, "Recommended", buf);
-    }
-    if (nativeMenuActive()) statusLine(c, "Native effects", "Menu, temporal and sharpening connected; other effects pending");
-    uint32_t ew = 0, eh = 0;
-    float outer = 0.0f, inner = 0.0f;
-    if (eyeTextureSize(&ew, &eh) && eyeTangents(&outer, &inner)) {
-        snprintf(buf, sizeof(buf), "%ux%u, tangents %.2f/%.2f", ew, eh,
-                 static_cast<double>(outer), static_cast<double>(inner));
-    } else {
-        snprintf(buf, sizeof(buf), "not published yet");
-    }
-    statusLine(c, "Eye texture", buf);
-    {
-        const std::string mode = Config::get().getString("fix.temporal_aa", "off");
-        uint32_t n = 0, resets = 0;
-        double avg = 0.0, mx = 0.0, rej = 0.0, clip = 0.0;
-        uint32_t rn = 0;
-        double rmx = 0.0, fullL = 0.0, fullR = 0.0;
-        const bool haveFull = temporalPassDlaaFullTotals(0, &rn, &fullL, &rmx) &&
-                              temporalPassDlaaFullTotals(1, &rn, &fullR, &rmx);
-        // The current engine, not whichever one has a count (F6). The
-        // per-eye figures above are NGX's alone, and they keep answering
-        // after a live switch to fsr -- so they are shown only while NVIDIA
-        // is the engine in force.
-        const char* engineWord = "NVIDIA";
-        bool amdEngine = false;
-        const bool haveTrained =
-            temporalPassTrainedTotals(&n, &avg, &mx, &resets, &engineWord, &amdEngine) && n;
-        if (!amdEngine && haveFull) {
-            // Per eye: the pooled figure below mixed eyes
-            // into one number and called it "ms/eye", which it was not.
-            size_t len = static_cast<size_t>(snprintf(buf, sizeof(buf), "%s, NVIDIA", mode.c_str()));
-            if (len >= sizeof(buf)) len = sizeof(buf) - 1;
-            len += static_cast<size_t>(snprintf(buf + len, sizeof(buf) - len,
-                                                " L %.2f R %.2f ms", fullL, fullR));
-            if (len >= sizeof(buf)) len = sizeof(buf) - 1;
-        } else if (haveTrained) {
-            snprintf(buf, sizeof(buf), "%s, %s %.2f ms/eye", mode.c_str(), engineWord, avg);
-        } else if (temporalPassTotals(&n, &avg, &mx, &rej, &clip) && n) {
-            snprintf(buf, sizeof(buf), "%s, %.2f ms/eye", mode.c_str(), avg);
-        } else {
-            snprintf(buf, sizeof(buf), "%s", mode.c_str());
-        }
-        statusLine(c, "Temporal AA", buf);
-    }
-    {
-        // Stage 0 price report: the last CLOSED window's per-region median, stereo-pair-summed.
-        // Absent until 600 pairs have run once, or a treatment/size/format/
-        // setting change closed a shorter window early.
-        double regionMs[3] = {};
-        double otherMs = 0.0;
-        uint32_t pairs = 0;
-        uint32_t dropped = 0;
-        if (temporalPassPriceWindow(regionMs, &otherMs, &pairs, &dropped)) {
-            snprintf(buf, sizeof(buf),
-                     "%u pairs, median ms prep %.2f full %.2f ui %.2f other %.2f, "
-                     "%u dropped",
-                     pairs, regionMs[0], regionMs[1], regionMs[2], otherMs, dropped);
-            statusLine(c, "Temporal AA price", buf);
-        }
-    }
-    {
-        uint32_t n = 0;
-        double avg = 0.0, mx = 0.0;
-        const std::string v = Config::get().getString("fix.render_sharpness", "0.0");
-        if (sharpenPassTotals(&n, &avg, &mx) && n) {
-            snprintf(buf, sizeof(buf), "%s, %.2f ms/eye", v.c_str(), avg);
-        } else {
-            snprintf(buf, sizeof(buf), "%s", atof(v.c_str()) > 0.0 ? v.c_str() : "off");
-        }
-        statusLine(c, "Sharpening", buf);
-    }
-    {
-        char line[240];
-        inputGateStatusLine(line, sizeof(line));
-        statusLine(c, "Keyboard", line);
-    }
-    {
-        // Elite's panel keys the menu answers to, or why it does not. The
-        // gate is never private on THIS page by design, so the held-back
-        // test is the door evidence alone (inputGateGameKeyboardSeen), not
-        // the alias predicate, which would read "held back" here always.
-        const State& s = g_s;
-        char v[64];
-        if (s.aliasSource == 0) {
-            snprintf(v, sizeof(v), "not read yet");
-        } else if (s.aliasSource == 1) {
-            snprintf(v, sizeof(v), "off (read_game_bindings)");
-        } else if (s.aliasSource == 2) {
-            snprintf(v, sizeof(v), "no bindings files found");
-        } else if (s.aliasSource == 3) {
-            snprintf(v, sizeof(v), "none adopted (see log)");
-        } else if (!s.privateWanted || !inputGateGameKeyboardSeen()) {
-            // The page pair follows Tab, so it works in shared mode and on
-            // a rig whose game keyboard has not reached a door; only the
-            // rest is off or held back.
-            bool pageAdopted = false;
-            for (int i = 0; i < s.aliases.count; ++i) {
-                pageAdopted |= menuAliasFollowsTab(s.aliases.alias[i].nav);
-            }
-            if (!s.privateWanted) {
-                snprintf(v, sizeof(v), "%s (keys shared)", pageAdopted ? "page keys only" : "off");
-            } else {
-                snprintf(v, sizeof(v), "%sheld back (see log)", pageAdopted ? "page keys only; rest " : "");
-            }
-        } else {
-            menuAliasStatusValue(s.aliases, v, sizeof(v));
-        }
-        statusLine(c, "Elite keys", v);
-    }
-    {
-        int w = 0, h = 0;
-        double ms = 0.0;
-        float gpu = 0.0f;
-        if (menuPanelStats(&w, &h, &ms, &gpu)) {
-            // The bitmap is wider than the card when the tooltip's strip is
-            // in it, so say which number is which.
-            const int card =
-                g_s.tooltipDelayS > 0.0f ? static_cast<int>(w / kTipRatio + 0.5f) : w;
-            snprintf(buf, sizeof(buf), "%dx%d bitmap (%d card), %.1f ms to draw, %.2f ms/eye GPU", w,
-                     h, card, ms, static_cast<double>(gpu));
-        } else {
-            snprintf(buf, sizeof(buf), "no raster yet");
-        }
-        statusLine(c, "This panel", buf);
-    }
-    {
-        const int n = pendingRestartCount();
-        if (n == 0) {
-            snprintf(buf, sizeof(buf), "none");
-        } else {
-            std::string names;
-            for (int i = 0; i < kRowDefCount && names.size() < 50; ++i) {
-                if (!rowWaiting(i)) continue;
-                if (!names.empty()) names += ", ";
-                names += kMenuRows[i].key;
-            }
-            snprintf(buf, sizeof(buf), "%d: %s", n, names.c_str());
-        }
-        statusLine(c, "Waiting for a restart", buf);
-    }
-    statusLine(c, "Last write", g_s.lastWrite.empty() ? "none this session" : g_s.lastWrite.c_str());
+    buildFlatStatus(c);
 }
 
 // One note line (the Monitor's small text under the gauges).
@@ -2648,7 +2454,7 @@ void addMonitorNote(MenuContent& c, const char* text) {
 // the slow samplers, and strips for the CPU, the rendered and the presented
 // period; it has no GPU strip (nothing times the flat frame on the GPU).
 void buildMonitor(MenuContent& c) {
-    const bool flat = runtimeFlatProfile();
+    const bool flat = true;
     PerfTile tiles[kMenuMaxTiles];
     const int n = flat ? perfMonitorFlatTiles(tiles, kMenuMaxTiles) : perfMonitorTiles(tiles, kMenuMaxTiles);
     for (int i = 0; i < n; ++i) {
@@ -2938,41 +2744,18 @@ void buildFlatStatus(MenuContent& c) {
 // pixels (menu_flat_layout.h), and the composite draws it 1:1 too.
 // `withTip` adds the strip beside the card; the card itself keeps its size.
 // `toast` is a flat notice's card rather than the menu's.
-void sizeContent(MenuContent& c, float widthDeg, float textDeg, bool withTip = false, bool toast = false) {
-    if (menuPolicyFor(runtimeFlatProfile()).sizing == MenuSizing::OutputPx) {
-        const uint32_t ow = g_flatOutW.load(std::memory_order_relaxed);
-        const uint32_t oh = g_flatOutH.load(std::memory_order_relaxed);
-        if (!toast) {   // what the MENU's raster was sized for: a changed output rebuilds it (menuTick)
-            g_s.flatOutSized[0] = ow;
-            g_s.flatOutSized[1] = oh;
-        }
-        const FlatCardSize fs = flatCardSize(static_cast<int>(ow), static_cast<int>(oh),
-                                             toast ? kFlatNoticeHeightFrac : kFlatMenuCardHeightFrac);
-        c.cardPx = fs.cardPx;
-        c.widthPx = flatBitmapWidth(fs.cardPx, withTip, kTipRatio);
-        c.capPx = fs.capPx;
-        return;
+void sizeContent(MenuContent& c, float, float, bool withTip = false, bool toast = false) {
+    const uint32_t ow = g_flatOutW.load(std::memory_order_relaxed);
+    const uint32_t oh = g_flatOutH.load(std::memory_order_relaxed);
+    if (!toast) {   // what the MENU's raster was sized for: a changed output rebuilds it (menuTick)
+        g_s.flatOutSized[0] = ow;
+        g_s.flatOutSized[1] = oh;
     }
-    float ppd = 45.0f;
-    uint32_t ew = 0, eh = 0;
-    float outer = 0.0f, inner = 0.0f;
-    if (eyeTextureSize(&ew, &eh) && eyeTangents(&outer, &inner) && ew > 0) {
-        const float spanDeg = (atanf(outer) + atanf(inner)) * 57.2957795f;
-        if (spanDeg > 20.0f) ppd = static_cast<float>(ew) / spanDeg;
-    }
-    if (ppd < 12.0f) ppd = 12.0f;
-    if (ppd > 80.0f) ppd = 80.0f;
-    int card = static_cast<int>(ppd * widthDeg + 0.5f);
-    if (card < 480) card = 480;
-    if (card > 1600) card = 1600;
-    // The ratio is applied AFTER the card is clamped, so the strip is
-    // always exactly its fraction of the card and the anchor's offset,
-    // which is computed from the ratio alone, stays exact.
-    c.cardPx = card;
-    c.widthPx = withTip ? static_cast<int>(card * kTipRatio + 0.5f) : card;
-    c.capPx = static_cast<int>(ppd * textDeg + 0.5f);
-    if (c.capPx < 10) c.capPx = 10;
-    if (c.capPx > 80) c.capPx = 80;
+    const FlatCardSize fs = flatCardSize(static_cast<int>(ow), static_cast<int>(oh),
+                                         toast ? kFlatNoticeHeightFrac : kFlatMenuCardHeightFrac);
+    c.cardPx = fs.cardPx;
+    c.widthPx = flatBitmapWidth(fs.cardPx, withTip, kTipRatio);
+    c.capPx = fs.capPx;
 }
 
 // The footer composer's ruler: the raster's own DrawTextW at the footer's
@@ -3159,30 +2942,7 @@ void buildContent(MenuContent& c) {
         // default 1.1 deg (~46-50 ppd); the Monitor page's pitch of 1.7
         // moves that to 56, and the guard now logs when it does trip.
         c.compact = true;
-        snprintf(c.hint, sizeof(c.hint), "%s",
-                 "The page a support thread will ask to see. Tab or PageDown for the next page.");
-        if (runtimeFlatProfile()) {
-            // The flat page has no VR notice to share this slot with, and no PageDown.
-            snprintf(c.hint, sizeof(c.hint), "%s", "The page a support thread will ask to see. Tab for the next page.");
-        } else {
-            // Elite's Supersampling below 1.0 (VR; vr_supersample_notice.h, design section 83), when vScreen has measured the
-            // world rendered under the eye texture: the open menu says it HERE, in the hint this page has anyway. A line of its
-            // own, or a note on a settings page, would take the bitmap past the 2048-px guard on the Pimax (see the header).
-            uint32_t rw = 0, rh = 0, ew = 0, eh = 0;
-            if (vScreenRenderBelowEye(&rw, &rh, &ew, &eh)) vrss::formatStatusHint(c.hint, sizeof(c.hint));
-            // Elite's terrain checkerboard rendering (VR; terrain_checkerboard_notice.h, design section 84) writes this SAME hint and
-            // the page has one slot: the one that applies shows, and when both do they take turns every 6 s (the page rebuilds every
-            // 500 ms). The supersampling answer is the one the line above just asked: vrss::below of the sizes it filled in, which
-            // stay zero when it said no. This one is a live predicate on an atomic the worker publishes (VR profile only), so the hint
-            // ends when the option is turned off in the game. No line of its own, for the reason above.
-            if (tcn::pickStatusHint(vrss::below(rw, rh, ew, eh), false, s.tickMs) == tcn::Hint::Checkerboard)
-                tcn::formatStatusHint(c.hint, sizeof(c.hint));
-            // Parallel projection left on for a canted Pimax (parallel_projection_notice.h) shares the same slot: alone when neither of the
-            // two above applies, otherwise every third 6 s turn, so none of the three is hidden. Decided once a session (the tick above).
-            if (s.parallelProjection.notice &&
-                ppn::statusHintTurn(vrss::below(rw, rh, ew, eh) || false, s.tickMs, tcn::kHintAlternateMs))
-                ppn::formatStatusHint(c.hint, sizeof(c.hint));
-        }
+        snprintf(c.hint, sizeof(c.hint), "%s", "The page a support thread will ask to see. Tab for the next page.");
         fillToSettingsHeight(c);
     } else {
         // The tooltip waits for the look or the hand to settle on one row:
@@ -3192,7 +2952,7 @@ void buildContent(MenuContent& c) {
             tooltipsOn() &&
             s.tickMs >= s.highlightSinceMs + static_cast<uint64_t>(s.tooltipDelayS * 1000.0f);
         // Keep the highlight in the window.
-        const int requestedRows = p.visibleRows > 0 ? p.visibleRows : runtimeFlatProfile() ? kFlatVisibleRows : kVisibleRows;
+        const int requestedRows = p.visibleRows > 0 ? p.visibleRows : kFlatVisibleRows;
         const int visibleRows = p.prompt ? requestedRows : menuPanelEntryRows(c, requestedRows);
         if (p.prompt) c.compact = true;   // F177: fifteen lines in the height guard
         const int total = static_cast<int>(p.entries.size());
@@ -3306,7 +3066,7 @@ void buildContent(MenuContent& c) {
             const bool windowDistanceRow = isStationWindowDistanceRow(d);
             const bool doorsRow = isRoomsBehindDoorsRow(d);
             const bool hdrWhiteRow = isHdrWhiteRow(d);
-            const bool standDownRow = runtimeFlatProfile() && s.flatWarnActive && isStandDownRow(d);
+            const bool standDownRow = s.flatWarnActive && isStandDownRow(d);
             const bool dim = standDownRow ||
                              (dlssRow && dlssPresetDisabled()) ||
                              (sharpenRow && sharpenRowDisabled()) ||
@@ -3315,15 +3075,14 @@ void buildContent(MenuContent& c) {
                              (doorsRow && stationWindowDistanceRowDisabled()) ||
                              (windowDistanceRow && stationWindowDistanceRowDisabled()) ||
                              (hdrWhiteRow && hdrWhiteRowDisabled()) ||
-                             (isStarGlowRow(d) && sgb::dimRow(runtimeFlatProfile(), s.starGlowBloom.state()));
+                             (isStarGlowRow(d) && sgb::dimRow(true, s.starGlowBloom.state()));
             l.dim = dim;
             strncpy(l.left, d.label, sizeof(l.left) - 1);
             if (dlssRow) {
-                const std::string mode = runtimeFlatProfile() ? Config::get().requestedTemporalMode()
-                                                              : Config::get().getString("fix.temporal_aa", "off");
+                const std::string mode = Config::get().requestedTemporalMode();
                 snprintf(l.left, sizeof(l.left), "%s preset", _stricmp(mode.c_str(), "dlaa") == 0 ? "DLAA" : nvidiaLabel());
             }
-            if (runtimeFlatProfile() && strcmp(d.section, "fix") == 0 &&
+            if (strcmp(d.section, "fix") == 0 &&
                 strcmp(d.key, "temporal_aa") == 0) {
                 strncpy(l.left, "Anti-aliasing", sizeof(l.left) - 1);
             }
@@ -3365,7 +3124,7 @@ void buildContent(MenuContent& c) {
             // that is not the setting: MetalFX chosen and FSR running (flatRuntimeMfxAsFsr; the value column has no room for the words,
             // flown 2026-11-19), or the anti-aliasing stood down (flatRuntimeStructuralRefusal; e.g. a resolution whose shape is not the
             // screen's). The status page says why it paused.
-            if (runtimeFlatProfile() && strcmp(d.section, "fix") == 0 && strcmp(d.key, "temporal_aa") == 0 && !editingThis && !waiting) {
+            if (strcmp(d.section, "fix") == 0 && strcmp(d.key, "temporal_aa") == 0 && !editingThis && !waiting) {
                 l.reserveBadge = true;
                 if (l.badge == kBadgeNone && _stricmp(r.value.c_str(), "off") != 0) {
                     const char* why = nullptr; bool standing = false;
@@ -3386,7 +3145,7 @@ void buildContent(MenuContent& c) {
             strncpy(l.right, v.c_str(), sizeof(l.right) - 1);
             // Or'ed with what the Anti-aliasing block above reserved: it said "keeps its badge line" and this assignment threw that away.
             l.reserveBadge = l.reserveBadge || d.applies == 2 || d.applies == 0 ||
-                             (runtimeFlatProfile() && conditionalRestartFor(d.section, d.key) != nullptr) ||
+                             conditionalRestartFor(d.section, d.key) != nullptr ||
                              r.clashCount > 0;
             // Anything with two states is a switch, drawn where the value
             // would be: a plain boolean, and a two-way choice where one
@@ -3419,7 +3178,7 @@ void buildContent(MenuContent& c) {
                 snprintf(c.hint, sizeof(c.hint), "%s", dustHint ? dustHint : "Applies to dust drawn into the HDR UI layer.");
             } else if (hi && dim && hudAaRow)
                 snprintf(c.hint, sizeof(c.hint), "%s", hudAntiAliasingHint());
-            else if (hi && hudAaRow && runtimeFlatProfile() && flatUiLayerHudToneMergedRecently())
+            else if (hi && hudAaRow && flatUiLayerHudToneMergedRecently())
                 snprintf(c.hint, sizeof(c.hint), "%s", hudAntiAliasingMergedHint());
             else if (hi && dim && glassDirtRow)
                 snprintf(c.hint, sizeof(c.hint), "%s", cockpitGlassDirtHint());
@@ -3429,15 +3188,13 @@ void buildContent(MenuContent& c) {
                 snprintf(c.hint, sizeof(c.hint), "%s", hdrWhiteHint());
             else if (hi && isHazeOrLightConesRow(d) && concoursePaneHazeWithheld())
                 snprintf(c.hint, sizeof(c.hint), "%s", "Left out here by Optimized stations (Performance tab).");
-            else if (hi && dim && sharpenRow && runtimeFlatProfile())
+            else if (hi && dim && sharpenRow)
                 snprintf(c.hint, sizeof(c.hint), "%s", "Turn anti-aliasing on to sharpen.");
             // Star glow, greyed out in the flat panel while Elite's Bloom is off. It used to fall through to the DLSS preset's hint above, a row this
             // port does not have.
-            else if (const char* flatBloomHint = sgb::flatRowHint(runtimeFlatProfile(), hi && isStarGlowRow(d), s.starGlowBloom.state()))
+            else if (const char* flatBloomHint = sgb::flatRowHint(true, hi && isStarGlowRow(d), s.starGlowBloom.state()))
                 snprintf(c.hint, sizeof(c.hint), "%s", flatBloomHint);
-            // The Star glow row, highlighted, in the VR menu: Elite's Bloom is off, so the setting changes nothing. The row keeps its style (no dim). The flat panel
-            // has its own hint (above).
-            if (const char* bloomHint = sgb::rowHint(runtimeFlatProfile(), hi && isStarGlowRow(d), s.starGlowBloom.percent(), s.starGlowBloom.state()))
+            if (const char* bloomHint = sgb::rowHint(true, hi && isStarGlowRow(d), s.starGlowBloom.percent(), s.starGlowBloom.state()))
                 snprintf(c.hint, sizeof(c.hint), "%s", bloomHint);
             if (hi && openxrScaleRow) {
                 snprintf(c.hint, sizeof(c.hint), "%s", openxrResolutionHint(res).c_str());
@@ -3562,8 +3319,6 @@ void buildContent(MenuContent& c) {
                                 (strcmp(d.key, "menu") == 0 && s.summon.kind() == HotkeyKind::Key
                                      ? ". ED-UP keeps the menu key from the game, so those are masked while it is installed."
                                      : ". The key is watched, not captured: the game sees the press too, so one press does both.");
-                    } else if (!s.readGameBindings && !runtimeFlatProfile()) {   // flat never reads them (the gate refuses the key), so it says nothing
-                        body += "\nNot checked against your Elite bindings (read_game_bindings is off).";
                     }
                 }
                 // The Anti-aliasing row's badge (above) explained: what runs instead of MetalFX, why, and what brings it back.
@@ -3583,7 +3338,7 @@ void buildContent(MenuContent& c) {
         }
         // The settings warning (flat only, and only while frames are refused for the shape of the post chain): its words are on the Status tab
         // (buildFlatStatus); here a blank line and a one-line pointer to them, wrapped to the note face's width.
-        if (runtimeFlatProfile() && s.flatWarnActive) {
+        if (s.flatWarnActive) {
             FlatWarnRuler ruler{c.capPx * 8 / 7};   // the note face's em (menu_panel.cpp, Font::Hint)
             const int width = c.cardPx - 2 * (c.capPx * 8 / 10);
             FlatSettingsWarning pointer;
@@ -3595,10 +3350,7 @@ void buildContent(MenuContent& c) {
                 l.style = kMenuNote;
             }
         }
-        // The graphics-wrapper note (flat only, while a temporal mode is selected, and only when the hook-mode probe found
-        // a wrapper such as ReShade handling every graphics call): the words wrapped to the note face's width, after a
-        // blank line, and said once in the log the first time they are drawn.
-        if (runtimeFlatProfile()) {
+        {
             const char* wrapper = contextWrapperFile();
             FlatWarnRuler ruler{c.capPx * 8 / 7};
             FlatSettingsWarning note;
@@ -3692,7 +3444,7 @@ void buildContent(MenuContent& c) {
         snprintf(c.footer, sizeof(c.footer), "%s", aimprompt::kFooter);
         return;
     }
-    if (runtimeFlatProfile()) {
+    {
         FooterWrite write = FooterWrite::None;
         if (s.lastWrite.compare(0, 7, "FAILED:") == 0) write = FooterWrite::Failed;
         else if (s.lastWrite.compare(0, 8, "writing ") == 0) write = FooterWrite::Saving;
@@ -3737,52 +3489,6 @@ void buildContent(MenuContent& c) {
             snprintf(c.footer, sizeof(c.footer), "%s\n%s", hotkeyRow ? kFlatFooterPadHotkey : kFlatFooterPad, line2);
         else
             snprintf(c.footer, sizeof(c.footer), "%s\n%s", hotkeyRow ? kFlatFooterHotkey : kFlatFooterKeys, line2);
-        return;
-    }
-    {
-        MenuFooterInput in = {};
-        in.editing = s.editEntry >= 0;
-        in.capturing = s.captureEntry >= 0;
-        in.canClear = in.capturing && s.captureDef >= 0 && strcmp(kMenuRows[s.captureDef].key, "menu") != 0;
-        // A note from something just done.
-        in.note = (!p.status && s.noteUntilMs > s.tickMs) ? s.noteFooter.c_str() : "";
-        in.statusPage = p.status;
-        in.pageName = p.name;
-        in.privateWanted = s.privateWanted;
-        // During the fade-out the flag is already clear and the warning
-        // would flash; a closed menu shares nothing it needs to warn of.
-        // The tick sets the gate BEFORE building content, so on the open
-        // tick this reads the gate the menu will have, not the closed
-        // menu's 0 (which composed a false warning on every open).
-        in.gatePrivate = !s.open || inputGatePrivate();
-        // What this raster says about the gate, for the tick to compare
-        // against (menuComposeFooter's rule for the fault line).
-        s.sharedWarnShown = in.privateWanted && !in.statusPage && !in.gatePrivate;
-        in.aliasesLive = aliasesLive;
-        in.adopted = s.aliases.adopted;
-        for (int i = 0; i < kNavCount; ++i) in.navName[i] = navName[i];
-        in.pendingN = pendingN;
-        in.widthPx = c.cardPx - 2 * (c.capPx * 8 / 10);
-        menuComposeFooter(in, &measureFooterLine, &c, c.footer, sizeof(c.footer));
-        // The flight instrument for the measurement above: each line's
-        // width against its line, at most four footers a session, and
-        // never the same footer twice. A line over the width is the
-        // composer's own failure, since it measured with this ruler.
-        if (s.footerLogged < 4 && s.footerLoggedText != c.footer) {
-            s.footerLoggedText = c.footer;
-            ++s.footerLogged;
-            const char* line = c.footer;
-            for (int n = 1; line && *line; ++n) {
-                const char* nl = strchr(line, '\n');
-                char one[160];
-                const size_t len = nl ? static_cast<size_t>(nl - line) : strlen(line);
-                snprintf(one, sizeof(one), "%.*s", static_cast<int>(len), line);
-                const int px = menuPanelMeasureLine(one, c.capPx);
-                Log::get().note("menu panel: footer line %d measures %d px in a %d px line%s.", n, px,
-                                in.widthPx, px > in.widthPx ? " -- ellipsised" : "");
-                line = nl ? nl + 1 : nullptr;
-            }
-        }
     }
 }
 
@@ -4718,8 +4424,6 @@ void collectOtherHotkeys(int exceptDef, HotkeyOthers* out) {
     std::vector<int> defs;
     for (int i = 0; i < kRowDefCount; ++i) {
         if (i == exceptDef || kMenuRows[i].kind != MenuKind::Hotkey) continue;
-        // A key only the flat profile reads (flat_profile_keys.h) binds nothing in VR, so it takes no key from a VR row.
-        if (!runtimeFlatProfile() && flatProfileOnlyKey(dottedOf(kMenuRows[i]).c_str())) continue;
         defs.push_back(i);
         out->names.push_back(dottedOf(kMenuRows[i]));
     }
@@ -4855,12 +4559,12 @@ void buildRowContext(int def, RowDecisionInput* in) {
     in->ctx.uses = in->uses.data();
     in->ctx.nUses = static_cast<int>(in->uses.size());
     in->ctx.scope = clashScopeOf(kMenuRows[def]);
-    in->ctx.flatPadNavigation = runtimeFlatProfile();
+    in->ctx.flatPadNavigation = true;
 }
 
 // Enter on a hotkey row.
 void beginCapture(int entryIndex, int defIndex) {
-    if (runtimeFlatProfile() && !g_s.flatKeysReadyShown) {
+    if (!g_s.flatKeysReadyShown) {
         const char* note = "Hotkey capture needs the keyboard gate";
         Log::get().note("menu: %s; the game's keyboard has not reached the gate.", note);
         setHotkeyNote(defIndex, "capture unavailable", note);
@@ -5412,7 +5116,7 @@ void latchAnchor(float yawDeg, float pitchDeg) {
 
 void openMenu(uint64_t now) {
     State& s = g_s;
-    const MenuProfilePolicy pol = menuPolicyFor(runtimeFlatProfile());
+    const MenuProfilePolicy pol = menuPolicyFor(true);
     const bool world = pol.anchor == MenuAnchor::World;
     if (world) {
         if (!glitchConsumerPresent() && !nativeMenuAvailable()) {
@@ -5460,7 +5164,7 @@ void openMenu(uint64_t now) {
     // Rebuild from the refreshed parents. Flat also needs a rebuild each time it opens.
     const bool parentsChanged = !s.reconcileAfterPoll && refreshRowValues();
     if (parentsChanged || !world || s.developer != s.developerBuilt) buildPages();
-    if (menuProfileHasPage(MenuPageSource::Hotkeys, runtimeFlatProfile())) {
+    if (menuProfileHasPage(MenuPageSource::Hotkeys, true)) {
         // Elite's bindings are read for the Hotkeys page's badges when the menu opens (and again
         // when Elite rewrites them: VR only, the flat profile does not read them, see menuAdoptGameBindings), never per frame; nothing from a capture survives a close.
         s.clashStale = true;
@@ -5513,7 +5217,7 @@ void closeMenu(const char* why) {
     inputGateSetPrivate(false);
     inputGateSetPadPrivate(false, -1);
     s.padReady = false;
-    if (menuPolicyFor(runtimeFlatProfile()).primesHotkeysOnClose) hotkeysPrimeAll(); // a held navigation key must not become a hotkey on close
+    if (menuPolicyFor(true).primesHotkeysOnClose) hotkeysPrimeAll(); // a held navigation key must not become a hotkey on close
     perfMonitorNoteEvent(kEvMenu);
     Log::get().note("menu: closed (%s).", why);
     // Changes still waiting for a restart: say so once, now the open menu's badges and footer are gone. Not at a profile switch: the pending state
@@ -5593,7 +5297,7 @@ void aimPromptTick(uint64_t now) {
     State& s = g_s;
     if (s.aimPromptShown || s.aimPromptGaveUp) return;
     aimprompt::Trigger t;
-    t.vr = !runtimeFlatProfile();
+    t.vr = false;
     t.keyOn = s.aimPromptKeyOn;
     t.nativeOnFoot = s.nativeOnFootKeyOn;
     t.menuOpen = s.open;
@@ -5631,7 +5335,7 @@ void aimPromptTick(uint64_t now) {
 bool aimPromptOnFirstMenuOpen(uint64_t now) {
     State& s = g_s;
     aimprompt::Trigger t;
-    t.vr = !runtimeFlatProfile();
+    t.vr = false;
     t.keyOn = s.aimPromptKeyOn;
     t.nativeOnFoot = s.nativeOnFootKeyOn;
     t.menuOpen = s.open;
@@ -5684,7 +5388,7 @@ sgb::Bloom menuStarGlowBloom() { return g_s.starGlowBloom.state(); }
 
 bool menuFlatPadOwnsHotkey(uint16_t buttons, uint8_t trigger) {
     const State& s = g_s;
-    if (!runtimeFlatProfile() || !s.open || !s.padReady || !gameHasFocus() ||
+    if (!s.open || !s.padReady || !gameHasFocus() ||
         !inputGatePadPrivate(s.padIndex) || !menuPadOwnsButton(buttons, trigger)) return false;
     // The existing menu binding still has to reach menuTick, which decides
     // whether a press closes the panel or becomes navigation.
@@ -5784,7 +5488,7 @@ static void setOverlayMode(FpsOverlayMode mode) {
     }
     s.overlayMode = mode;
     s.overlay = mode != FpsOverlayMode::Off;
-    s.monitorPanelOpen = runtimeFlatProfile() && mode == FpsOverlayMode::Full;
+    s.monitorPanelOpen = mode == FpsOverlayMode::Full;
 }
 
 // menu.fps_overlay (off | compact | detailed | full; the old on and off still read) and menu.fps_overlay_lock, in both profiles (the flat allow-list carries them,
@@ -5871,8 +5575,7 @@ static void menuReadMenuKeys(Config& cfg) {
 
 void menuConfigure(Config& cfg) {
     State& s = g_s;
-    const bool flat = runtimeFlatProfile();
-    if (!flat) {
+    if (!runtimeFeaturesAllowed()) {
         s.configured = false;
         s.summon.setBinding("");
         s.monitorKey.setBinding("");
@@ -5880,6 +5583,7 @@ void menuConfigure(Config& cfg) {
         s.monitorPanelOpen = false;
         return;
     }
+    const bool flat = true;
     const MenuProfilePolicy pol = menuPolicyFor(flat);
     const std::string key = cfg.getString("hotkey.menu", "F8");
     const bool summonChanged = key != s.summonName || !s.configured;
@@ -5979,7 +5683,7 @@ void menuShowNoticeFor(const char* text, uint64_t ms) {
         Log::get().note("menu: notice \"%s\" not shown: the menu is not configured in this profile.", text);
         return;
     }
-    const MenuProfilePolicy pol = menuPolicyFor(runtimeFlatProfile());
+    const MenuProfilePolicy pol = menuPolicyFor(true);
     // Both profiles' notices follow menu.toasts (flat reads it since the restart-indication step; the shipped default is on).
     if (!s.noticesOn) {
         Log::get().note("menu: notice \"%s\" not queued: menu.toasts is off.", text);
@@ -6084,7 +5788,7 @@ void menuNoteConfigReloaded() {
 }
 
 void menuFlatBeforePresent(IDXGISwapChain* swap, unsigned flags) {
-    if (!runtimeFlatProfile() || !g_s.configured) return;
+    if (!runtimeFeaturesAllowed() || !g_s.configured) return;
     // The output's own size, for the card's raster (sizeContent). Published before the closed-menu return below so that the first open already has it.
     if (swap && !(flags & DXGI_PRESENT_TEST)) {
         DXGI_SWAP_CHAIN_DESC desc{};
@@ -6101,7 +5805,7 @@ void menuFlatBeforePresent(IDXGISwapChain* swap, unsigned flags) {
 }
 
 void menuFlatResize() {
-    if (!runtimeFlatProfile()) return;
+    if (!runtimeFeaturesAllowed()) return;
     menuPanelFlatResize();
     g_s.lastDrawn = menuDrawnValue();
     g_s.lastDrawnMs = 0;
@@ -6126,9 +5830,9 @@ void menuTick(ID3D11Device* dev) {
     }
     // One body for both profiles (menu_policy.h). The order of the steps is each profile's own order with the other's steps left out; a step that only one
     // profile has is gated by the policy field that names why, or by `world` where it is the VR panel's tooling the design brings to flat step by step.
-    const MenuProfilePolicy pol = menuPolicyFor(runtimeFlatProfile());
+    const MenuProfilePolicy pol = menuPolicyFor(true);
     const bool world = pol.anchor == MenuAnchor::World;
-    const bool hotkeysPage = menuProfileHasPage(MenuPageSource::Hotkeys, runtimeFlatProfile());   // one answer, the page table's (menu_pages.h)
+    const bool hotkeysPage = menuProfileHasPage(MenuPageSource::Hotkeys, true);   // one answer, the page table's (menu_pages.h)
     guardedBudget(g_budget, [&] {
         if (world) {
             static uint64_t lastNativeRevision = 0;

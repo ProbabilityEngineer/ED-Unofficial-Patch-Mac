@@ -1019,9 +1019,8 @@ void flatCameraInjectPauseFlat(bool paused) {
 
 // The VR side's gate write (the world route's frame step, the census's key edges): a no-op while the flat profile is active, whose runtime
 // owns the gate (flatCameraGateWritableByVr).
-void flatCameraInjectPause(bool paused) {
-    if (!flatCameraGateWritableByVr(runtimeFlatProfile())) return;
-    flatCameraInjectPauseFlat(paused);
+void flatCameraInjectPause(bool /*paused*/) {
+    // VR-only gate write; no-op in flat (flat runtime owns the gate).
 }
 
 void flatCameraInjectClose(bool phaseNonzero, bool applied, bool clean, bool sceneNamed) {
@@ -1050,7 +1049,7 @@ void flatCameraInjectFrame(uint64_t frame, bool temporalModeEnabled) {
     // says so a second time. It does NOT stand the hook down: an installed hook keeps its gate (the
     // frame window lapses by itself with no Present arming it), so selecting a mode again needs
     // no re-arming. The stand-downs below are for the four things that cannot recover.
-    g_inject.wanted = flatCameraPathWanted(runtimeFlatProfile(), temporalModeEnabled);
+    g_inject.wanted = flatCameraPathWanted(runtimeFeaturesAllowed(), temporalModeEnabled);
     if (!g_inject.wanted) {
         g_inject.core.invalidate();
         return;

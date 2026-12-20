@@ -122,7 +122,7 @@ public:
            instances!=1 || !count || count%3 || count>maxVertices)return refuse("draw-shape");
         ctx->IAGetPrimitiveTopology(&out.topology);
         if(out.topology!=D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST)return refuse("topology");
-        const bool flatEpochTrusted=extended && runtimeFlatProfile() && !flatIssueEpochFrozen();
+        const bool flatEpochTrusted=extended && !flatIssueEpochFrozen();
         const uint64_t auxEpoch=flatEpochTrusted?flatAuxStageEpochLoad():0;
         if(!flatEpochTrusted || auxNullCtx_!=ctx || auxNullEpoch_!=auxEpoch) {
             Ptr<ID3D11GeometryShader> gs;Ptr<ID3D11HullShader> hs;Ptr<ID3D11DomainShader> dom;

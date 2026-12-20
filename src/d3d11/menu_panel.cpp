@@ -1907,10 +1907,10 @@ MenuPanelRowRectsForTest menuPanelRowRectsForTest(const MenuContent& c, int i) {
 
 void menuPanelTick(ID3D11Device* dev) {
     if (!dev) return;
-    if (runtimeFlatProfile() && ((g_panelDevice && g_panelDevice != dev) || (g_monDevice && g_monDevice != dev)))
+    if ((g_panelDevice && g_panelDevice != dev) || (g_monDevice && g_monDevice != dev))
         menuPanelFlatResize();
     // The flat monitor panel's raster first: the menu's path below returns early when it has none.
-    if (runtimeFlatProfile()) uploadMonitorRaster(dev);
+    uploadMonitorRaster(dev);
     Raster r;
     bool have = false;
     {

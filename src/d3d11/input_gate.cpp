@@ -1870,7 +1870,7 @@ void inputGateInstall() {
         g_gateEnabled = true;
         installKeyboardDoors();
     }
-    if (g_gateEnabled && !g_padTried && runtimeFlatProfile()) {
+    if (g_gateEnabled && !g_padTried && runtimeFeaturesAllowed()) {
         g_padTried = true;
         guarded("inputGate/installPad", [&] { installPadDoor(); });
     }
@@ -2156,7 +2156,7 @@ void inputGateMouseRecentreTick() {
     static uint64_t s_recentres = 0, s_windowStart = 0;
     static uint64_t s_windowCount = 0;
     static int s_loggedState = -1;
-    const bool on = runtimeFlatProfile() && Config::get().getBool("fix.mouse_recentre", false);
+    const bool on = runtimeFeaturesAllowed() && Config::get().getBool("fix.mouse_recentre", false);
     if (s_loggedState != int(on)) {
         s_loggedState = int(on);
         Log::get().note("mouse: fix.mouse_recentre %s: %s", on ? "on" : "off",

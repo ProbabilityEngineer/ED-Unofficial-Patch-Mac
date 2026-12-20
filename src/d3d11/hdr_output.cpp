@@ -1432,9 +1432,7 @@ void refreshSettings(ID3D11DeviceContext* context) {
 // True when a map (Galaxy 6, System 7, Orrery 8) is open this frame — uses flatRuntimeMapOpen() in flat (which covers both
 // Status.json GuiFocus and the on-foot map canvas fallback, since journalWatchActive() is VR-only and returns false in flat).
 uint32_t mapGuiFocus() {
-    if (runtimeFlatProfile()) return flatRuntimeMapFocus();
-    uint32_t guiFocus = 0;
-    return (journalGuiFocus(&guiFocus) && (guiFocus == 6u || guiFocus == 7u || guiFocus == 8u)) ? guiFocus : 0u;
+    return flatRuntimeMapFocus();
 }
 bool isMapGuiFocus() { return mapGuiFocus() != 0u; }
 
@@ -2909,10 +2907,10 @@ void hdrOutputBeforePresent(IDXGISwapChain* swapChain, ID3D11DeviceContext* cont
     sendHdrMetadata(swapChain, context);
     if (!ensureBackBuffer(swapChain) || !g.backWidth || !g.backHeight) return;
     // Timed for the flat census (flat_cpu.h "GPU hdr output"); a no-op off the flat runtime's owner thread.
-    if (runtimeFlatProfile()) flatRuntimeHdrSpanBegin();
+    flatRuntimeHdrSpanBegin();
     const bool inPlace = encodeInPlace(context);
     const bool encoded = inPlace || encodeByDraw(context);
-    if (runtimeFlatProfile()) flatRuntimeHdrSpanEnd();
+    flatRuntimeHdrSpanEnd();
     // After this frame's encode, so a whole frame (tone, copy, encode) uses one white; the next frame starts with the new one.
     refreshSettings(context);
     refreshAutoWhite(context);

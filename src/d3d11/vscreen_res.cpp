@@ -372,7 +372,7 @@ namespace {
 // tools\vscreen_fit_test pins every literal below against its owner's source.
 vscreenfit::RouteFacts routeFactsFromConfig(Config& cfg) {
     vscreenfit::RouteFacts f;
-    f.flatProfile = runtimeFlatProfile();
+    f.flatProfile = true;
     f.keyAuto = true;
 
     const std::string quality = cfg.getString("fix.ui_quality", "100");

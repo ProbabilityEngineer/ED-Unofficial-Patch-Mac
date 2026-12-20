@@ -3804,7 +3804,7 @@ void vrBakeShutdown(uint64_t now) {
 // type stays the game's own, as before the VR bake. Flat: unchanged.
 bool concourseStationOk() noexcept {
     if (!g_concAuto || g_concOverride != ConcOverride::kNone) return true;
-    return cc::bakePlanFor(g_concKind).run && (runtimeFlatProfile() || cc::runsWithoutBake(g_concKind) || vrBakeAvail());
+    return cc::bakePlanFor(g_concKind).run;
 }
 bool concourseEffective() noexcept {
     if (!concourseStationOk()) return false;
@@ -3822,10 +3822,6 @@ const char* concourseKeyText() noexcept {
 // TEMPORARY (docs\concourse-cull-2026-11-05.md): the camera test's hook, installed when it is wanted. One line says why not.
 bool camTestInstall(const char* wher) {
     if (g_camHooked) return true;
-    if (!runtimeFlatProfile()) {
-        Log::get().note("concourse camera test: %s: not installed: flat only for now, and this is the VR profile", wher);
-        return false;
-    }
     const char* why = nullptr;
     if (concourseCameraTestInstall(&why)) {
         g_camHooked = true;
@@ -3886,16 +3882,6 @@ void camTestPress() {
 // and concourseStationOk lets a type that needs a bake run only once the VR bake is available (the carrier needs none).
 bool concourseAutoOn() {
     if (!g_setting.load(std::memory_order_acquire)) return false;
-    if (!runtimeFlatProfile()) {
-        if (!g_vr.stubTried) {
-            g_vr.stubTried = true;
-            const char* why = nullptr;
-            g_vr.stubOk = nativeCameraBakeAvailable(&why);
-            Log::get().note("concourse bake: vr: the eye stub %s%s", g_vr.stubOk ? "is installed: the VR bake can aim once the game's tonemap draw is seen" :
-                            "is NOT available, so VR has no bake and a station that needs one stays the game's own: ", g_vr.stubOk ? "" : (why ? why : "no reason given"));
-        }
-        return true;
-    }
     if (!g_camHooked && !g_camAutoTried) {
         g_camAutoTried = true;
         camTestInstall("automatic");
@@ -3923,7 +3909,7 @@ void concoursePoll(uint64_t now) {
         g_concKeyOn = on;
     }
     // How much of the view a window fills when it clears: the shipped share at fix.station_window_distance's 100, unless diag.concourse_clear_share names a number.
-    float clearPct = cc::windowClearPercent(runtimeFlatProfile() ? 20.0f : 12.0f,
+    float clearPct = cc::windowClearPercent(20.0f,
                                             cfg.getIntInRange("fix.station_window_distance", cc::kWindowDistanceDefault, cc::kWindowDistanceMin, cc::kWindowDistanceMax));
     {
         const std::string clearText = cfg.getString("diag.concourse_clear_share", "auto");
@@ -4138,7 +4124,6 @@ void concourseSettingOffTick(uint64_t now) {
     if (g_camTimer.stop()) concoursePaneBakeCancel();
     concoursePaneBakeArm(false);
     concoursePaneBakeRelease();
-    if (!runtimeFlatProfile()) vrBakeShutdown(now);   // TEMPORARY (the VR bake): the stub let go and the near put back
     g_bakeRoomSinceMs = 0;
     g_bakeNoRideTries = 0;
     g_camLookOn.store(false, std::memory_order_release);
@@ -4836,39 +4821,10 @@ void concourseVrProbeTick(uint32_t frame) {
     const bool holdPressed = g_vrHoldKey.hk && g_vrHoldKey.hk->pressed();
     const bool cameraPressed = g_vrCameraKey.hk && g_vrCameraKey.hk->pressed();
     if (holdPressed) {
-        if (runtimeFlatProfile()) {
-            Log::get().note("concourse vr probe: hold: not in VR (this is the flat profile); nothing done");
-        } else {
-            g_vrHoldFrame = frame;
-            g_vrHoldStep = 0;
-            g_vrHoldBase = nativeFrameHeldLatches();
-            requestSubmitHold(kVrHoldFrames);
-            Log::get().note("concourse vr probe: hold: requested %u frames at frame %u (the runtime's latch has taken %llu held frame(s) so far; follow-ups at +%u, +%u and +%u frames say how many it took now)",
-                            kVrHoldFrames, frame, static_cast<unsigned long long>(g_vrHoldBase), kVrHoldFollow[0], kVrHoldFollow[1], kVrHoldFollow[2]);
-        }
+        Log::get().note("concourse vr probe: hold: not in VR (this is the flat profile); nothing done");
     }
     if (cameraPressed) {
-        if (runtimeFlatProfile()) {
-            Log::get().note("concourse vr probe: camera: not in VR (this is the flat profile); nothing done");
-        } else if (nativeCameraProbeRunning()) {
-            Log::get().note("concourse vr probe: camera: refused at frame %u: the last probe is still running", frame);
-        } else {
-            float centre[3] = {}, axes[3][3] = {};
-            const bool anchored = concourseAnchorFrame(centre, axes);
-            const float up[3] = {anchored ? axes[1][0] : 0.0f, anchored ? axes[1][1] : 1.0f, anchored ? axes[1][2] : 0.0f};
-            const float offset[3] = {up[0] * kVrCameraRaiseM, up[1] * kVrCameraRaiseM, up[2] * kVrCameraRaiseM};
-            const char* why = nullptr;
-            if (nativeCameraProbeArm(offset, kVrCameraFrames, frame, &why)) {
-                g_vrProbeToneLines.store(0, std::memory_order_relaxed);
-                detail::g_vrProbeToneArmed.store(true, std::memory_order_release);
-                Log::get().note("concourse vr probe: camera: requested at frame %u: the head pose raised %.0f m along %s up (%.3f %.3f %.3f) for the %u frames after it, then one more is watched; "
-                                "the press's own frame is the one before",
-                                frame, static_cast<double>(kVrCameraRaiseM), anchored ? "the concourse anchor's" : "world +Y (no anchor read)", static_cast<double>(up[0]),
-                                static_cast<double>(up[1]), static_cast<double>(up[2]), kVrCameraFrames);
-            } else {
-                Log::get().note("concourse vr probe: camera: refused at frame %u: %s", frame, why ? why : "no reason given");
-            }
-        }
+        Log::get().note("concourse vr probe: camera: not in VR (this is the flat profile); nothing done");
     }
 }
 
@@ -5042,9 +4998,8 @@ void vrBakeTryWorldCheck(uint32_t frame) {
 
 // Each tick in VR, before the cull's own decisions: the tone draw looked for, the stub's window and the read-backs taken, the world check tried, the counts into the plan.
 void vrBakeEveryTick(uint32_t frame, bool social) {
-    const bool vr = !runtimeFlatProfile();
-    concoursePaneVrBakeDiscover(vr && g_setting.load(std::memory_order_acquire) && social && g_vr.stubOk && cc::bakePlanFor(g_concKind).run);
-    if (!vr) return;
+    concoursePaneVrBakeDiscover(false);
+    return;
     ConcourseVrToneSeen tone;
     if (!g_vr.toneSaid && concoursePaneVrToneSeen(&tone)) {
         g_vr.toneSaid = true;
@@ -5439,14 +5394,10 @@ void concourseTick(uint64_t now, uint32_t frame) {
         g_concKindSeen = true;
         g_concKind = stationKind;
         if (g_concAuto && g_concKeyOn && stationKind != journal_station::Kind::kUnknown) {
-            const bool vrNoBake = !runtimeFlatProfile() && cc::bakePlanFor(stationKind).run && !cc::runsWithoutBake(stationKind) && !vrBakeAvail();
             Log::get().note("concourse cull: a station of type %s%s: %s", journal_station::kindName(stationKind),
                             carrierByStatus ? " (Status.json: docked and on foot, neither in a station nor on a planet)" : "",
-                            vrNoBake ? (g_vr.stubOk ? "VR's bake waits for the game's tonemap draw to be seen, and until then it stays the game's own"
-                                                    : "VR has no bake (the eye stub is not in), so it stays the game's own")
-                            : !cc::bakePlanFor(stationKind).run ? "its layout has not been flown, so it stays the game's own"
-                            : runtimeFlatProfile() ? "the cull and its bake run"
-                            : cc::runsWithoutBake(stationKind) ? "the cull runs (a carrier needs no bake)" : "the cull and its VR bake run");
+                            !cc::bakePlanFor(stationKind).run ? "its layout has not been flown, so it stays the game's own"
+                                                              : "the cull and its bake run");
         }
     }
     // A carrier's jump with the commander aboard: the bake is of the system left. It goes, and the next waits for the arrival to pass. A bake running then is cancelled, and the
@@ -5482,7 +5433,7 @@ void concourseTick(uint64_t now, uint32_t frame) {
         Log::get().note("concourse cull: hotkey: the cull is %s by override (diag.concourse_cull is %s)", was ? "off" : "on", g_concKeyOn ? "on" : "off");
     }
     const JournalRawStatus raw = journalRawStatus();
-    const bool known = journalOnFootKnown() || (runtimeFlatProfile() && raw.gameplay);
+    const bool known = journalOnFootKnown() || raw.gameplay;
     const bool social = cc::concourseSocialOnFoot(g_statusFlags2Now, known, raw.gameplay);
     vrBakeEveryTick(frame, social);   // TEMPORARY (the VR bake): the tone draw looked for, the stub's window and the read-backs; nothing in flat but one store
     const bool sealedNow = g_heldValid;
@@ -5724,17 +5675,11 @@ void concourseTick(uint64_t now, uint32_t frame) {
     // the bake's window at the anchor's first sighting, so this holds for that one tick.
     // A room with the real sky in its windows (cc::RoomLayout::realSky, a carrier) takes no bake: the cull does not wait for one and neither a ride nor the room in view starts one.
     const bool realSky = g_concLayout->realSky;
-    // TEMPORARY (the VR bake): in VR the bake's camera is the eye stub's, and its mode is the bake whenever it is available. Flat: vrBake is false, camMode is g_camMode, and
-    // bakeMode is what it was.
-    const bool vrBake = !runtimeFlatProfile() && vrBakeAvail();
-    // Flat without the camera's producer hook (0x28BAC90), which is the only way the look and the bake move flat's camera: no bake is armed or begun, and nothing holds a Present
-    // or moves the camera; the windows keep whatever cube was published before. Flight 55: after a switch from VR the install skipped that hook ("already patched by another
-    // EDVR module") while the others went in, and two bakes held the screen 266 ms each with the camera never moved. The mode reads 0 on this path, so neither a ride up nor the
-    // room in view arms the camera test.
+    const bool vrBake = false;
     const bool camHooksBound = concourseCameraTestCanMove();
     {
         static bool saidNoHooks = false;
-        if (runtimeFlatProfile() && !camHooksBound && (g_camHooked || g_camAutoTried)) {
+        if (!camHooksBound && (g_camHooked || g_camAutoTried)) {
             if (!saidNoHooks) {
                 saidNoHooks = true;
                 Log::get().note("concourse bake: flat: no bake: the camera's producer hook (0x28BAC90) is not installed in this session (the camera test's install lines say why), so "
@@ -5820,11 +5765,7 @@ void concourseTick(uint64_t now, uint32_t frame) {
         if (g_camTimer.stop()) camEnd = cc::CamTestEnd::kModeOff;
     }
     bool lookOn = false;
-    if (g_camHooked && camHooksBound && !vrBake) {   // flat's camera (vrBake is never true in flat); not at all while its hooks are not bound
-        if (g_camMode != 0 && !runtimeFlatProfile()) {
-            Log::get().note("concourse camera test: the profile is not flat any more: the mode is off");
-            g_camMode = 0;
-        }
+    if (g_camHooked && camHooksBound && !vrBake) {   // flat's camera; not at all while its hooks are not bound
         const bool baking = g_camMode == cc::kCamTestModeBake;
         // The bake ends when every direction has reached the resolve. Past its frame limit it is given up, and nothing is published: a window with a direction missing is worse than the game's own.
         if (g_camTimer.active() && baking && camWasActive) {
@@ -6047,7 +5988,7 @@ void concourseTick(uint64_t now, uint32_t frame) {
     feed.measure = gateWanted && !lookOn && !bakeHolds;
     // A real-sky room's glass is the game's own, never treated; it is still measured, so a window clears. In VR the glass is treated once a bake exists (the VR bake's): the steady
     // treatment without one shows as a grey haze, so until then VR's glass is the game's own (the shares are still measured).
-    feed.treat = wantCull && !lookOn && !realSky && (runtimeFlatProfile() || concoursePaneBakeDone());
+    feed.treat = wantCull && !lookOn && !realSky;
     feed.realSky = realSky;
     feed.withhold = cullActive && !lookOn;
     feed.effects = (cullActive || backdropLift) && !lookOn;
