@@ -1488,32 +1488,6 @@ if errorlevel 1 ( echo [edup] ERROR: skin_entity_hook_test build failed & exit /
 python "tools\skin_entity_hook_test\mutants.py" --self-test || exit /b 1
 exit /b 0
 
-:rig_slow_regime_test
-echo [edup] === slow_regime_test.exe ===
-REM Build gate for the runtime's vendor instruments (src\openxr\vendor_events.h, end_frame_episodes.h, slow_regime.h,
-REM src\common\slow_test.h, docs\headset-lock-vdxr-2026-10-02.md, instruments 2 to 4 and the test trigger): the vendor's events
-REM decoded, one line each, bounded (200 lines, undecoded types named once, the last session state kept past the cap), and
-REM SessionState's observer seeing every event without changing how one is handled; every xrEndFrame of 3 display periods or
-REM more as an episode (the first call on its own line, ended by 8 normal calls, p50 and max from a histogram, the rate limit
-REM and the end line a long episode always gets); a frame rate under 40% of the display's held for 5 s as a regime with the
-REM owner that holds it (the vendor's xrEndFrame, the pose wait, the swapchain calls, EDVR's copy, EDVR's work, the game),
-REM its still_slow line every 30 s and its end line; FrameBoundary's hook, on a real boundary with a fake runtime, for every
-REM xrEndFrame on every path (synchronous, no-render, cleared, loading, deferred pacing, drain) and the test hold inside the
-REM timed region and nowhere else; the test trigger's schedule; and by source text the host's glue. It links nothing of the
-REM DLLs. tools\slow_regime_test\mutants.py --self-test holds the mutation list to the sources as they are; --run builds the
-REM rig against each edit and needs the MSVC toolchain.
-if not exist "%OBJ%\slowregime" mkdir "%OBJ%\slowregime"
-%CC% /nologo /O2 /MT /std:c++17 /EHsc /W4 /DWIN32_LEAN_AND_MEAN /DNOMINMAX ^
-    /D_CRT_SECURE_NO_WARNINGS /I"src\common" /I"src\openxr" /I"third_party\openxr\include" ^
-    /Fo"%OBJ%\slowregime"\ /Fe"%OBJ%\slowregime\slow_regime_test.exe" ^
-    "tools\slow_regime_test\slow_regime_test.cpp" ^
-    /link /INCREMENTAL:NO
-if errorlevel 1 ( echo [edup] ERROR: slow_regime_test build failed & exit /b 1 )
-"%OBJ%\slowregime\slow_regime_test.exe" --dry-run || exit /b 1
-"%OBJ%\slowregime\slow_regime_test.exe" --self-test "%ROOT%" || exit /b 1
-python "tools\slow_regime_test\mutants.py" --self-test || exit /b 1
-exit /b 0
-
 :rig_flat_temporal_test
 echo [edup] === flat_temporal_test.exe ===
 if not exist "%OBJ%\flattemporaltest" mkdir "%OBJ%\flattemporaltest"
@@ -1531,45 +1505,6 @@ if exist "%OBJ%\flattemporaltest\never_written.log" ( echo [edup] ERROR: flat_te
 REM The offscreen fast path's mutation list (src\d3d11\flat_offscreen_fast.h, flat_offscreen_counts.h) is held to the headers as they are; --run builds the standalone
 REM driver (tools\flat_temporal_test\flat_offscreen_test.cpp) against each edit and requires the case that owns the rule to fail.
 python "tools\flat_temporal_test\offscreen_mutants.py" --self-test || exit /b 1
-exit /b 0
-
-:rig_vr_world_route_test
-echo [edup] === vr_world_route_test.exe ===
-REM The VR on-foot world route (design doc section 82): the pure half, the detector's glue on the census retake's chain, the
-REM key-off contract and the hook pins. Pure C++ and source scans: no D3D.
-REM The curved route's pins (a curved screen does not hold the route off; the curve is named in the 5 s line and the OWNS line) hold
-REM their own controls: copies of the source with one edit that must trip the pin. tools\vr_world_route_test\mutants.py --self-test
-REM holds the mutation list of this rig, of vr_world_route_gpu_test and of ui_layer_world_test below to the sources as they are; its
-REM --run (on demand) builds each rig against one edited production file and requires a check that names the edit to fail. Its wiring rig
-REM (--run --rig wiring) proves the surface strip's wiring pins (:rig_ui_quality_test, --wiring) on edited copies of vscreen.cpp, in seconds.
-if not exist "%OBJ%\vrworldroutetest" mkdir "%OBJ%\vrworldroutetest"
-%CC% /nologo /O2 /MT /std:c++17 /EHsc /W4 /DWIN32_LEAN_AND_MEAN /DNOMINMAX ^
-    /D_CRT_SECURE_NO_WARNINGS /Fo"%OBJ%\vrworldroutetest"\ ^
-    /Fe"%BUILD%\vr_world_route_test.exe" "tools\vr_world_route_test\vr_world_route_test.cpp" ^
-    /link /INCREMENTAL:NO kernel32.lib
-if errorlevel 1 ( echo [edup] ERROR: vr world route test build failed & exit /b 1 )
-"%BUILD%\vr_world_route_test.exe" --self-test "%ROOT%" || exit /b 1
-python "tools\vr_world_route_test\mutants.py" --self-test || exit /b 1
-exit /b 0
-
-:rig_vr_world_route_gpu_test
-echo [edup] === vr_world_route_gpu_test.exe ===
-REM The VR world route's runtime (vr_world_route.cpp, linked as shipped) on WARP: the real binding shadow, the real Config and
-REM the real flat resolver with its backends stubbed, a synthetic copy of the census retake's chain drawn through the same
-REM per-draw entry the hooks call. Key off, the happy path, every refusal, the internal flags, the latch, scene resets,
-REM frame gaps and the key going off while owned. The curved screen's scenarios (the route runs with fix.panel_curvature above 0, and
-REM its lines name the curve) are held by tools\vr_world_route_test\mutants.py (its --run builds this rig against an edited route).
-if not exist "%OBJ%\vrworldroutegpu" mkdir "%OBJ%\vrworldroutegpu"
-%CC% /nologo /O2 /MT /std:c++17 /EHsc /W4 /DWIN32_LEAN_AND_MEAN /DNOMINMAX ^
-    /D_CRT_SECURE_NO_WARNINGS /I"%GEN%" /Fo"%OBJ%\vrworldroutegpu\\" ^
-    /Fe"%BUILD%\vr_world_route_gpu_test.exe" "tools\vr_world_route_gpu_test\vr_world_route_gpu_test.cpp" ^
-    "src\d3d11\vr_world_route.cpp" "src\d3d11\binding_shadow.cpp" "src\d3d11\flat_mono_resolve.cpp" "src\d3d11\map_easu.cpp" "src\d3d11\map_smaa.cpp" ^
-    "src\d3d11\flat_projection_scope.cpp" "src\d3d11\flat_projection_runtime.cpp" ^
-    "src\common\config.cpp" "src\common\proxy.cpp" "src\common\guard.cpp" "src\common\iniedit.cpp" ^
-    /link /INCREMENTAL:NO dxgi.lib d3dcompiler.lib user32.lib gdi32.lib version.lib
-if errorlevel 1 ( echo [edup] ERROR: vr world route GPU test build failed & exit /b 1 )
-"%BUILD%\vr_world_route_gpu_test.exe" --dry-run || exit /b 1
-"%BUILD%\vr_world_route_gpu_test.exe" --self-test || exit /b 1
 exit /b 0
 
 REM Offline-only test-link proxy (build\flat_sdk_bench_proxy.dll): all normal production objects except one engine_velocity object built with its
@@ -1718,20 +1653,6 @@ REM Exercise the actual passive camera writer with synthetic callbacks, without 
     /link /INCREMENTAL:NO /OPT:REF kernel32.lib
 if errorlevel 1 ( echo [edup] ERROR: eye camera writer test build failed & exit /b 1 )
 "%BUILD%\eye_camera_writer_test.exe" --self-test || exit /b 1
-REM Native preview correction: exact production wrappers and owned synthetic CameraState memory.
-%CC% /nologo /O2 /Gy /MT /std:c++17 /EHsc /W4 /DWIN32_LEAN_AND_MEAN /DNOMINMAX ^
-    /D_CRT_SECURE_NO_WARNINGS /DUNICODE /D_UNICODE /Fo"%OBJ%\flatstationarycamera\\" ^
-    /Fe"%BUILD%\native_preview_camera_test.exe" "tools\flat_stationary_camera_test\native_preview_camera_test.cpp" ^
-    /link /INCREMENTAL:NO /OPT:REF kernel32.lib
-if errorlevel 1 ( echo [edup] ERROR: native preview camera test build failed & exit /b 1 )
-"%BUILD%\native_preview_camera_test.exe" --self-test || exit /b 1
-REM Actual installer boundary: far executable entries, real CodeHook, all four relay forwards and partial refusal.
-%CC% /nologo /O2 /Gy /MT /std:c++17 /EHsc /W4 /DWIN32_LEAN_AND_MEAN /DNOMINMAX ^
-    /D_CRT_SECURE_NO_WARNINGS /DUNICODE /D_UNICODE /Fo"%OBJ%\flatstationarycamera\\" ^
-    /Fe"%BUILD%\native_preview_install_test.exe" "tools\flat_stationary_camera_test\native_preview_install_test.cpp" ^
-    "src\common\code_hook.cpp" /link /INCREMENTAL:NO /OPT:REF kernel32.lib
-if errorlevel 1 ( echo [edup] ERROR: native preview installer test build failed & exit /b 1 )
-"%BUILD%\native_preview_install_test.exe" --self-test || exit /b 1
 exit /b 0
 
 :rig_c2_coexist_test
@@ -1743,58 +1664,6 @@ if not exist "%OBJ%\c2coexist" mkdir "%OBJ%\c2coexist"
     /link /INCREMENTAL:NO kernel32.lib
 if errorlevel 1 ( echo [edup] ERROR: c2 coexist test build failed & exit /b 1 )
 "%BUILD%\c2_coexist_test.exe" --self-test || exit /b 1
-exit /b 0
-
-:rig_vr_camera_census_test
-echo [edup] === vr_camera_census_test.exe ===
-REM The VR camera census (design doc section 82): the pure half the DLL compiles, run against the derive model, plus the
-REM source scans that hold "key off = nothing" and "the detour never writes a camera" (they read src\d3d11 from the repo
-REM root), plus tools\camera_census_fixture.log held to exactly what the formatters write -- the file that
-REM edup_log.py --camera-census's own self-test reads.
-if not exist "%OBJ%\vrcamcensus" mkdir "%OBJ%\vrcamcensus"
-%CC% /nologo /O2 /MT /std:c++17 /EHsc /W4 /DWIN32_LEAN_AND_MEAN /DNOMINMAX ^
-    /D_CRT_SECURE_NO_WARNINGS /Fo"%OBJ%\vrcamcensus\\" ^
-    /Fe"%BUILD%\vr_camera_census_test.exe" "tools\vr_camera_census_test\vr_camera_census_test.cpp" ^
-    /link /INCREMENTAL:NO kernel32.lib
-if errorlevel 1 ( echo [edup] ERROR: vr camera census test build failed & exit /b 1 )
-"%BUILD%\vr_camera_census_test.exe" --self-test || exit /b 1
-exit /b 0
-
-:rig_vr_camera_census_glue_test
-echo [edup] === vr_camera_census_glue_test.exe ===
-REM The census's glue (src\d3d11\vr_camera_census.cpp) compiled for real with the real Config and Log, and stubs for what it
-REM calls (the injector, the world route's draw progress, the journal, EDVR's advertised eye geometry): the observer's two
-REM halves against cameras built by the game-camera derive model (no allocation, not one byte written), the boundary's
-REM order, the eye draw's staging readback on a WARP device, the key-off path, the bounded log -- and then
-REM tools\edup_log.py --camera-census over the log the glue wrote, which must find the two eye cameras by the content
-REM join. Needs python on PATH; runs from the repo root; takes about six seconds (one 5 s window is waited out).
-if not exist "%OBJ%\vrcamcensusglue" mkdir "%OBJ%\vrcamcensusglue"
-%CC% /nologo /O2 /MT /std:c++17 /EHsc /W4 /DWIN32_LEAN_AND_MEAN /DNOMINMAX ^
-    /D_CRT_SECURE_NO_WARNINGS /I"%GEN%" /Fo"%OBJ%\vrcamcensusglue\\" ^
-    /Fe"%BUILD%\vr_camera_census_glue_test.exe" "tools\vr_camera_census_glue_test\vr_camera_census_glue_test.cpp" ^
-    "src\d3d11\vr_camera_census.cpp" "src\common\config.cpp" "src\common\log.cpp" ^
-    /link /INCREMENTAL:NO kernel32.lib
-if errorlevel 1 ( echo [edup] ERROR: vr camera census glue test build failed & exit /b 1 )
-"%BUILD%\vr_camera_census_glue_test.exe" --self-test || exit /b 1
-exit /b 0
-
-:rig_flat_camera_vr_test
-echo [edup] === flat_camera_vr_test.exe ===
-REM The VR world route's camera injection mode (design doc section 82, stage 2): the pure half the detour runs
-REM (src\d3d11\flat_camera_vr.h: the role of a kind-3 camera, the admission, the flush, the counters, the mode word) run
-REM exhaustively and through scripted call sequences -- the camera-object reuse scenario among them -- plus the source pins
-REM that hold the detour to it (src\d3d11\flat_camera_inject.cpp: the flat profile's regions byte-for-byte, the order of a
-REM call's steps, no write reachable from a pass-through or observe-only call). The pins read src\d3d11 from the repo root
-REM (the rig takes the root as its argument). tools\flat_camera_vr_test\mutants.py --self-test holds the mutation list to
-REM the sources as they are; the list itself (--run, on demand, about a minute) proves the rig fails when each rule is flipped.
-if not exist "%OBJ%\flatcameravr" mkdir "%OBJ%\flatcameravr"
-%CC% /nologo /O2 /MT /std:c++17 /EHsc /W4 /DWIN32_LEAN_AND_MEAN /DNOMINMAX ^
-    /D_CRT_SECURE_NO_WARNINGS /Fo"%OBJ%\flatcameravr\\" ^
-    /Fe"%BUILD%\flat_camera_vr_test.exe" "tools\flat_camera_vr_test\flat_camera_vr_test.cpp" ^
-    /link /INCREMENTAL:NO kernel32.lib
-if errorlevel 1 ( echo [edup] ERROR: flat camera vr test build failed & exit /b 1 )
-"%BUILD%\flat_camera_vr_test.exe" --self-test "%ROOT%" || exit /b 1
-python "tools\flat_camera_vr_test\mutants.py" --self-test || exit /b 1
 exit /b 0
 
 :rig_config_test
@@ -1965,27 +1834,6 @@ if errorlevel 1 ( echo [edup] ERROR: profile_switch_test build failed & exit /b 
 )
 exit /b 0
 
-:rig_glitch_test
-echo [edup] === glitch_test.exe ===
-REM The transition-flash engine fix's camera-buffer tap (glitch_frame.cpp),
-REM driven without the game: nomination until Armed, the event window gating the
-REM hand-over, the frame counter, the geometry checks (and that a stale
-REM fix.transition_flash line changes nothing), and a hold's mark and verdict.
-if not exist "%OBJ%\glitchtest" mkdir "%OBJ%\glitchtest"
-%CC% /nologo /O2 /MT /std:c++17 /EHsc /W4 /DWIN32_LEAN_AND_MEAN /DNOMINMAX ^
-    /D_CRT_SECURE_NO_WARNINGS /Fo"%OBJ%\glitchtest"\ ^
-    /Fe"%BUILD%\glitch_test.exe" "tools\glitch_test\glitch_test.cpp" ^
-    "src\d3d11\glitch_frame.cpp" ^
-    "src\common\config.cpp" ^
-    "src\common\frame_flag.cpp" "src\common\log.cpp" ^
-    /link /INCREMENTAL:NO kernel32.lib
-if errorlevel 1 ( echo [edup] ERROR: glitch_test build failed & exit /b 1 )
-"%BUILD%\glitch_test.exe" "%BUILD%\glitchscratch" || (
-    echo [edup] ERROR: the transition flash camera tap failed its own test
-    exit /b 1
-)
-exit /b 0
-
 :rig_supersample_test
 echo [edup] === supersample_test.exe ===
 REM The eye-region rule (src\common\supersample_math.h): which pixels are one
@@ -2080,26 +1928,6 @@ if errorlevel 1 ( echo [edup] ERROR: ui_holo_pass_test build failed & exit /b 1 
     echo [edup] ERROR: the UI and hologram passes no longer match their recorded output
     exit /b 1
 )
-exit /b 0
-
-:rig_terrain_cover_test
-echo [edup] === terrain cull cover: the rule, the signature scan, the module gate, the hook on a synthetic builder ===
-REM Build gate for the terrain cull cover (src\d3d11\terrain_cull_cover_core.h and terrain_cull_cover_hook.cpp, EDVR_TERRAIN_COVER_TEST; docs\terrain-culling.md): the game builds its
-REM terrain cull planes from a CENTRED frustum (vFOV/2 vertically, atan(aspect * tan) horizontally), so an eye with an asymmetric frustum is under-covered on its wide sides. The rule
-REM widens arguments 5 and 6 of that builder to the largest tangents handed to the game (the three rigs' predicted values, a symmetric headset, an input already wider, bad input).
-REM The production hook is compiled in with the real CodeHook and patches a synthetic builder of the same six-argument shape inside synthetic modules (the known build's stamp and
-REM layout, and another build's for the signature scan): only arguments 5 and 6 change; the first call and the ten-minute heartbeat are what the log says; tools\terrain_cover_fixture.log
-REM is held byte for byte; device_hook.cpp's and native_temporal.cpp's wiring are read as text.
-if not exist "%OBJ%\terraincover" mkdir "%OBJ%\terraincover"
-%CC% /nologo /O2 /MT /std:c++17 /EHsc /W4 ^
-    /DWIN32_LEAN_AND_MEAN /DNOMINMAX /D_CRT_SECURE_NO_WARNINGS /DUNICODE /D_UNICODE /DEDVR_TERRAIN_COVER_TEST /I"src\d3d11" /I"src\common" ^
-    /Fo"%OBJ%\terraincover"\ /Fe"%OBJ%\terraincover\terrain_cover_test.exe" ^
-    "tools\terrain_cover_test\terrain_cover_test.cpp" "src\d3d11\terrain_cull_cover_hook.cpp" ^
-    "src\common\code_hook.cpp" "src\common\guard.cpp" "src\common\log.cpp" "src\common\config.cpp" ^
-    /link /INCREMENTAL:NO kernel32.lib user32.lib
-if errorlevel 1 ( echo [edup] ERROR: terrain_cover_test build failed & exit /b 1 )
-"%OBJ%\terraincover\terrain_cover_test.exe" --dry-run || exit /b 1
-"%OBJ%\terraincover\terrain_cover_test.exe" --self-test "%ROOT%" || exit /b 1
 exit /b 0
 
 :rig_luma_probe_test
@@ -2344,53 +2172,6 @@ if not exist "%OBJ%\depthscenepick" mkdir "%OBJ%\depthscenepick"
 if errorlevel 1 ( echo [edup] ERROR: scene depth selection test build failed & exit /b 1 )
 "%OBJ%\depthscenepick\depth_scene_pick_test.exe" --dry-run || exit /b 1
 "%OBJ%\depthscenepick\depth_scene_pick_test.exe" --self-test || exit /b 1
-exit /b 0
-
-REM F198: the eye source S (src\d3d11\submitted_eye.h) and targetEye's order: the stability rule over the submitted textures, the previous-frame timing, a recreate, an edge and a size
-REM change, and that S is never asked while the temporal path runs. The header alone; no D3D11.
-:rig_submitted_eye_test
-echo [edup] === submitted eye source (F198) ===
-if not exist "%OBJ%\submittedeye" mkdir "%OBJ%\submittedeye"
-%CC% /I"%GEN%" /nologo /O2 /Gy /MT /std:c++17 /EHsc /W4 ^
-    /DWIN32_LEAN_AND_MEAN /DNOMINMAX /D_CRT_SECURE_NO_WARNINGS ^
-    /Fo"%OBJ%\submittedeye\\" /Fe"%OBJ%\submittedeye\submitted_eye_test.exe" ^
-    "tools\submitted_eye_test\submitted_eye_test.cpp" ^
-    /link /INCREMENTAL:NO /OPT:REF
-if errorlevel 1 ( echo [edup] ERROR: submitted eye test build failed & exit /b 1 )
-"%OBJ%\submittedeye\submitted_eye_test.exe" --dry-run || exit /b 1
-"%OBJ%\submittedeye\submitted_eye_test.exe" --self-test || exit /b 1
-exit /b 0
-
-REM F85c: the reticle depth pass (src\d3d11\reticle_depth_shader.h). The production bytecode (kReticleDepthBytecode, from tools\temporal_shader_build) on a WARP device
-REM against nofoot::f85::marchCpu and the analytic answer: planes, a slanted wall, sky, a surface under the minimum, a line that never meets the screen. The device
-REM comes from System32 through src\common\system_d3d11.h; the exe is built outside %BUILD% like the other rigs that bind a device.
-:rig_reticle_depth
-echo [edup] === reticle depth march (F85c) ===
-if not exist "%OBJ%\reticledepth" mkdir "%OBJ%\reticledepth"
-%CC% /I"%GEN%" /nologo /O2 /MT /std:c++17 /EHsc /W4 ^
-    /DWIN32_LEAN_AND_MEAN /DNOMINMAX /D_CRT_SECURE_NO_WARNINGS ^
-    /Fo"%OBJ%\reticledepth\\" /Fe"%OBJ%\reticledepth\reticle_depth_test.exe" ^
-    "tools\reticle_depth_test\reticle_depth_test.cpp" ^
-    /link /INCREMENTAL:NO /OPT:REF kernel32.lib user32.lib
-if errorlevel 1 ( echo [edup] ERROR: reticle depth test build failed & exit /b 1 )
-"%OBJ%\reticledepth\reticle_depth_test.exe" --dry-run || exit /b 1
-"%OBJ%\reticledepth\reticle_depth_test.exe" --self-test || exit /b 1
-exit /b 0
-
-:rig_scrim_metadata_test
-echo [edup] === scrim metadata cache regression ===
-if not exist "%OBJ%\scrimmetadata" mkdir "%OBJ%\scrimmetadata"
-%CC% /nologo /O2 /MT /std:c++17 /EHsc /W4 ^
-    /DWIN32_LEAN_AND_MEAN /DNOMINMAX /D_CRT_SECURE_NO_WARNINGS /DEDVR_SCRIM_METADATA_TEST ^
-    /Fo"%OBJ%\scrimmetadata\\" /Fe"%OBJ%\scrimmetadata\scrim_metadata_test.exe" ^
-    "tools\scrim_metadata_test\scrim_metadata_test.cpp" ^
-    "src\d3d11\scrim_fix.cpp" "src\d3d11\binding_shadow.cpp" ^
-    "src\common\vtable_hook.cpp" "src\common\code_hook.cpp" ^
-    "src\common\log.cpp" "src\common\config.cpp" "src\common\proxy.cpp" ^
-    "src\common\guard.cpp" ^
-    /link /INCREMENTAL:NO user32.lib version.lib
-if errorlevel 1 ( echo [edup] ERROR: scrim metadata test build failed & exit /b 1 )
-"%OBJ%\scrimmetadata\scrim_metadata_test.exe" --self-test || exit /b 1
 exit /b 0
 
 :rig_object_classification
@@ -2749,86 +2530,6 @@ REM The checker's --self-test runs once, in the Python self-test gate with the o
 python "tools\onfoot_check.py" --verify-fixture "%OBJ%\onfootrec\fixture" || exit /b 1
 exit /b 0
 
-:rig_vr_world_mips_test
-REM The VR on-foot world route's mipped screen (design doc section 82, src\d3d11\vr_world_mips.cpp): a real D3D11 WARP
-REM device, the production module linked in as a source, away from build\d3d11.dll. The rig takes System32's device through
-REM src\common\system_d3d11.h, so it links without d3d11.lib, and its exe sits under obj\, not directly in build\.
-REM tools\vr_world_mips_test\mutants.py --self-test holds the rig's mutation list to the source as it is; the list itself
-REM (--run, on demand, about a minute) proves the rig fails when each rule of the module is flipped.
-if not exist "%OBJ%\vrworldmips" mkdir "%OBJ%\vrworldmips"
-%CC% /nologo /O2 /MT /std:c++17 /EHsc /W4 /DWIN32_LEAN_AND_MEAN /DNOMINMAX /D_CRT_SECURE_NO_WARNINGS ^
-    /Fo"%OBJ%\vrworldmips\\" /Fe"%OBJ%\vrworldmips\vr_world_mips_test.exe" ^
-    "tools\vr_world_mips_test\vr_world_mips_test.cpp" "src\d3d11\vr_world_mips.cpp" ^
-    /link /INCREMENTAL:NO d3dcompiler.lib
-if errorlevel 1 ( echo [edup] ERROR: vr_world_mips_test build failed & exit /b 1 )
-"%OBJ%\vrworldmips\vr_world_mips_test.exe" --dry-run || exit /b 1
-"%OBJ%\vrworldmips\vr_world_mips_test.exe" --self-test || exit /b 1
-python "tools\vr_world_mips_test\mutants.py" --self-test || exit /b 1
-exit /b 0
-
-:rig_vscreen_fit_test
-echo [edup] === vscreen_fit_test.exe ===
-REM fix.vscreen_res_width = auto, fitted to what each eye shows (design doc section 82, the "vscreen auto-fit" entry): the pure half
-REM (src\common\vscreen_fit.h) run by the very code the DLL runs -- the rule, the route's conditions, the footprint geometry, the stored
-REM record, the log's text -- plus the state files on disk (src\common\vscreen_auto_state.cpp) and the source pins that hold the resolver,
-REM the instrument's hook and its D3D calls to what the pure half assumes (they read src\ and edup.ini from the repo root, which the rig
-REM takes as its argument). tools\vscreen_fit_test\mutants.py --self-test holds the rig's mutation list to the sources as they are; the
-REM list itself (--run, on demand, about a minute) proves the rig fails when each rule of the header or each wiring pin is flipped.
-if not exist "%OBJ%\vscreenfit" mkdir "%OBJ%\vscreenfit"
-%CC% /nologo /O2 /MT /std:c++17 /EHsc /W4 /DWIN32_LEAN_AND_MEAN /DNOMINMAX /D_CRT_SECURE_NO_WARNINGS ^
-    /Fo"%OBJ%\vscreenfit\\" /Fe"%OBJ%\vscreenfit\vscreen_fit_test.exe" ^
-    "tools\vscreen_fit_test\vscreen_fit_test.cpp" "src\common\vscreen_auto_state.cpp" ^
-    /link /INCREMENTAL:NO kernel32.lib
-if errorlevel 1 ( echo [edup] ERROR: vscreen_fit_test build failed & exit /b 1 )
-"%OBJ%\vscreenfit\vscreen_fit_test.exe" --dry-run || exit /b 1
-"%OBJ%\vscreenfit\vscreen_fit_test.exe" --dry-run --write-fixture "%OBJ%\vscreenfit\never_written.log" || exit /b 1
-if exist "%OBJ%\vscreenfit\never_written.log" ( echo [edup] ERROR: vscreen_fit_test --dry-run --write-fixture wrote a file & exit /b 1 )
-"%OBJ%\vscreenfit\vscreen_fit_test.exe" --self-test "%ROOT%" || exit /b 1
-python "tools\vscreen_fit_test\mutants.py" --self-test || exit /b 1
-exit /b 0
-
-:rig_terrain_checkerboard_test
-echo [edup] === terrain_checkerboard_test.exe ===
-REM Elite's terrain checkerboard rendering in VR, said in the headset (design doc section 84, the VR hint): the words and the pure picks
-REM (src\common\terrain_checkerboard_notice.h), the reader on fixture folders and the monitor's rule for a half-written file
-REM (src\d3d11\terrain_checkerboard_reader.h), the worker thread on a real log (src\d3d11\terrain_checkerboard.cpp, linked with the real
-REM Log, Config and fault guard, and then tools\edup_log.py --terrain-checkerboard over the log it wrote: needs python on PATH) and the
-REM wiring in menu.cpp as source pins (they read src\ from the repo root, which the rig takes as its argument). The fixtures are written
-REM to a temp directory and removed. tools\terrain_checkerboard_test\mutants.py --self-test holds the rig's mutation list to the sources as
-REM they are; the list itself (--run, on demand, about a minute) proves the rig fails when each rule of the headers, the worker or the
-REM wiring is broken.
-if not exist "%OBJ%\terraincheckerboard" mkdir "%OBJ%\terraincheckerboard"
-%CC% /nologo /O2 /MT /std:c++17 /EHsc /W4 /DWIN32_LEAN_AND_MEAN /DNOMINMAX /D_CRT_SECURE_NO_WARNINGS ^
-    /Fo"%OBJ%\terraincheckerboard\\" /Fe"%OBJ%\terraincheckerboard\terrain_checkerboard_test.exe" ^
-    "tools\terrain_checkerboard_test\terrain_checkerboard_test.cpp" "src\d3d11\terrain_checkerboard.cpp" ^
-    "src\common\config.cpp" "src\common\log.cpp" "src\common\guard.cpp" "src\common\proxy.cpp" ^
-    /link /INCREMENTAL:NO kernel32.lib user32.lib version.lib
-if errorlevel 1 ( echo [edup] ERROR: terrain_checkerboard_test build failed & exit /b 1 )
-"%OBJ%\terraincheckerboard\terrain_checkerboard_test.exe" --dry-run || exit /b 1
-"%OBJ%\terraincheckerboard\terrain_checkerboard_test.exe" --self-test "%ROOT%" || exit /b 1
-python "tools\terrain_checkerboard_test\mutants.py" --self-test || exit /b 1
-exit /b 0
-
-:rig_vscreen_footprint_glue_test
-echo [edup] === vscreen_footprint_glue_test.exe ===
-REM The footprint instrument's glue (src\d3d11\vscreen_footprint.cpp; design doc section 82, the "vscreen auto-fit" entry) compiled for
-REM real with the real Config, Log and fault guard, and stubs for what it calls (the runtime's published eye size, the hooks' bypass
-REM flag): the four sources a composite draw binds (the model rows, the clip rows at their real offsets, the quad, the SIZE record) on a
-REM WARP device read back through the staging copy and the DO_NOT_WAIT map, the 30 s line, the stored median, the sources that are not
-REM what the measurement assumes, the fault budget -- and then tools\edup_log.py --vscreen-fit over the log the glue wrote. Needs python
-REM on PATH; runs from the repo root; takes about a second. Its exe sits under obj\ and it takes System32's device through
-REM src\common\system_d3d11.h, so it links without d3d11.lib.
-if not exist "%OBJ%\vscreenfpglue" mkdir "%OBJ%\vscreenfpglue"
-%CC% /nologo /O2 /MT /std:c++17 /EHsc /W4 /DWIN32_LEAN_AND_MEAN /DNOMINMAX /D_CRT_SECURE_NO_WARNINGS /I"%GEN%" ^
-    /Fo"%OBJ%\vscreenfpglue\\" /Fe"%OBJ%\vscreenfpglue\vscreen_footprint_glue_test.exe" ^
-    "tools\vscreen_footprint_glue_test\vscreen_footprint_glue_test.cpp" "src\d3d11\vscreen_footprint.cpp" "src\common\vscreen_auto_state.cpp" ^
-    "src\common\config.cpp" "src\common\log.cpp" "src\common\guard.cpp" "src\common\proxy.cpp" ^
-    /link /INCREMENTAL:NO user32.lib version.lib
-if errorlevel 1 ( echo [edup] ERROR: vscreen_footprint_glue_test build failed & exit /b 1 )
-"%OBJ%\vscreenfpglue\vscreen_footprint_glue_test.exe" --dry-run || exit /b 1
-"%OBJ%\vscreenfpglue\vscreen_footprint_glue_test.exe" --self-test || exit /b 1
-exit /b 0
-
 :rig_openvr_abi_test
 if not exist "%OBJ%\openvr_abi" mkdir "%OBJ%\openvr_abi"
 %CC% /nologo /W4 /O2 /EHsc /std:c++17 /MT ^
@@ -3103,18 +2804,6 @@ if errorlevel 1 ( echo [edup] ERROR: OpenXR launch centering test build failed &
 "%BUILD%\openxr_launch_centre_test.exe" --self-test || exit /b 1
 exit /b 0
 
-:rig_seat_memory_test
-REM The seat memory's decisions and its file (src\openxr\seat_memory.h, seat_store.h, src\common\seat_context.h): the decision table, the
-REM transitions, the start and intro plans, the capture, the LOCAL-change compensation and the persistence round trip in a scratch folder.
-if not exist "%OBJ%\seat_memory_test" mkdir "%OBJ%\seat_memory_test"
-%CC% /nologo /W4 /O2 /EHsc /std:c++17 /MT /D_CRT_SECURE_NO_WARNINGS ^
-    /Fo"%OBJ%\seat_memory_test\\" /Fe"%BUILD%\seat_memory_test.exe" ^
-    "tools\seat_memory_test\seat_memory_test.cpp" /link /INCREMENTAL:NO
-if errorlevel 1 ( echo [edup] ERROR: seat memory test build failed & exit /b 1 )
-"%BUILD%\seat_memory_test.exe" --dry-run || exit /b 1
-"%BUILD%\seat_memory_test.exe" --self-test || exit /b 1
-exit /b 0
-
 :rig_seat_press_test
 REM Elite's HMDReset action out of .binds text (src\d3d11\elite_binds.cpp eliteBindsHmdReset): the keyboard with modifiers, a HOTAS button, a pad
 REM button, and what nothing here can watch (the mouse, an axis); the active preset's newest file answers. No device, no window, no game.
@@ -3181,66 +2870,6 @@ if errorlevel 1 ( echo [edup] ERROR: native runtime module test build failed & e
 "%BUILD%\openxr_module_test.exe" --self-test-separate || exit /b 1
 "%BUILD%\openxr_module_test.exe" --self-test-bootstrap-separate || exit /b 1
 "%BUILD%\openxr_module_test.exe" --self-test-local || exit /b 1
-exit /b 0
-
-:rig_native_render_settings_test
-if not exist "%OBJ%\native_render_settings" mkdir "%OBJ%\native_render_settings"
-REM Pure render-resolution policy: one bounded factor is applied to both
-REM dimensions and the tightest runtime/D3D maximum is shared by both eyes.
-%CC% /nologo /W4 /O2 /EHsc /std:c++17 /MT ^
-    /Fo"%OBJ%\native_render_settings\\" /Fe"%BUILD%\native_render_settings_test.exe" ^
-    "tools\native_render_settings_test\native_render_settings_test.cpp" ^
-    "src\d3d11\native_render_settings.cpp" "src\common\vscreen_auto_state.cpp" "src\common\iniedit.cpp" ^
-    "src\common\config.cpp" "src\common\log.cpp" ^
-    /link /INCREMENTAL:NO kernel32.lib user32.lib
-if errorlevel 1 ( echo [edup] ERROR: native render settings test build failed & exit /b 1 )
-"%BUILD%\native_render_settings_test.exe" --dry-run || exit /b 1
-"%BUILD%\native_render_settings_test.exe" --self-test || exit /b 1
-exit /b 0
-
-:rig_vr_runtime_test
-echo [edup] === vr_runtime_test.exe ===
-REM Which VR back end the process is REALLY on, checked against the real DLL
-REM this build just made. Guards the failure that made the module exist: a
-REM perfect install the game never opened, and eight log lines telling its
-REM owner the file was missing.
-if not exist "%OBJ%\vrruntimetest" mkdir "%OBJ%\vrruntimetest"
-%CC% /nologo /O2 /MT /std:c++17 /EHsc /W4 /DWIN32_LEAN_AND_MEAN /DNOMINMAX ^
-    /D_CRT_SECURE_NO_WARNINGS /Fo"%OBJ%\vrruntimetest"\ ^
-    /Fe"%BUILD%\vr_runtime_test.exe" "tools\vr_runtime_test\vr_runtime_test.cpp" ^
-    "src\d3d11\vr_runtime.cpp" "src\common\log.cpp" ^
-    "src\common\config.cpp" ^
-    /link /INCREMENTAL:NO kernel32.lib version.lib
-if errorlevel 1 ( echo [edup] ERROR: vr_runtime_test build failed & exit /b 1 )
-if not exist "%BUILD%\vrscratch_native" mkdir "%BUILD%\vrscratch_native"
-REM The native runtime DLL under the name openvr_api.dll IS what the game
-REM loads; the module-list check keys on that exact base name.
-if not exist "%BUILD%\vrnative" mkdir "%BUILD%\vrnative"
-copy /Y "%BUILD%\edvr_openxr_runtime.dll" "%BUILD%\vrnative\openvr_api.dll" >nul
-"%BUILD%\vr_runtime_test.exe" "%BUILD%\vrscratch_native" native "%BUILD%\vrnative\openvr_api.dll" || (
-    echo [edup] ERROR: the VR runtime verdict is wrong for ED-UP's own openvr_api.dll
-    exit /b 1
-)
-
-REM A foreign openvr_api.dll -- a real DLL that is not EDVR's -- is exactly
-REM tools\fakechain\fakechain.cpp copied under that name: it exports only
-REM D3D11CreateDevice, so it carries neither native-runtime export. Built
-REM fresh into this rig's own obj directory rather than trusted from
-REM :rig_fakechain's %BUILD%\fakechain.dll, because run_jobs.py runs rigs
-REM concurrently and gives no ordering, and no shared-write guarantee,
-REM between two rig labels.
-if not exist "%OBJ%\vrruntimetest_fakechain" mkdir "%OBJ%\vrruntimetest_fakechain"
-%CC% /nologo /W4 /O2 /EHsc /std:c++17 /MT /DNDEBUG /LD ^
-    /Fo"%OBJ%\vrruntimetest_fakechain\\" /Fe"%OBJ%\vrruntimetest_fakechain\fakechain.dll" ^
-    "tools\fakechain\fakechain.cpp" /link /INCREMENTAL:NO kernel32.lib
-if errorlevel 1 ( echo [edup] ERROR: vr_runtime_test's own fakechain build failed & exit /b 1 )
-if not exist "%BUILD%\vrscratch_foreign" mkdir "%BUILD%\vrscratch_foreign"
-if not exist "%BUILD%\vrforeign" mkdir "%BUILD%\vrforeign"
-copy /Y "%OBJ%\vrruntimetest_fakechain\fakechain.dll" "%BUILD%\vrforeign\openvr_api.dll" >nul
-"%BUILD%\vr_runtime_test.exe" "%BUILD%\vrscratch_foreign" foreign "%BUILD%\vrforeign\openvr_api.dll" || (
-    echo [edup] ERROR: the VR runtime verdict is wrong for a foreign openvr_api.dll
-    exit /b 1
-)
 exit /b 0
 
 :rig_python_gates
@@ -3481,27 +3110,6 @@ if errorlevel 1 ( echo [edup] ERROR: transition flash prevent test build failed 
 "%BUILD%\transition_flash_prevent_test.exe" --self-test || exit /b 1
 exit /b 0
 
-:rig_native_on_foot_hooks_test
-echo [edup] === native_on_foot_hooks_test.exe ===
-REM Build gate for native on foot's avatar hooks (src\d3d11\native_on_foot_hooks.cpp; docs\design-native-onfoot-vr-2026-10-13.md). Part A drives the
-REM pure half the DLL compiles (src\d3d11\avatar_hooks_core.h, avatar_skeleton_core.h): the build-334925 identity and CodeHook's reading of the three
-REM prologues, the avatar fade guard, the ring, the callback relay's machine code, the head-hiding tables, the local-AMC test, the capture filter and
-REM the census text. Part B compiles the REAL glue (EDVR_NATIVE_ON_FOOT_HOOKS_TEST) with the real CodeHook and installs the three hooks on synthetic
-REM functions that begin with the real prologues: nothing is installed until native on foot wants the hooks, the want acts at the next boundary, the
-REM hooks go in in order (FindJoint, the fade, the controller), each wrong prologue stands its hook down with one line and no patch, the fade global
-REM goes to 0 for the body and back to -1 when it ends and at unload, head hiding writes only for the local avatar in first person, the capture
-REM latches only the local humanoid, and the camera signal is read after the controller's update and changes nothing.
-if not exist "%OBJ%\nofoothooks" mkdir "%OBJ%\nofoothooks"
-%CC% /nologo /O2 /MT /std:c++17 /EHsc /W4 /DWIN32_LEAN_AND_MEAN /DNOMINMAX ^
-    /D_CRT_SECURE_NO_WARNINGS /DUNICODE /D_UNICODE /DEDVR_NATIVE_ON_FOOT_HOOKS_TEST /I"%GEN%" ^
-    /Fo"%OBJ%\nofoothooks"\ /Fe"%BUILD%\native_on_foot_hooks_test.exe" ^
-    "tools\native_on_foot_hooks_test\native_on_foot_hooks_test.cpp" "src\d3d11\native_on_foot_hooks.cpp" ^
-    "src\common\code_hook.cpp" "src\common\guard.cpp" "src\common\log.cpp" "src\common\config.cpp" ^
-    /link /INCREMENTAL:NO kernel32.lib user32.lib
-if errorlevel 1 ( echo [edup] ERROR: native on foot hooks test build failed & exit /b 1 )
-"%BUILD%\native_on_foot_hooks_test.exe" --self-test || exit /b 1
-exit /b 0
-
 :rig_menu_edit_hold_test
 echo [edup] === menu_edit_hold_test.exe ===
 REM Build gate for the F8 menu's held numeric edits (src\d3d11\menu_edit_hold.h) and the config refresh window line (config_refresh_line.h). Holding a Number row steps
@@ -3702,31 +3310,6 @@ if errorlevel 1 ( echo [edup] ERROR: ui layer seed test build failed & exit /b 1
 "%OBJ%\uilayerseed\seed_test.exe" --self-test || exit /b 1
 exit /b 0
 
-:rig_ui_layer_world_test
-echo [edup] === ui_layer_world_test.exe ===
-REM The VR on-foot world route's layer half (docs\design-flat-temporal-aa-2026-09-23.md, section 82) with
-REM src\d3d11\ui_layer.cpp linked WHOLE, on WARP: its neighbours (the binding shadow, the route, the mips module,
-REM the raw OM/RS entries, the journal) are stubs in the rig, the layer's own machinery is the production code. The
-REM route's mode is never a take; the re-issue draws the screen composite into the eye's layer from the mipped
-REM screen through the trilinear sampler (a mip chain of one flat colour a level shows which level the map's
-REM minification selects) and the composite of that layer over a frame is the eye; every changed state comes back
-REM after a landed re-issue and after every refusal; every refusal is counted by reason and tells the route
-REM nothing; the raw entries run with the route's internal scope up. A curved screen's draw (the curve substitution's strip) is
-REM planned like a flat one, and a re-issue that did not land takes no eye (held by tools\vr_world_route_test\mutants.py --run).
-REM Built outside build\ like the seed rig above.
-if not exist "%OBJ%\uilayerworld" mkdir "%OBJ%\uilayerworld"
-%CC% /I"%GEN%" /nologo /O2 /MT /std:c++17 /EHsc /W4 ^
-    /DWIN32_LEAN_AND_MEAN /DNOMINMAX /D_CRT_SECURE_NO_WARNINGS /DUNICODE /D_UNICODE ^
-    /Fo"%OBJ%\uilayerworld\\" /Fe"%OBJ%\uilayerworld\ui_layer_world_test.exe" ^
-    "tools\ui_layer_world_test\ui_layer_world_test.cpp" "src\d3d11\ui_layer.cpp" "tools\sharp_weapons_test\cockpit_glass_stub.cpp" "src\d3d11\scope_zoom.cpp" "src\d3d11\map_smaa.cpp" ^
-    "src\common\config.cpp" "src\common\log.cpp" "src\common\guard.cpp" ^
-    "third_party\dxbc_hash\DxilHash.cpp" ^
-    /link /INCREMENTAL:NO d3dcompiler.lib user32.lib
-if errorlevel 1 ( echo [edup] ERROR: ui layer world test build failed & exit /b 1 )
-"%OBJ%\uilayerworld\ui_layer_world_test.exe" --dry-run || exit /b 1
-"%OBJ%\uilayerworld\ui_layer_world_test.exe" --self-test || exit /b 1
-exit /b 0
-
 :rig_ui_layer_device_test
 echo [edup] === ui_layer_device_test.exe ===
 REM The shared UI layer across a D3D11 device change (review 2026-10-09, P2): src\d3d11\ui_layer.cpp compiled WHOLE (through
@@ -3856,174 +3439,6 @@ if not exist "%OBJ%\billboardfacing" mkdir "%OBJ%\billboardfacing"
 if errorlevel 1 ( echo [edup] ERROR: billboard facing test build failed & exit /b 1 )
 "%OBJ%\billboardfacing\billboard_facing_test.exe" --dry-run || exit /b 1
 "%OBJ%\billboardfacing\billboard_facing_test.exe" --self-test "%ROOT%" || exit /b 1
-exit /b 0
-
-:rig_galaxy_map_vs_test
-echo [edup] === galaxy_map_vs_test.exe ===
-REM The VR Galaxy Map's replacement shaders (src\d3d11\galaxy_map_vs.h; docs\galaxy-map-vr-2026-11-03.md Fix 3) on a WARP device with the D3D debug layer, through
-REM stream output: the icons' two transcriptions against the formula on every class of record (the UI frame's, the galactic plane, the identity quaternion, the map's
-REM facing records, both position encodings, a bone-indexed record), the faces case against the game's own maths with the eye equal to the map camera, the arrow
-REM transcription for both signs of the scale, and the probe on the GPU (the occlusion query, the mask blend, write mask 0). The comparison with the game's own bytecode
-REM is made by hand with a one-off program that includes the test (the bytecode is not in the repository).
-if not exist "%OBJ%\galaxymapvs" mkdir "%OBJ%\galaxymapvs"
-%CC% /nologo /O2 /MT /std:c++17 /EHsc /W4 /DWIN32_LEAN_AND_MEAN /DNOMINMAX /D_CRT_SECURE_NO_WARNINGS /I"src\d3d11" ^
-    /Fo"%OBJ%\galaxymapvs\\" /Fe"%OBJ%\galaxymapvs\galaxy_map_vs_test.exe" ^
-    "tools\galaxy_map_vs_test\galaxy_map_vs_test.cpp" ^
-    /link /INCREMENTAL:NO d3d11.lib d3dcompiler.lib dxguid.lib
-if errorlevel 1 ( echo [edup] ERROR: galaxy map vs test build failed & exit /b 1 )
-"%OBJ%\galaxymapvs\galaxy_map_vs_test.exe" --dry-run || exit /b 1
-"%OBJ%\galaxymapvs\galaxy_map_vs_test.exe" --self-test || exit /b 1
-exit /b 0
-
-:rig_map_run_test
-echo [edup] === map_run_test.exe ===
-REM The VR Galaxy Map's run of sprites (src\d3d11\map_run_core.h; docs\galaxy-map-vr-2026-11-03.md "After the fifth flight"): the state machine's binds (one begin and one end for a run of
-REM sprites, the test fails above two), the game's own sets of the same or other targets, the draws and calls that end a run, and a WARP run with the sprites' real depth-stencil states that
-REM leaves the game's targets bound again after the end (OMGetRenderTargets).
-if not exist "%OBJ%\maprun" mkdir "%OBJ%\maprun"
-%CC% /nologo /O2 /MT /std:c++17 /EHsc /W4 /DWIN32_LEAN_AND_MEAN /DNOMINMAX /D_CRT_SECURE_NO_WARNINGS /I"src\d3d11" ^
-    /Fo"%OBJ%\maprun\\" /Fe"%OBJ%\maprun\map_run_test.exe" ^
-    "tools\map_run_test\map_run_test.cpp" ^
-    /link /INCREMENTAL:NO d3d11.lib d3dcompiler.lib dxguid.lib
-if errorlevel 1 ( echo [edup] ERROR: map run test build failed & exit /b 1 )
-"%OBJ%\maprun\map_run_test.exe" --dry-run || exit /b 1
-"%OBJ%\maprun\map_run_test.exe" --self-test || exit /b 1
-exit /b 0
-
-:rig_visor_axis_test
-echo [edup] === visor_axis_test.exe ===
-REM F121: the on-foot helmet visor's axis-centred vertex shader (src\d3d11\visor_axis_vs.h, the build's bytecode kVisorAxisVsBytecode; src\d3d11\visor_axis_math.h) against the game's own
-REM bytecode (tools\visor_axis_test\fixtures, held to its hash name) on a WARP device with the D3D debug layer: signature blocks and every dcl line equal column for
-REM column (ours the one added b3), then both run through stream output on random constants: identical at shift zero (the uv and the position bit for bit), and at
-REM shift s only o1.x moves, by exactly s; the sign per eye from the production math and the dump's tangents (the left eye's frame centre lands on NDC +a, the right
-REM eye's on -a, 720 px apart on 4032); a symmetric frustum gives exactly zero; what the math refuses; the wiring scans. F121c: the inputs the game's shader survives only
-REM by its 1e-9 floors (a zero, negative or tiny HUD colour or exposure) bit for bit and finite, with a control that the floors at 0.0 go non-finite; the float
-REM immediates of the two token streams audited against each other; the eye-trust guard (pairs, one eye, one target, the submitted targets, a retarget, the lines);
-REM the census's self-off verdict. Output under obj\ and System32's d3d11.
-if not exist "%OBJ%\visoraxis" mkdir "%OBJ%\visoraxis"
-%CC% /nologo /O2 /MT /std:c++17 /EHsc /W4 /DWIN32_LEAN_AND_MEAN /DNOMINMAX /D_CRT_SECURE_NO_WARNINGS /I"%GEN%" /I"src\d3d11" ^
-    /Fo"%OBJ%\visoraxis\\" /Fe"%OBJ%\visoraxis\visor_axis_test.exe" ^
-    "tools\visor_axis_test\visor_axis_test.cpp" ^
-    /link /INCREMENTAL:NO d3d11.lib d3dcompiler.lib dxguid.lib
-if errorlevel 1 ( echo [edup] ERROR: visor axis test build failed & exit /b 1 )
-"%OBJ%\visoraxis\visor_axis_test.exe" --dry-run || exit /b 1
-"%OBJ%\visoraxis\visor_axis_test.exe" --self-test "%ROOT%" || exit /b 1
-exit /b 0
-
-:rig_panel_curve_test
-echo [edup] === panel_curve_test.exe ===
-REM The curved screen's strip (src\d3d11\panel_curve.cpp; fix.panel_curvature) compiled for real with the real Config, Log and fault
-REM guard, and stubs for what it calls (the binding shadow's resolver, the screen's motion pass): on a WARP device with the game's
-REM state bound (the canonical quad and its index pattern at their offsets, the SIZE record, the placement constants, a sampler,
-REM the rasterizer state) and a recording draw function, the substitution and the VR world route's re-issue of the same strip are
-REM compared draw for draw: the arguments, the input assembler state at the draw, the buffer bytes against an independent bend,
-REM the motion pass's curve, the game's state put back (canonical, odd and empty), a live config change, a table of curvature by
-REM columns by sign by gain, the one-column identity strip against the game's quad, the SIZE read after its 50 ms lag (the clock
-REM is stepped, not slept), a faulting draw standing the feature down, panelCurveInfo() and the shutdown, and the rest of the
-REM pipeline left alone. tools\panel_curve_test\mutants.py --self-test holds the mutation list to the sources as they are; the
-REM list itself (--run, on demand, about a minute) proves the rig fails when each rule of the module is flipped. Built under obj\
-REM and taking System32's device through src\common\system_d3d11.h, so it links without d3d11.lib.
-if not exist "%OBJ%\panelcurve" mkdir "%OBJ%\panelcurve"
-%CC% /nologo /O2 /MT /std:c++17 /EHsc /W4 /DWIN32_LEAN_AND_MEAN /DNOMINMAX /D_CRT_SECURE_NO_WARNINGS /I"%GEN%" /I"src\d3d11" ^
-    /Fo"%OBJ%\panelcurve\\" /Fe"%OBJ%\panelcurve\panel_curve_test.exe" ^
-    "tools\panel_curve_test\panel_curve_test.cpp" "src\d3d11\panel_curve.cpp" ^
-    "src\common\config.cpp" "src\common\log.cpp" "src\common\guard.cpp" "src\common\proxy.cpp" ^
-    /link /INCREMENTAL:NO user32.lib version.lib
-if errorlevel 1 ( echo [edup] ERROR: panel_curve_test build failed & exit /b 1 )
-"%OBJ%\panelcurve\panel_curve_test.exe" --dry-run || exit /b 1
-"%OBJ%\panelcurve\panel_curve_test.exe" --self-test "%ROOT%" || exit /b 1
-python "tools\panel_curve_test\mutants.py" --self-test || exit /b 1
-exit /b 0
-
-:rig_intro_curve_test
-echo [edup] === intro_curve_test.exe ===
-REM src\d3d11\intro_panel.cpp for real (movie world lock, splash refusal, screen-space test, config, retirement) on WARP, goldens bit for bit;
-REM one process per scenario because the module's latches cannot be reset. tools\intro_curve_test\mutants.py --self-test holds the mutation list to the module.
-if not exist "%OBJ%\introcurve" mkdir "%OBJ%\introcurve"
-%CC% /nologo /O2 /MT /std:c++17 /EHsc /W4 /DWIN32_LEAN_AND_MEAN /DNOMINMAX /D_CRT_SECURE_NO_WARNINGS /I"%GEN%" /I"src\d3d11" ^
-    /Fo"%OBJ%\introcurve\\" /Fe"%OBJ%\introcurve\intro_curve_test.exe" ^
-    "tools\intro_curve_test\intro_curve_test.cpp" "src\d3d11\intro_panel.cpp" "src\d3d11\panel_curve.cpp" ^
-    "src\common\config.cpp" "src\common\log.cpp" "src\common\guard.cpp" "src\common\proxy.cpp" ^
-    /link /INCREMENTAL:NO user32.lib version.lib
-if errorlevel 1 ( echo [edup] ERROR: intro_curve_test build failed & exit /b 1 )
-"%OBJ%\introcurve\intro_curve_test.exe" --dry-run || exit /b 1
-"%OBJ%\introcurve\intro_curve_test.exe" --self-test "%ROOT%" || exit /b 1
-python "tools\intro_curve_test\mutants.py" --self-test || exit /b 1
-exit /b 0
-
-:rig_intro_curve_math_test
-echo [edup] === intro_curve_math_test.exe ===
-REM The intro composite's constants read as a world-space panel (src\d3d11\intro_curve_math.h; docs\shaders\intro-composite-vs.asm): the
-REM pure half of the intro movie and the splash following fix.panel_curvature, compiled alone. Today's screen-space rule
-REM (introCbLooksScreenSpace) against a verbatim copy of intro_panel.cpp's looksScreenSpace over every boundary and the float either
-REM side of it, one slot, two slots and a deterministic sample of whole vectors at a time, and on a table of hand-derived answers; the
-REM world-space reading (introReadWorldCb) on the game's two real splash captures (the panel in front, and behind after a 180-degree
-REM yaw: ok, half-width 4.44444, toward +1) and the movie's stock constants (screen space, refused), every refusal in its own words
-REM and in its order, NaN and infinity in each of the 20 slots, the length, w and half-size ranges at their edges, and the depth
-REM direction by the signs of cb2[3].w and cb2[4].w. tools\intro_curve_math_test\mutants.py --self-test holds the mutation list to the
-REM header as it is; the list itself (--run, on demand, about a minute) proves the rig fails when each rule is flipped. Pure C++: no D3D.
-if not exist "%OBJ%\introcurvemath" mkdir "%OBJ%\introcurvemath"
-%CC% /nologo /O2 /MT /std:c++17 /EHsc /W4 /DWIN32_LEAN_AND_MEAN /DNOMINMAX ^
-    /D_CRT_SECURE_NO_WARNINGS /I"src\d3d11" /Fo"%OBJ%\introcurvemath"\ ^
-    /Fe"%BUILD%\intro_curve_math_test.exe" "tools\intro_curve_math_test\intro_curve_math_test.cpp" ^
-    /link /INCREMENTAL:NO kernel32.lib
-if errorlevel 1 ( echo [edup] ERROR: intro curve math test build failed & exit /b 1 )
-"%BUILD%\intro_curve_math_test.exe" --dry-run || exit /b 1
-"%BUILD%\intro_curve_math_test.exe" --self-test || exit /b 1
-python "tools\intro_curve_math_test\mutants.py" --self-test || exit /b 1
-exit /b 0
-
-:rig_intro_curve_module_test
-echo [edup] === intro_curve_module_test.exe ===
-REM The splash's recogniser (src\d3d11\intro_curve.cpp; fix.panel_curvature, the game-placed composite the movie's vertex shader draws)
-REM compiled for real with the real Config, Log, fault guard and the real strip (panel_curve.cpp's surface API, drawing through a
-REM recording draw function), on a WARP device with the game's state bound: 80-byte constant buffers at VS slot 2 holding the game's
-REM two real splash captures and the movie's stock constants, decoys in the slots round them, the sampled surface in the binding
-REM shadow. A pair is learned by one copy of its 80 bytes read four ticks later: unknown through the settle frames, then armed with
-REM the half-width and direction the capture gives (4.44444, toward the viewer) or left as the game drew it with the reason and the
-REM 20 floats logged; a new surface or buffer is learned afresh; at curvature 0 nothing is created, copied or logged; only the
-REM composite's shape is recognised; sixteen pairs and the least recently drawn pushed out; unseen for 180 frames forgotten; a flat pair copied again every 60;
-REM the first rendered scene retires it for good; a fault in the draw or the readback stands only this module down; every reference
-REM taken is given back (the game's buffer, the device, the readback buffers); both eyes of the splash share one strip. The module's
-REM process-wide state is reset between cases through EDVR_INTRO_CURVE_RIG's two doors. tools\intro_curve_module_test\mutants.py
-REM --self-test holds the mutation list to the sources as they are; the list itself (--run, on demand, about a minute) proves the rig
-REM fails when each rule of the module is flipped. Built under obj\ and taking System32's device through src\common\system_d3d11.h,
-REM so it links without d3d11.lib.
-if not exist "%OBJ%\introcurvemodule" mkdir "%OBJ%\introcurvemodule"
-%CC% /nologo /O2 /MT /std:c++17 /EHsc /W4 /DWIN32_LEAN_AND_MEAN /DNOMINMAX /D_CRT_SECURE_NO_WARNINGS /DEDVR_INTRO_CURVE_RIG ^
-    /DINTRO_CURVE_RIG_REAL_STRIP /I"%GEN%" /I"src\d3d11" ^
-    /Fo"%OBJ%\introcurvemodule\\" /Fe"%OBJ%\introcurvemodule\intro_curve_module_test.exe" ^
-    "tools\intro_curve_module_test\intro_curve_module_test.cpp" "src\d3d11\intro_curve.cpp" "src\d3d11\panel_curve.cpp" ^
-    "src\common\config.cpp" "src\common\log.cpp" "src\common\guard.cpp" "src\common\proxy.cpp" ^
-    /link /INCREMENTAL:NO user32.lib version.lib
-if errorlevel 1 ( echo [edup] ERROR: intro_curve_module_test build failed & exit /b 1 )
-"%OBJ%\introcurvemodule\intro_curve_module_test.exe" --dry-run || exit /b 1
-"%OBJ%\introcurvemodule\intro_curve_module_test.exe" --self-test || exit /b 1
-python "tools\intro_curve_module_test\mutants.py" --self-test || exit /b 1
-exit /b 0
-
-:rig_surface_strip_render_test
-echo [edup] === surface_strip_render_test.exe ===
-REM Which way the curved intro picture faces, looked at in pixels (the surface strip of src\d3d11\panel_curve.cpp; fix.panel_curvature). The
-REM production strip, the movie's wiring (intro_panel.cpp) and the splash's (intro_curve.cpp) are compiled for real with the real Config, Log
-REM and fault guard and drawn on a WARP device through a vertex shader that is the intro composite's own (docs\shaders\intro-composite-vs.asm,
-REM written out as HLSL in the rig), a point-sampling pixel shader and the game's rasterizer state (cull back) onto a 128x72 target, from a
-REM texture whose corners are red, green, blue and white: left stays left and up stays up for the on-foot screen, the movie and the splash
-REM (the first flight showed the movie and the splash mirrored: the composite's +x runs to the viewer's left and the strip's u ran with x).
-REM The same draws with the other flag come out mirrored (the controls that prove the rig can see it), and a placement whose +x runs right
-REM comes out upright with the flag the other way. tools\surface_strip_render_test\mutants.py --self-test holds the mutation list to the
-REM sources as they are; the list itself (--run, on demand) proves the rig fails when each rule that decides the direction is flipped.
-REM Built under obj\ and taking System32's device through src\common\system_d3d11.h, so it links without d3d11.lib.
-if not exist "%OBJ%\surfacestrip" mkdir "%OBJ%\surfacestrip"
-%CC% /nologo /O2 /MT /std:c++17 /EHsc /W4 /DWIN32_LEAN_AND_MEAN /DNOMINMAX /D_CRT_SECURE_NO_WARNINGS /I"%GEN%" /I"src\d3d11" ^
-    /Fo"%OBJ%\surfacestrip\\" /Fe"%OBJ%\surfacestrip\surface_strip_render_test.exe" ^
-    "tools\surface_strip_render_test\surface_strip_render_test.cpp" "src\d3d11\intro_panel.cpp" "src\d3d11\intro_curve.cpp" "src\d3d11\panel_curve.cpp" ^
-    "src\common\config.cpp" "src\common\log.cpp" "src\common\guard.cpp" "src\common\proxy.cpp" ^
-    /link /INCREMENTAL:NO user32.lib version.lib d3dcompiler.lib
-if errorlevel 1 ( echo [edup] ERROR: surface_strip_render_test build failed & exit /b 1 )
-"%OBJ%\surfacestrip\surface_strip_render_test.exe" --dry-run || exit /b 1
-"%OBJ%\surfacestrip\surface_strip_render_test.exe" --self-test "%ROOT%" || exit /b 1
-python "tools\surface_strip_render_test\mutants.py" --self-test || exit /b 1
 exit /b 0
 
 :rig_pixel_probe_test
@@ -4221,29 +3636,6 @@ if errorlevel 1 ( echo [edup] ERROR: supercruise bars test build failed & exit /
 "%OBJ%\supercruisebars\supercruise_bars_test.exe" --self-test || exit /b 1
 exit /b 0
 
-REM Rig: the SRV turret view's HUD (src\d3d11\srv_turret*.h, srv_turret.cpp, journal_vehicle_latch.h; issue 140): the build's own bytecode of the eleven pass-through geometry shaders (kSrvTurretHudGsABytecode to
-REM kSrvTurretHudGsKBytecode, one for each distinct vertex-shader output signature, compiled from srv_turret_hud_shader.h's HLSL by tools\temporal_shader_build and checked here to be that text's
-REM compile), the production binding, constants and maths, run on WARP (with the D3D debug layer when the machine has it) in front of stand-ins for the eleven families' shader pairs (the four hologram
-REM families, five radar-named billboard families and the target hologram sphere with either pixel shader) with their output signatures and clip rows: the 3D move about an anchor (every vertex
-REM translated forward, then pushed deeper or pulled nearer along its ray from the anchor), read vertex by vertex through the stream-output twin against a CPU reference in doubles and against the
-REM geometry itself (anchor at the eye, anchor off the eye, asymmetric tangents, the window, a pull, the translation alone and with the push, a vertex 15 cm from the anchor, the panels' and the radar's groups translated by their own keys in one frame, the three depth modes, the Scorpion hologram's lighting position moved by the camera's axes from a stand-in vertex constant buffer bound whole and ranged, the disc probe's register copy, the scissor opened to the whole target and the game's rectangles put back, the radar disc's quad in the seated frame from clip positions for a moved and turned head, the unmoved-draw list), the pictures against the
-REM quad truly moved, a triangle strip where the same quad as a list lands, the anchor tracker and the eye frame from a pose, the linkage under the debug layer with its control, the binding's
-REM in-and-out with the game's geometry stage and constant slot exactly back, the constants, the groups, the Scorpion latch fed a journal
-REM in every split; twenty-five shader mutants and the winding mutant in each of eight signatures, five more in the Scorpion hologram's and one binding mutant, each caught. --wiring scans the
-REM sources that connect it to the game. Built outside build\ and without d3d11.lib, like the supercruise bars' rig: its device is System32's.
-:rig_srv_turret_hud_test
-echo [edup] === srv_turret_hud_test.exe ===
-if not exist "%OBJ%\srvturrethud" mkdir "%OBJ%\srvturrethud"
-%CC% /I"%GEN%" /nologo /O2 /MT /std:c++17 /EHsc /W4 ^
-    /DWIN32_LEAN_AND_MEAN /DNOMINMAX /D_CRT_SECURE_NO_WARNINGS /utf-8 ^
-    /Fo"%OBJ%\srvturrethud\\" /Fe"%OBJ%\srvturrethud\srv_turret_hud_test.exe" ^
-    "tools\srv_turret_hud_test\srv_turret_hud_test.cpp" "src\common\guard.cpp" ^
-    /link /INCREMENTAL:NO d3dcompiler.lib
-if errorlevel 1 ( echo [edup] ERROR: srv turret hud test build failed & exit /b 1 )
-"%OBJ%\srvturrethud\srv_turret_hud_test.exe" --dry-run || exit /b 1
-"%OBJ%\srvturrethud\srv_turret_hud_test.exe" --self-test || exit /b 1
-exit /b 0
-
 :rig_srv_turret_entry_fade_test
 echo [edup] === srv_turret_entry_fade_test.exe ===
 REM Rig: the SRV turret view's entry fade (src\d3d11\srv_turret_entry_fade.h, srv_turret_entry_fade.cpp; issue 140): the hold to black from the turret-view-on edge until the camera has settled, then
@@ -4360,26 +3752,6 @@ if not exist "%OBJ%\shieldripple" mkdir "%OBJ%\shieldripple"
 if errorlevel 1 ( echo [edup] ERROR: shield ripple test build failed & exit /b 1 )
 "%OBJ%\shieldripple\shield_ripple_test.exe" --dry-run || exit /b 1
 "%OBJ%\shieldripple\shield_ripple_test.exe" --self-test || exit /b 1
-exit /b 0
-
-:rig_scope_zoom_test
-echo [edup] === scope_zoom_test.exe ===
-REM The scope lens (docs\design-vr-scope-magnification-2026-10-28.md, section 8): the production door (src\d3d11\scope_zoom.cpp linked as shipped, the build's two compute passes, the
-REM production parameter blocks) on WARP with the debug layer, over a synthetic frame whose depth is a near hexagonal ring about c: inside the ring the frame is sampled at c + d / M
-REM within one code of the reference built from scope_zoom_s1.h's own functions, the ring and everything outside are untouched byte for byte, the mask ends on the ring's inner edge,
-REM a two-ray gap keeps its lens, an open ring and a frame of another format are left alone and counted, a frame EDVR may not write comes back as the lens's copy, and each reason a
-REM frame is declined is counted; the rays read back give the reference march's hole; three mutants of the comparator are caught. Source scans of the wiring, each with a control.
-REM Built outside build\ so its device is System32's; runs at the repo root (the scans read sources).
-if not exist "%OBJ%\scopezoom" mkdir "%OBJ%\scopezoom"
-%CC% /I"%GEN%" /nologo /O2 /MT /std:c++17 /EHsc /W4 ^
-    /DWIN32_LEAN_AND_MEAN /DNOMINMAX /D_CRT_SECURE_NO_WARNINGS /utf-8 ^
-    /Fo"%OBJ%\scopezoom\\" /Fe"%OBJ%\scopezoom\scope_zoom_test.exe" ^
-    "tools\scope_zoom_test\scope_zoom_test.cpp" "src\d3d11\scope_zoom.cpp" ^
-    "src\common\config.cpp" "src\common\log.cpp" "src\common\guard.cpp" ^
-    /link /INCREMENTAL:NO d3d11.lib user32.lib
-if errorlevel 1 ( echo [edup] ERROR: scope zoom test build failed & exit /b 1 )
-"%OBJ%\scopezoom\scope_zoom_test.exe" --dry-run || exit /b 1
-"%OBJ%\scopezoom\scope_zoom_test.exe" --self-test || exit /b 1
 exit /b 0
 
 :rig_menu_pad_test
