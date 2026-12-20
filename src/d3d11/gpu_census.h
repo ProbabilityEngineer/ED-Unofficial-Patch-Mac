@@ -28,7 +28,7 @@ namespace edvr {
 // subtracts that pair's own mean cost from the real one's, floored at zero.
 // How many fixes wrap Elite's draws and are named in the census (AlteredFix below: one for each
 // verdict that can reach the altered-draw site, and a last one for "unnamed").
-constexpr int kAlteredFixCount = 13;
+constexpr int kAlteredFixCount = 4;
 
 enum class GpuCensusSection : uint8_t {
     // Door: once or twice a frame, at Submit. K = 2 (both eyes) while active.
@@ -138,19 +138,10 @@ inline AlteredDrawClass classifyAlteredDraw(bool owner, bool verdictNone, bool p
 // these in one switch that must name every verdict (a new one is a compile error there), so a
 // wrapped draw is never attributed to the wrong fix by an enum that grew.
 enum class AlteredFix : uint8_t {
-    Panel = 0,     // the panel-distance override (kPanel)
-    Remlok,        // the RemLok overlay, outer mode (kRemlok)
-    Holo,          // the loading hologram's pattern (kHolo)
-    TargetSharp,   // the target indicator's reconstruction (kTargetSharp)
-    NightVision,   // night vision (kNightVision)
-    IntroPanel,    // the intro movie's panel (kIntroPanel)
-    GlareClamp,    // the sun glare train, its instance count clamped (kGlareClamp)
-    GlareSteady,   // the sun glare train, world-locked (kGlareSteady)
-    Particle,      // the particle billboards (kParticle)
-    FssPanel,      // the FSS panel composite (kFssPanel)
-    Scrim,         // the loader dialog's dimming wash (kScrim)
-    Backdrop,      // the menu backdrop blit (kBackdrop)
-    Unnamed,       // a verdict nobody gave a name (none reaches the altered-draw site today): visible, never silent
+    GlareClamp = 0, // the sun glare train, its instance count clamped (kGlareClamp)
+    GlareSteady,    // the sun glare train, world-locked (kGlareSteady)
+    Particle,       // the particle billboards (kParticle)
+    Unnamed,        // a verdict nobody gave a name (none reaches the altered-draw site today): visible, never silent
     Count
 };
 static_assert(static_cast<int>(AlteredFix::Count) == kAlteredFixCount, "one census section for each named fix");

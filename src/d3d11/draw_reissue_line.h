@@ -11,30 +11,21 @@ namespace edvr {
 
 // One name per caller of the helper. The log prints the name beside its ms and calls, so a name is a word a person can search the source for.
 enum class ReissueCaller : uint8_t {
-    ScreenMotion,    // screenMotionDraw: the 2D screen composite's motion vectors
-    ScreenMotionUi,  // screenMotionUiDraw: the interface's motion vectors
-    WeaponMotion,    // weaponMotionDraw
-    PanelCurve,      // the curved panel strip (panelCurveSubstitute, panelCurveReissue, panelCurveSurfaceDraw)
-    LoaderPanel,     // loaderPanelSubstitute: never prints (it ignores the draw it is handed; a decline goes through the observed draw), kept as the pointer it is handed
     QuadSplit,       // forwardQuadSkip's surviving ranges
     FlatUi,          // the flat profile's uiReissue (the layer's second issues and the tonemap in flat); outside the draw hook CPU figure (the flat branch is not clocked)
     UiDepth,         // ui_depth's interface, hologram, planet and world-screen depth passes
-    StarGlow,        // visual.star_glow's second issue of a star pass
     BlendProbe,      // the blend probe's replay
     CrispHud,        // fix.ui_quality's crisp-HUD tonemap re-issue
     Tonemap,         // ...and the weapons fire's extra steps through the same tonemap draw
-    WorldScreen,     // the VR world route's 2D screen re-issue
     UiLayerSecond,   // uiLayerSecondIssues: the multiply and the write-back
-    SplashDim,       // the splash screen's dim
-    FssReveal,       // the FSS reveal fix's replay of the first downsample (fss_reveal_replay.h)
     DustGain,        // extra normal-space dust copies for the live gain/offset-copy settings
     Count
 };
 constexpr size_t kReissueCallers = static_cast<size_t>(ReissueCaller::Count);
 
 inline const char* reissueCallerName(size_t c) {
-    static const char* const names[kReissueCallers] = {"screen_motion", "screen_motion_ui", "weapon_motion", "panel_curve", "loader_panel", "quad_split", "flat_ui",
-                                                       "ui_depth", "star_glow", "blend_probe", "crisp_hud", "tonemap", "world_screen", "ui_layer_second", "splash_dim", "fss_reveal", "dust_gain"};
+    static const char* const names[kReissueCallers] = {
+        "quad_split", "flat_ui", "ui_depth", "blend_probe", "crisp_hud", "tonemap", "ui_layer_second", "dust_gain"};
     return c < kReissueCallers ? names[c] : "unknown";
 }
 

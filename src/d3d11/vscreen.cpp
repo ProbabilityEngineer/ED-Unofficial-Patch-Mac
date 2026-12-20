@@ -1575,54 +1575,23 @@ void noteForeignDraw(ID3D11DeviceContext* self) {
 // three thread_local booleans until build 6 (#184), which an early return left set for a later draw.
 
 enum class DrawVerdict {
-    kNone, kPanel, kSkip, kRemlok, kHolo,
-    // The target direction indicator, reconstructed rather than smeared
-    // (target_sharp.h): forwarded through a replacement pixel shader.
-    kTargetSharp,
-    kNightVision,
-    // The intro movie's panel drawn with our constants at VS b2
-    // (intro_panel.h): forwarded normally, restored after.
-    kIntroPanel,
+    kNone, kSkip,
     kGlareClamp, kGlareSteady, kParticle,
-    // The FSS panel composite pair (fss_panel.h): forwarded through the
-    // replacement vertex shaders, wrapped in fssPanelBegin/End.
-    kFssPanel,
     // A batched draw re-issued without some of its quads (advanced.
     // census_skip_quad). Swallows the game's draw and makes up to two of its
     // own, so it must not be combined with anything that also draws.
-    kQuadSkip,
-    // The loader dialog's backing, re-issued at the dialog's own measured
-    // size (loader_panel.h). Swallows the game's draw once a measurement has
-    // produced geometry, and forwards it untouched until then.
-    kLoaderPanel,
-    // The loader dialog's dimming wash (scrim_fix.h), held uniform for
-    // the one draw that composites the interface.
-    kScrim,
-    // The menu backdrop blit (backdrop_fix.h): the still it samples is
-    // substituted for a debanded copy of itself, wrapped in
-    // backdropBegin/End.
-    kBackdrop
+    kQuadSkip
 };
 
 // The verdict's name for the blend probe's rows (blend_probe.h); one word, no spaces.
 const char* drawVerdictName(DrawVerdict v) {
     switch (v) {
         case DrawVerdict::kNone: return "none";
-        case DrawVerdict::kPanel: return "panel";
         case DrawVerdict::kSkip: return "skip";
-        case DrawVerdict::kRemlok: return "remlok";
-        case DrawVerdict::kHolo: return "holo-pattern";
-        case DrawVerdict::kTargetSharp: return "target-sharp";
-        case DrawVerdict::kNightVision: return "night-vision";
-        case DrawVerdict::kIntroPanel: return "intro-panel";
         case DrawVerdict::kGlareClamp: return "glare-clamp";
         case DrawVerdict::kGlareSteady: return "glare-steady";
         case DrawVerdict::kParticle: return "particle";
-        case DrawVerdict::kFssPanel: return "fss-panel";
         case DrawVerdict::kQuadSkip: return "quad-skip";
-        case DrawVerdict::kLoaderPanel: return "loader-panel";
-        case DrawVerdict::kScrim: return "scrim";
-        case DrawVerdict::kBackdrop: return "backdrop";
     }
     return "?";
 }
@@ -3555,33 +3524,19 @@ __declspec(noinline) void forwardVerdictEnd(ID3D11DeviceContext* self, DrawVerdi
 #pragma warning(error : 4062)
 constexpr AlteredFix alteredFixOf(DrawVerdict v) noexcept {
     switch (v) {
-    case DrawVerdict::kPanel:        return AlteredFix::Panel;
-    case DrawVerdict::kRemlok:       return AlteredFix::Remlok;
-    case DrawVerdict::kHolo:         return AlteredFix::Holo;
-    case DrawVerdict::kTargetSharp:  return AlteredFix::TargetSharp;
-    case DrawVerdict::kNightVision:  return AlteredFix::NightVision;
-    case DrawVerdict::kIntroPanel:   return AlteredFix::IntroPanel;
     case DrawVerdict::kGlareClamp:   return AlteredFix::GlareClamp;
     case DrawVerdict::kGlareSteady:  return AlteredFix::GlareSteady;
     case DrawVerdict::kParticle:     return AlteredFix::Particle;
-    case DrawVerdict::kFssPanel:     return AlteredFix::FssPanel;
-    case DrawVerdict::kScrim:        return AlteredFix::Scrim;
-    case DrawVerdict::kBackdrop:     return AlteredFix::Backdrop;
     case DrawVerdict::kNone:
     case DrawVerdict::kSkip:
-    case DrawVerdict::kQuadSkip:
-    case DrawVerdict::kLoaderPanel:  return AlteredFix::Unnamed;
+    case DrawVerdict::kQuadSkip:     return AlteredFix::Unnamed;
     }
     return AlteredFix::Unnamed;
 }
 #pragma warning(pop)
-static_assert(alteredFixOf(DrawVerdict::kPanel) == AlteredFix::Panel && alteredFixOf(DrawVerdict::kRemlok) == AlteredFix::Remlok &&
-                  alteredFixOf(DrawVerdict::kHolo) == AlteredFix::Holo && alteredFixOf(DrawVerdict::kTargetSharp) == AlteredFix::TargetSharp &&
-                  alteredFixOf(DrawVerdict::kNightVision) == AlteredFix::NightVision &&
-                  alteredFixOf(DrawVerdict::kIntroPanel) == AlteredFix::IntroPanel && alteredFixOf(DrawVerdict::kGlareClamp) == AlteredFix::GlareClamp &&
-                  alteredFixOf(DrawVerdict::kGlareSteady) == AlteredFix::GlareSteady && alteredFixOf(DrawVerdict::kParticle) == AlteredFix::Particle &&
-                  alteredFixOf(DrawVerdict::kFssPanel) == AlteredFix::FssPanel &&
-                  alteredFixOf(DrawVerdict::kScrim) == AlteredFix::Scrim && alteredFixOf(DrawVerdict::kBackdrop) == AlteredFix::Backdrop,
+static_assert(alteredFixOf(DrawVerdict::kGlareClamp) == AlteredFix::GlareClamp &&
+                  alteredFixOf(DrawVerdict::kGlareSteady) == AlteredFix::GlareSteady &&
+                  alteredFixOf(DrawVerdict::kParticle) == AlteredFix::Particle,
               "each verdict that can reach the altered-draw site names its own census row");
 
 // forwardWithVerdict's re-issue of the game's own draw, straight to the
@@ -3733,18 +3688,7 @@ __declspec(noinline) UiLayerFamily uiLayerFamilyOf(State* s, char kind, UINT cou
 // re-issues it (the splash dim after the intro's and the backdrop's), or is
 // the scanner's or a probe's, and the layer leaves those alone.
 bool uiLayerVerdictForwards(DrawVerdict v) {
-    switch (v) {
-        case DrawVerdict::kNone:
-        case DrawVerdict::kPanel:
-        case DrawVerdict::kRemlok:
-        case DrawVerdict::kHolo:
-        case DrawVerdict::kScrim:
-        case DrawVerdict::kLoaderPanel:
-        case DrawVerdict::kTargetSharp:
-            return true;
-        default:
-            return false;
-    }
+    return v == DrawVerdict::kNone;
 }
 
 // A layered draw's second issues (ui_layer.h), each the game's draw exactly
