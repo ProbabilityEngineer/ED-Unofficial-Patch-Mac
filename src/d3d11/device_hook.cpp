@@ -279,12 +279,10 @@ struct State {
     // The eye dump key: both eyes as the headset receives them, to
     // edvr_logs\eyes as BMP (temporalPassArmEyeDump). Unbound by default.
     Hotkey eyesKey;
-    // The on-foot flight recorder's mark (F213, hotkey.on_foot_mark): a line in the recording and in the log at the moment of a press. Bound by default (F9).
-    Hotkey onFootMarkKey;
-    // What each of those three was last bound from (the ini text), so a reload
+    // What each of those was last bound from (the ini text), so a reload
     // that changes one re-resolves it and one that does not says nothing: the
     // settings menu's Hotkeys page writes them while the game runs.
-    std::string dumpKeyText, censusKeyText, eyesKeyText, gpuPassKeyText, blendProbeKeyText, onFootMarkKeyText;
+    std::string dumpKeyText, censusKeyText, eyesKeyText, gpuPassKeyText, blendProbeKeyText;
     bool        diagnosticKeysBound = false;
     // The player's own FSS enter/quit keys, adopted from their Elite
     // bindings; they give the FSS mode latch its frame-exact edges.
@@ -1387,7 +1385,6 @@ void tickHotkeys() {
     if (g_state->blendProbeKey.pressed()) blendProbeRequest("blend_probe");   // TEMPORARY (blend_probe.h)
     // The eye dump key: the next treated frame's two eyes to disk.
     if (g_state->eyesKey.pressed()) temporalPassArmEyeDump();
-    (void)g_state->onFootMarkKey.pressed();   // F213's mark key: still read (its key awaits removal), but the on-foot recorder is gone
     if (g_state->missedCensusNotes < kMissedDumpNotes &&
         g_state->censusKey.takeMissedWhileUnfocused()) {
         ++g_state->missedCensusNotes;
@@ -2134,12 +2131,6 @@ void configureDiagnosticHotkeys() {
          "hotkey: dump_eyes is set but bound nothing, so the eye dump cannot be armed this session "
          "(the settings menu's row still can).",
          " Both eyes go to edup_logs\\eyes as BMP on each press, one hitch each."},
-        // F213: the on-foot flight recorder's mark. Bound by default (F9 is in none of Elite's stock control schemes); a press only counts, writes one mark record when the
-        // recorder is running and says so in the log either way. It does not touch the eye dump, which stalls a frame.
-        {&s.onFootMarkKey, &s.onFootMarkKeyText, std::string(),
-         "on_foot_mark", "on-foot mark",
-         "hotkey: on_foot_mark is set but bound nothing, so a press cannot mark the on-foot recording this session.",
-         " A press writes a mark into the on-foot recording (log.on_foot_detail) and a line to the log."},
     };
     for (Item& it : items) {
         if (!first && *it.applied == it.value) continue;

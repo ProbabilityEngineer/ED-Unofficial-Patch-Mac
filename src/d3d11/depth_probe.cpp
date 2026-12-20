@@ -127,7 +127,7 @@ uint32_t g_eyeRtvDrawsThisFrame = 0, g_eyeRtvDrawsLastFrame = 0;
 uint32_t g_boundaryNext = 0;        // round-robin over the targets
 uint64_t g_censusLastMs = 0;
 uint64_t g_censusLastSig = 0;
-bool     g_verboseLog = false;      // #199: true when advanced.eye_depth_capture or log.on_foot_detail is on
+bool     g_verboseLog = false;      // #199: true when advanced.eye_depth_capture is on
 uint32_t g_sessionSampleLogs = 0;   // #199: steady-state sample print cap across eviction churn
 struct AnnouncedSig {
     uint64_t sig = 0;
