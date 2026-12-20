@@ -24,12 +24,10 @@
 #include <cstring>
 
 #include "../common/config.h"
-#include "../common/frame_flag.h"  // the eye-texture size, from the openvr half
 #include "../common/guard.h"
 #include "../common/log.h"
 #include "../common/proxy.h"  // breadcrumbHeartbeat, the steady-state trail
 #include "../common/timing.h"
-#include "../common/vr_supersample_notice.h"   // Elite's Supersampling below 1, read from the measured render size
 #include "../common/vtable_hook.h"
 #include "billboard_fix.h"
 #include "binding_shadow.h"
@@ -60,12 +58,10 @@
 #include "frame_ticks.h"       // frameTick: the boundary's ticks, timed by name
 #include "boundary_tick.h"     // one fault budget per boundary tick
 #include "temporal_pass.h"     // and the temporal pass: warm-up, the camera capture, totals
-#include "glitch_frame.h"
 #include "scheduler_stack_probe.h"  // schedulerStackProbeShutdown
 #include "ui_depth.h"
 #include "draw_call_flags.h"     // build 6, item 3: a draw's own flags
 #include "ui_layer.h"
-#include "scope_zoom.h"          // scopeZoomMarkArmed: the scope's gunsight mark family is named only while the lens is armed
 #include "ui_layer_math.h"
 #include "vs_may_want.h"
 #include "internal_call_scope.h"
@@ -82,8 +78,6 @@
 #include "flat_temporal.h"   // bounded, flat-profile-only scene discovery
 #include "cross_profile_cost.h"   // the flat PS constant-buffer observer's cost while VR is active (log only)
 #include "../common/runtime_profile.h"
-#include "intro_panel.h"
-#include "intro_curve.h"     // the splash's recogniser: which composite draws are the game's own world-space panel
 #include "intro_skip.h"
 #include "intro_upscale.h"
 #include "journal_watch.h"  // gameplay started, for the low-peak notice
@@ -92,6 +86,7 @@
 #include "particle_fix.h"
 #include "unmap_read_probe.h"   // what the Unmap tee reads from the mapped pointer, counted and timed (log only)
 #include "sunglare_fix.h"
+#include "transition_flash_eye_base_core.h"  // tfeb::kSceneCBBytes
 #include <intrin.h>
 
 namespace edvr {
@@ -1744,7 +1739,6 @@ __declspec(noinline) bool ensureOurCompositeCb(ID3D11DeviceContext* self, State*
 // Narrow that probe's on-condition and both belong here.
 uint32_t drawGateHolders(State* s) {
     uint32_t m = 0;
-    if (s->distanceEnabled) m |= gateHolderBit(GateHolder::Distance);
     if (s->censusSkipCount != 0 || s->censusSkipRangeCount != 0 || s->censusSkipOffCount != 0) m |= gateHolderBit(GateHolder::CensusSkip);
     if (s->quadSkipArmed) m |= gateHolderBit(GateHolder::QuadSkip);
     if (s->censusAutoW != 0) m |= gateHolderBit(GateHolder::CensusAuto);
@@ -1753,15 +1747,11 @@ uint32_t drawGateHolders(State* s) {
     if (drawCensusArmed()) m |= gateHolderBit(GateHolder::DrawCensus);
     if (blendProbeWantsDraws()) m |= gateHolderBit(GateHolder::BlendProbe);   // TEMPORARY, the blend probe (blend_probe.h): it reads each eye draw's verdict and routing, so the ladder must run
     if (objectProbeWantsDraws()) m |= gateHolderBit(GateHolder::ObjectProbe);
-    if (panelCurveWants()) m |= gateHolderBit(GateHolder::PanelCurve);
     if (particleWantsDraws()) m |= gateHolderBit(GateHolder::Particle);
     if (quadProbeWants()) m |= gateHolderBit(GateHolder::QuadProbe);
-    if (introPanelWants()) m |= gateHolderBit(GateHolder::IntroPanel);
     if (spaceDustHidden()) m |= gateHolderBit(GateHolder::SpaceDustHidden);
     if (witchspaceStarsHidden()) m |= gateHolderBit(GateHolder::WitchspaceStarsHidden);
     if (depthProbeWanted()) m |= gateHolderBit(GateHolder::DepthProbe);
-    if (introCurveWants()) m |= gateHolderBit(GateHolder::IntroCurve);          // the splash's surface strip (intro_curve.h): it acts in the eye branch, below this gate -- and panelCurveWants()
-                                                                                // above is the ON-FOOT strip's flag, which stands down on its own while this one does not
     return m;
 }
 
@@ -1968,7 +1958,6 @@ DrawVerdict beginPanelOverride(ID3D11DeviceContext* self, char kind, UINT count,
                 chromeMatched = true;
                 if (s->fssChromeFrame != s->frameNo) {
                     s->fssChromeFrame = s->frameNo;
-                    bumpFssChromeStamp();
                 }
                 // The chrome surface, handed to ui_depth with the view
                 // and resource still held (ui_depth.h says what for),
@@ -2182,30 +2171,6 @@ DrawVerdict beginPanelOverride(ID3D11DeviceContext* self, char kind, UINT count,
         // new. Before the returns below, because a surface is a surface
         // whatever else this draw turns out to be.
         if (uiDepthWantsDraws()) uiDepthNoteOffscreenDraw(self);
-        // (fix.ui_quality's surfaces keep their clock at the frame boundary,
-        // uiLayerFrameBoundary -> uiSurfacesFrameBoundary, not per draw.)
-        // The intro movie's YUV-to-RGB fill: a four-vertex draw with all
-        // three planes bound, into the surface the composite reads. It is
-        // what tells this frame apart from the splash's, which uses the
-        // very same composite a few seconds later (intro_panel.h). The
-        // slot-1 and slot-2 tests are shadow reads, so the cost while the
-        // fix is off is nothing at all.
-        //
-        // The draw's shape is asked FIRST: introPanelWants is a cross-TU call
-        // (intro_panel.cpp, /O2 without /GL) that was made for every draw here
-        // and at the composite below. All the terms are pure reads, so only
-        // the order changed.
-        if (kind == 'N' && count == 4 && introPanelWants() &&
-            bindingGet(BindSlot::PsSrv1) && bindingGet(BindSlot::PsSrv2)) {
-            ResourceInfo info;
-            if (bindingResolve(bindingGet(BindSlot::Rtv0), &info) &&
-                info.isTexture2D) {
-                introPanelNoteFill(info.a, info.b);
-                // And the skip's witness: with visual.intro_video = skip this
-                // fill is the movie playing despite the refusal.
-                introSkipNoteMovieDrew();
-            }
-        }
         // The auto arm's trigger: a draw into the watched size after a quiet
         // spell means a build just started, and the frames worth recording
         // are the ones about to happen. Cached per binding generation (the
@@ -2316,42 +2281,6 @@ DrawVerdict beginPanelOverride(ID3D11DeviceContext* self, char kind, UINT count,
         }
     }
 
-    // The intro movie's panel (intro_panel.h). First thing in the eye
-    // branch, because it must see the composite before any other fix
-    // claims that draw -- and because a draw it matches is forwarded
-    // normally, so nothing below it is denied its turn on a frame this
-    // does not match. Recognised by shape and by sampling the surface
-    // the movie was converted into THIS frame; the constants are then
-    // checked for a screen-space placement before anything is bound, so
-    // the splash and the menu refuse it by their own numbers.
-    // Shape first, then the cross-TU introPanelWants (pure reads, see the
-    // fill test above): the call was made for every eye draw.
-    if (kind == 'X' && count == 6 && introPanelWants()) {
-        ResourceInfo srv;
-        if (bindingResolve(bindingGet(BindSlot::PsSrv0), &srv) &&
-            srv.isTexture2D &&
-            introPanelOnComposite(self, kind, count, instances, srv.a,
-                                  srv.b)) {
-            return DrawVerdict::kIntroPanel;
-        }
-    }
-
-    // The splash's composite, and the main menu's loops: the same six-index draw through the movie's vertex shader with the GAME's own world-space
-    // placement (intro_curve.h). Recognised by shape, the VS and a one-shot copy of the game's constants, and drawn as the bent surface strip in
-    // forwardWithVerdict when fix.panel_curvature asks for it. Right AFTER the movie's claim above, so a draw the movie claims -- its placement is
-    // EDVR's own (intro_panel.h), drawn as its own strip -- is never asked; only the few settle frames before the movie has a placement of its
-    // own reach this, and its stock constants read screen-space and flat then, said once. It claims nothing: a flag, not a verdict, so it
-    // composes with kBackdrop's slot swap and the splash dim (and NOT curveThisDraw, which is the on-foot screen's and returns before both).
-    // Shape first, then introCurveWants(), which is one load at curvature 0 -- and then nothing below it runs.
-    if (kind == 'X' && count == 6 && introCurveWants()) {
-        s->introCurveThisDraw = introCurveOnComposite(self, kind, count, instances);
-    }
-
-    // Nominate the scene camera for the world shader: a big eye-target
-    // draw's 208-byte constants are the engine-standard camera block
-    // with THIS eye's true rows -- the head-look clamp never touches
-    // them. Pointer-cached so the resolve runs once per change, not per
-    // draw.
     if (sunglareWorldActive() && count > 10000) {
         void* cb = bindingGet(BindSlot::VsCb0);
         if (cb && cb != s->sceneCbNominated) {
@@ -2363,29 +2292,11 @@ DrawVerdict beginPanelOverride(ID3D11DeviceContext* self, char kind, UINT count,
             }
         }
     }
-
-    // The census line for this draw, recorded while its bindings are certainly
-    // the ones it will run with. Armed is rare and brief; the cost of asking is
-    // one call and one bool.
     if (drawCensusArmed()) {
         drawCensusEyeDraw(self, kind, count, instances, s->eyeDrawsThisFrame, args);
     }
-    // the crisp-HUD half of fix.ui_quality (ui_layer.h): admit the game's tonemap draw for its
-    // re-issue, which tonemaps the HDR HUD layer into the eye's 8-bit layer
-    // right after the draw's own issue (crispHudTonemapReissue below). One
-    // bool load while off (the default); while on, the 3-vertex prefilter
-    // and the structural admission run for a handful of full-screen draws a
-    // frame.
     if (uiLayerCrispOn() && self == g_state->ownerCtx) {
         uiLayerCrispNoteEyeDraw(self, kind, count, instances, args.startInstance);
-    }
-    // TEMPORARY (the concourse cull's VR proving build, optimized_station.cpp): the camera probe's tone-draw lines. One atomic load while idle.
-    if (concourseVrProbeToneArmed() && self == g_state->ownerCtx) {
-        concourseVrProbeToneDraw(self, kind, count, instances, args.startInstance);
-    }
-    // TEMPORARY (the concourse cull's VR bake, concourse_pane.h): the game's tonemap, once per eye, is where a bake frame is captured. One relaxed load while no bake runs.
-    if (concourseVrBakeToneArmed() && self == g_state->ownerCtx) {
-        concoursePaneVrBakeToneDraw(self, kind, count, instances, args.startInstance);
     }
     // The pool probe (object_probe.h): one bool while off; a few t33 reads a
     // frame until the pool is known, then one a second. The bool is now read
@@ -2444,9 +2355,7 @@ DrawVerdict beginPanelOverride(ID3D11DeviceContext* self, char kind, UINT count,
                     break;
                 }
                 if (sf.mode == SF::kEye) {
-                    uint32_t eyeW = 0, eyeH = 0;
-                    srvOk = eyeTextureSize(&eyeW, &eyeH) && info.a == eyeW &&
-                            info.b == eyeH;
+                    srvOk = false;
                 } else {
                     srvOk = info.a == sf.w && info.b == sf.h;
                 }
@@ -2516,78 +2425,10 @@ DrawVerdict beginPanelOverride(ID3D11DeviceContext* self, char kind, UINT count,
     // panel's size under a stock vscreen_res (1920x1080, the front end's own), this recognition is by size alone, and a substitution for it finds
     // no SIZE in vertex slots 1..3 and stands the WHOLE on-foot curve down for the session. Those two surfaces are the surface strip's
     // (introCurveThisDraw, forwardWithVerdict). The new term sits behind panelCurveWants(), so at curvature 0 nothing new is read.
-    if (panelCurveWants() && srv0IsPanelSized(s, kind, count) &&
-        !(kind == 'X' && count == 6 && bindingShaderHash(BindSlot::Vs) == kIntroCompositeVsHash)) {
-        s->curveThisDraw = true;
-    }
-
-    if (!s->distanceEnabled) return DrawVerdict::kNone;
-
-    // An eye-sized target is not enough on its own: in the cockpit hundreds of
-    // draws land in those textures and rebinding on all of them would corrupt
-    // the view. So this draw has to be the panel composite -- and it is
-    // recognised by WHAT IT READS, not by how many draws the frame made.
-    //
-    // The count was the old rule and it never worked on foot. In HMD Cinema Mode
-    // the composite is 2 draws into the eye textures and the count passed; on
-    // foot for real the helmet HUD is drawn into the eye textures too -- about
-    // 60 draws, and 1174 measured in one frame -- so it rejected every frame and
-    // the distance setting did nothing. It was verified in Cinema Mode, which
-    // shares this rendering path, and shipped.
-    //
-    // The composite reads the panel: a texture of exactly the size the game
-    // forces for that view mode. HUD draws read glyph sheets and atlases, so
-    // they are excluded however many of them there are.
-    if (!srv0IsPanelSized(s, kind, count)) return DrawVerdict::kNone;
-
-    void* cb = bindingGet(BindSlot::VsCb0);
-    if (!cb) return DrawVerdict::kNone;
-    if (!s->compositeCb) {
-        // Learn it now; its contents arrive with the next write, so the override
-        // starts a frame later rather than acting on data we do not have.
-        s->compositeCb = cb;
-        return DrawVerdict::kNone;
-    }
-    if (cb != s->compositeCb || s->shadowBytes == 0) return DrawVerdict::kNone;
-    // 64-bit, because the operands are not.
-    //
-    // panel_distance_index is read with strtol and cast to uint32_t, so a
-    // negative in the ini arrives as a huge positive: -1 becomes 0xFFFFFFFF,
-    // and 0xFFFFFFFF * 4u + 4u wraps to exactly 0. The check then passed and
-    // the write below went about 16 GB past a 256-byte buffer. edvr.ini invites
-    // the user to change this number if a game update moves the field, so it is
-    // reachable from a documented, hand-edited setting -- and nothing here is
-    // wrapped in guarded(), so it took the process down rather than degrading.
-    if (static_cast<uint64_t>(s->distanceIndex) * 4ull + 4ull > s->shadowBytes) {
-        return DrawVerdict::kNone;
-    }
-
-    const uint32_t bytes = s->shadowBytes;
-    if (!s->ourCb || s->ourCbBytes != bytes) {
-        if (!ensureOurCompositeCb(self, s, bytes)) return DrawVerdict::kNone;
-    }
-
-    D3D11_MAPPED_SUBRESOURCE m{};
-    if (FAILED(s->realMap(self, s->ourCb, 0, D3D11_MAP_WRITE_DISCARD, 0, &m)) || !m.pData) {
-        return DrawVerdict::kNone;
-    }
-    memcpy(m.pData, s->shadow, bytes);
-    static_cast<float*>(m.pData)[s->distanceIndex] *= s->distanceScale;
-    s->realUnmap(self, s->ourCb, 0);
-
-    ID3D11Buffer* ours = s->ourCb;
-    s->realVSSetConstantBuffers(self, 0, 1, &ours);
-    if (++s->panelOverrides == 1) {
-        Log::get().note("vScreen: panel distance x%.3f applied", s->distanceScale);
-    }
-    return DrawVerdict::kPanel;
+    return DrawVerdict::kNone;
 }
 
-void endPanelOverride(ID3D11DeviceContext* self) {
-    State* s = g_state;
-    ID3D11Buffer* orig = static_cast<ID3D11Buffer*>(s->compositeCb);
-    s->realVSSetConstantBuffers(self, 0, 1, &orig);
-}
+void endPanelOverride(ID3D11DeviceContext* /*self*/) {}
 
 // --- hooks ------------------------------------------------------------------
 
@@ -2741,18 +2582,6 @@ void STDMETHODCALLTYPE hookedClearRtv(ID3D11DeviceContext* self,
                             info.a, info.b, c[0], c[1], c[2], c[3],
                             s->clearProbeSeen);
         }
-    }
-    // Cheap test first: four float compares, and only a match pays to resolve
-    // the target.
-    if (s->blackVoid && rtv && c && isFlatGrey(c) && targetIsEyeSized(rtv)) {
-        const FLOAT black[4] = {0.0f, 0.0f, 0.0f, c[3]};
-        ++s->voidThisFrame;
-        if (++s->voidClears == 1) {
-            Log::get().note("vScreen: void %.3f,%.3f,%.3f forced to black",
-                            c[0], c[1], c[2]);
-        }
-        s->realClearRtv(self, rtv, black);
-        return;
     }
     s->realClearRtv(self, rtv, c);
 }
@@ -3389,7 +3218,7 @@ HRESULT STDMETHODCALLTYPE hookedMap(ID3D11DeviceContext* self, ID3D11Resource* r
             mapBufferDesc(static_cast<ID3D11Resource*>(r), bytes, stride);   // stays 0 for a texture
         });
         flatRuntimeMapBounceNoteKind(res,mm.byteWidth != 0);
-        if (mm.byteWidth && glitchFrameWantsBuffer(mm.byteWidth)) {
+        if (mm.byteWidth == tfeb::kSceneCBBytes) {
             s->camResource = res;
             s->camData = mapped->pData;
             s->camBytes = mm.byteWidth;
@@ -3497,13 +3326,6 @@ void STDMETHODCALLTYPE hookedUnmap(ID3D11DeviceContext* self, ID3D11Resource* re
         // (the reader's own first early-outs, asked here), so "not exercised" means it never read.
         camBlockReadThisUnmap = true;
         const bool camHasRows = s->camBytes >= 940 * 4;
-        guardedBudget(g_glitchCameraBudget, [&] {
-            unmapprobe::g_probe.timedIf(glitchFrameWindowOpen(), unmapprobe::kCamGlitch,
-                                        [&]() -> uint64_t {
-                glitchFrameObserve(s->camData, s->camBytes, s->camResource);
-                return 12;
-            });
-        });
         guardedBudget(g_sunglareRowsBudget, [&] {
             // And the live feed: the true view matrix at offset 928 (932 on build 334925) of
             // the same block, named by the two-shot dump.
@@ -3881,13 +3703,6 @@ __declspec(noinline) UiLayerFamily uiLayerFamilyOf(State* s, char kind, UINT cou
         f.legacyGlass = true;
         f.ps = bindingShaderHash(BindSlot::Ps);
     }
-    // A2: the scope's gunsight mark. Its pair is also the weapon and tool material, so the key is the pair drawing 6 indices in 1 instance with a learned interface surface (the readout
-    // atlas) sampled, and only while the scope lens is armed for the frame, or (C1a, crisp_reticle.h) while the frame thread's gate has the sights of a weapon the lens does not name up. The
-    // cheap tests come first: the hash of an ordinary draw is not read (uiScopeMarkFacts, the rule the rig drives). Outside a press of the sights the second arming is down: one more load.
-    else if (f.targetKind == 1 && f.vs == kUiVsScopeMark) {
-        f.scopeMark = uiScopeMarkFacts(
-            f.vs, kind, count, instances, [] { return scopeZoomMarkArmed() || scopeZoomCrispArmed(); }, [] { return bindingShaderHash(BindSlot::Ps); }, [] { return uiDepthSampledSurfaceSlot() >= 0; }, &f.ps);
-    }
     if (f.targetKind == 2) {
         // ui_depth's exclude list (the null-output mesh 96E5335E27592314,
         // which samples a stale surface and draws nothing, and the ini's
@@ -4148,23 +3963,6 @@ void forwardWithVerdict(ID3D11DeviceContext* self, DrawVerdict v, const DrawCall
         forwardQuadSkip(self);
         return;
     }
-    // The geometry substitution, which SWALLOWS the game's draw when it
-    // succeeds and forwards it untouched when it does not -- so a failure
-    // here is a flat screen, never a missing one.
-    if (g_state->curveThisDraw) {
-        g_state->curveThisDraw = false;
-        const bool layered = uiLayer && uiLayerBegin(self);
-        if (seedOutcome.on && layered) seedOutcome.redirected = true;
-        const bool swallowed = panelCurveSubstitute(self, reissueDrawIndexedInstanced<ReissueCaller::PanelCurve>, true);
-        if (seedOutcome.on) {
-            seedOutcome.substituted = swallowed;
-            // A successful substitute issues its mesh and can issue the
-            // private motion pass too; original count is not its command count.
-            seedOutcome.known = !swallowed;
-        }
-        if (layered) uiLayerEnd(self);
-        if (swallowed) return;
-    }
     // One compare for the ordinary draw; the switch for the one with a
     // verdict (forwardVerdictBegin says why this is the same ladder).
     if (v != DrawVerdict::kNone) forwardVerdictBegin(self, v);
@@ -4197,40 +3995,6 @@ void forwardWithVerdict(ID3D11DeviceContext* self, DrawVerdict v, const DrawCall
     // A Verdict-class draw also carries the fix that wraps it (alteredFixOf): the census names each.
     const AlteredDrawClass alteredClass = classifyAlteredDraw(owner, v == DrawVerdict::kNone,
                                                               engineVelocityDrawSubstituted(), layered);
-    // THE SURFACE STRIP (docs\intro-video.md, 2026-10-01). With fix.panel_curvature above 0 the intro movie's composite (EDVR places its quad;
-    // intro_panel.h) and the splash's (the game's own placement; intro_curve.h) are drawn as the bent strip IN THE PLACE of the game's flat quad.
-    // Here and not in the on-foot branch above, which returns before the verdict's Begin: kBackdrop's slot swap is in place by now, and the splash
-    // dim below follows the strip. The candidate test is two cheap tests, so an ordinary draw pays nothing and at curvature 0 nothing runs; the
-    // same refusal observedDraw makes comes first; and a strip that cannot be drawn leaves stripIssued false, so the game's own draw is issued
-    // below exactly as it always was -- flat, never missing.
-    // THE THIRD NUMBER is which way the strip's u runs (docs\intro-video.md, the mirror fix): the intro composite's placement runs its +x to the viewer's
-    // LEFT, and the strip, built by the on-foot generator, ran u with x and came out mirrored, so each caller says it from its own placement -- the movie's
-    // from the matrix EDVR built (introPanelStripReverseU), the splash's from the game's constants (introCurveReverseU) -- and never from the other's.
-    float stripGain = 0.0f;
-    int stripToward = 0;
-    bool stripReverseU = false;
-    if ((v == DrawVerdict::kIntroPanel || g_state->introCurveThisDraw) && owner && panelCurveSurfaceWanted()) {
-        if (v == DrawVerdict::kIntroPanel) {
-            // The movie: its quad is EDVR's, at the splash's half-width, with +z' toward the viewer.
-            if (introPanelStripArmed()) {
-                stripGain = introPanelStripGain();
-                stripToward = 1;
-                stripReverseU = introPanelStripReverseU();
-            }
-        } else {
-            // The splash: the half-width, the direction and the u direction the game's own constants gave.
-            stripGain = introCurveGain();
-            stripToward = introCurveToward();
-            stripReverseU = introCurveReverseU();
-        }
-        if (stripToward != 0 && !uiLayerIssueBlocked()) {
-            stripIssued = panelCurveSurfaceDraw(self, stripGain, stripToward, stripReverseU, reissueDrawIndexedInstanced<ReissueCaller::PanelCurve>);
-            if (seedOutcome.on && stripIssued) {
-                seedOutcome.substituted = true;
-                seedOutcome.known = false;   // the strip's mesh is not the game's draw: its original count is not the strip's
-            }
-        }
-    }
     // The supercruise bars: with the layer's remapped viewport bound (the bracket above), the strip shader, its constants and the
     // private rasterizer state go in for this issue alone; supercruiseBarsEnd below puts the game's back before the layer's own
     // restore. A false Begin leaves the game's state as it was: the draw goes into the layer as the plain lines the game drew,
@@ -5616,14 +5380,6 @@ bool vScreenIsEyeSized(uint32_t w, uint32_t h) {
     return false;
 }
 
-// Elite's Supersampling below 1.0 as the sizes measure it (vr_supersample_notice.h): the measured render size and the eye's
-// in one word, 0 until the world is found rendered under kBelowPercent of the eye's width and height. Written once a
-// session on the frame thread where the render size is adopted, read by the menu on its own tick.
-static std::atomic<uint64_t> g_renderBelowEye{0};
-bool vScreenRenderBelowEye(uint32_t* renderW, uint32_t* renderH, uint32_t* eyeW, uint32_t* eyeH) {
-    return vrss::unpack(g_renderBelowEye.load(std::memory_order_acquire), renderW, renderH, eyeW, eyeH);
-}
-
 uint32_t vScreenEyeDrawsThisFrame() {
     const State* s = g_state;
     return s ? s->eyeDrawsThisFrame : 0;
@@ -5669,19 +5425,11 @@ static void vScreenRefreshConfigBody(bool forced) {
         }
     } reloadClock{reloadT0};
 
-    const bool  wasVoid  = s->blackVoid;
-    const float wasScale = s->distanceScale;
-
-    s->blackVoid = false;
-    s->distanceScale = 0.0f;
-    s->distanceEnabled = s->distanceScale != 1.0f;
-    s->distanceIndex = readDistanceIndex(cfg);
     readEyeRenderSize(cfg, s);
     readCensusSkip(cfg, s);
     uiDepthConfigure(cfg);
     uiLayerConfigure(cfg);
     quadProbeConfigure(cfg);
-    introPanelConfigure(cfg);
     introSkipConfigure(cfg);
     introUpscaleConfigure(cfg);
     sharpenPassConfigure(cfg);
@@ -5694,16 +5442,9 @@ static void vScreenRefreshConfigBody(bool forced) {
     menuNoteConfigReloaded();
     sunglareConfigure(cfg);
     exposureConfigure(cfg);
-    panelCurveConfigure(cfg);
     particleConfigure(cfg);
     objectProbeConfigure(cfg);
     pixelProbeConfigure(cfg);
-
-    if (wasVoid != s->blackVoid || wasScale != s->distanceScale) {
-        Log::get().note("vScreen config reloaded: black void %s, panel distance x%.3f "
-                        "(index %u)",
-                        s->blackVoid ? "on" : "off", s->distanceScale, s->distanceIndex);
-    }
 
     // A live settings change can switch a subscriber on, and the sweep above
     // is where every one of them learns its new value. Re-sample the real
@@ -5854,27 +5595,8 @@ EDVR_BOUNDARY_TICK(tkTemporalTick, "temporal_tick");
 EDVR_BOUNDARY_TICK(tkTemporalBoundary, "temporal_boundary");
 EDVR_BOUNDARY_TICK(tkDepthProbe, "depth_probe");
 EDVR_BOUNDARY_TICK(tkGpuCensus, "gpu_census");
-EDVR_BOUNDARY_TICK(tkSceneArrived, "scene_arrived");
-EDVR_BOUNDARY_TICK(tkIntroPanel, "intro_panel");
-EDVR_BOUNDARY_TICK(tkIntroCurve, "intro_curve");
 EDVR_BOUNDARY_TICK(tkIntroSkip, "intro_skip");
 EDVR_BOUNDARY_TICK(tkDrawCensusBoundary, "draw_census_boundary");
-// (Native on foot's frame tick, with its avatar hooks, is device_hook.cpp's: it must run whatever this file's options say, and when vScreen installs transport-only
-// there is no State here and no vScreenFrameBoundary to carry it. tools\gate_test pins that.)
-
-// The one line the surface strip adds when the intro ends, said once, at the first rendered scene: how many strip draws the intro had in all
-// (panel_curve.h counts every one it drew: the movie's, the splash's, and the splash dim's re-issues of either) and how many composite draws the
-// splash recogniser handed over to it (intro_curve.h). It is what tells "never ran" -- nothing, or 0 and 0 with the strip asked for -- from "ran
-// and invisible": draws counted, nothing seen. Nothing at curvature 0 unless something was drawn.
-void introCurveNoteRetired() {
-    static bool said = false;
-    if (said) return;
-    said = true;
-    const uint64_t drawn = panelCurveSurfaceInfo().drawn;
-    if (drawn == 0 && !panelCurveSurfaceWanted()) return;
-    Log::get().note("intro curve: %llu strip draw(s) in all (the movie's, the splash's and the splash dim's re-issues of either); the splash recogniser handed over %llu composite draw(s)",
-                    static_cast<unsigned long long>(drawn), static_cast<unsigned long long>(introCurveInfo().armed));
-}
 }  // namespace
 
 void vScreenMapMemoForget(const void* res) { mapMemoForget(g_mapMemo, res); }
@@ -5938,26 +5660,6 @@ void vScreenFrameBoundary() {
         // section's timer, rotates which one is actively timed next frame,
         // and every 30 s logs one summary line. Always on, no ini key.
         tkGpuCensus.run([&] { gpuCensusFrame(g_state->ownerCtx); });
-        // visual.star_glow in the headset (vr_star_glow.h): the frame that ended into the window, the setting (live) and the Bloom reading menuTick refreshed just
-        // before the boundary, then armed, paused or off; the 10 s lines. At the stock 100 this is a generation compare and returns.
-        // Told to the openvr half whether or not any intro fix is on: it
-        // must depend on the GAME reaching a scene, not on EDVR being
-        // configured to do anything about the intro.
-        tkSceneArrived.run([&] {
-            if (g_state->eyeDrawsLastFrame >= kSceneEyeDraws) announceSceneArrived();
-        });
-        tkIntroPanel.run([&] {
-            introPanelTick(g_state->ownerCtx,
-                           g_state->eyeDrawsLastFrame >= kSceneEyeDraws);
-        });
-        // The splash's recogniser (intro_curve.h), on the same boundary and the same scene signal as the movie's: it counts the frame, reads the
-        // copies that have settled and retires itself at the first rendered scene. At curvature 0 that is a frame counter and one load. Its one
-        // line, what the strip drew over the intro, is said from here once.
-        tkIntroCurve.run([&] {
-            const bool sceneFrame = g_state->eyeDrawsLastFrame >= kSceneEyeDraws;
-            introCurveTick(g_state->ownerCtx, sceneFrame);
-            if (sceneFrame) introCurveNoteRetired();
-        });
         // The same boundary closes the skip's verdict: refused, drawn, or
         // neither, said once when the scene arrives.
         tkIntroSkip.run([&] {
@@ -6018,65 +5720,6 @@ void vScreenFrameBoundary() {
         s->eyeDrawsSinceReclaim += s->eyeDrawsThisFrame;
     }
 
-    // What the headset is actually being given, if the other half is installed
-    // and has validated. One interlocked read a frame.
-    {
-        uint32_t w = 0, h = 0;
-        if (eyeTextureSize(&w, &h) && (w != s->eyeW || h != s->eyeH)) {
-            s->eyeW = w;
-            s->eyeH = h;
-            if (!s->eyeSizeNoted) {
-                s->eyeSizeNoted = true;
-                Log::get().note(
-                    "vScreen: openvr_api.dll says one eye is %ux%u, so that is now what "
-                    "an eye texture IS here -- matched to within two pixels, and the "
-                    "old 2048x2048 guess is no longer used at all. It stays only for "
-                    "sessions where openvr_api.dll is not installed to answer.",
-                    w, h);
-            }
-            // The collision that made four fixes inert at once, said outright
-            // the moment it can be known -- it needs both sizes, and the panel
-            // size is settled at install while this one arrives seconds later.
-            if (!s->collisionNoted && s->panelW == w && s->panelH == h) {
-                s->collisionNoted = true;
-                Log::get().note(
-                    "vScreen: the panel resolution you asked for (%ux%u) is EXACTLY the "
-                    "size of your eye textures, so nothing here can tell one from the "
-                    "other by size. The panel is no longer being excluded from the "
-                    "eye-draw count, which is what keeps the black void "
-                    "fed -- but the panel distance fix can now "
-                    "match a draw INTO the panel and put it at the wrong distance. If the "
-                    "panel sits wrong, set vscreen_res_width to a width your eye "
-                    "textures are not: 2880 is a safe pick at any headset resolution, "
-                    "and 1920 turns the resolution fix off entirely.",
-                    w, h);
-            }
-        }
-    }
-
-    // NOTHING has been recognised, for long enough that it is not startup.
-    //
-    // Every fix in this file plus two outside it read the eye-draw count, and a
-    // count of zero switches all of them off together, silently -- the totals
-    // line below carries the zero, but it carries it inside a paragraph that
-    // says the number is not a fault indicator, which is true of every value it
-    // can take except this one. A session that reported "everything except the
-    // exposure fix stopped working in 0.7" was exactly this, and the log it came
-    // with could not distinguish the two causes, so this line names both and
-    // prints the sizes it did see.
-    //
-    // WAITING OUT A WINDOW MEANS TIME, NOT FRAMES. This read `frameNo >= 1800`
-    // on the stated premise that 1800 frames is "twenty seconds at 90Hz". At
-    // the three rates this mod has to work at that premise is wrong twice: 25
-    // seconds at 72Hz, 15 at 120. During a loading screen it is not even close
-    // -- a loading screen measured at 1790fps, which reaches 1800 frames in a second and legitimately draws nothing
-    // eye-sized while it does, which is how this notice fired during startup.
-    //
-    // So the duration is a duration. The frame floor stays, because "twenty
-    // seconds have passed" is not the same claim as "the game has been
-    // drawing" -- a frozen game satisfies the first and not the second -- but
-    // it is set low enough to be reached at 72Hz and every rate above it,
-    // rather than being a disguised second copy of the timeout.
     const uint64_t now = nowMs();
     const uint64_t windowMs = now - s->windowStartMs;
     const uint32_t windowFrames = s->frameNo - s->windowStartFrame;
@@ -6092,71 +5735,6 @@ void vScreenFrameBoundary() {
     // matters; false while the watcher is off or the folder was not found,
     // which correctly leaves that notice silent rather than guessing.
     if (!s->gameplayMs && journalGameplay()) s->gameplayMs = now;
-
-    if (!s->starvationNoted && pastStartup && s->eyeDrawsMax == 0) {
-        s->starvationNoted = true;
-        char sizes[192];
-        formatSeenSizes(s, sizes, sizeof(sizes));
-        // Four starvations, four different next moves -- and the advice used
-        // to be one string that fit only one of them. A user with the openvr
-        // half installed and NOTHING seen was told to install what they had
-        // (measured 2026-08-18, and the real cause was another tool
-        // re-pointing the hooks themselves; the reclaim pass now exists for
-        // exactly that, so point the reader at its lines). The bypass verdict
-        // needs recogniserAsks, not the seen-counters: zero asks with the
-        // per-draw askers ON means the draw hooks never ran, while zero asks
-        // with them OFF is the settings -- and accusing a healthy
-        // exposure-only install of being hooked over, with a solicited bug
-        // report, is exactly the kind of lie this notice exists to end.
-        const bool perDrawAskers = s->distanceEnabled;
-        const char* advice;
-        // The runtime paragraph goes on its own line AFTER the notice, not
-        // inside it: this notice is already most of the log's 1200-byte line
-        // buffer, and appending 784 more would truncate both mid-word.
-        if (!perDrawAskers) {
-            // Settled BEFORE the ask count is consulted: with every per-draw
-            // consumer off, a zero eye-draw peak is structural whatever the
-            // clear path asked -- a black-void-only session where voids WERE
-            // cleared still lands here, and its own totals line already says
-            // whether the clearing worked.
-            advice =
-                "Eye draws are only counted when a fix that needs them per "
-                "draw is on, and none is: the panel distance is at 1.0. "
-                "The black void fix does not "
-                "count draws -- the totals lines say whether it is clearing. This zero is those "
-                "settings, not a fault.";
-        } else if (s->recogniserAsks == 0) {
-            advice =
-                "The recogniser was never even ASKED -- with fixes enabled "
-                "that ask on every draw, that means the draw and bind hooks "
-                "themselves are not running: another tool has re-pointed the "
-                "vtable entries ED-UP patched (OpenXR Toolkit under "
-                "OpenComposite is a known one). ED-UP checks once a second and "
-                "re-patches -- look for VTableHook lines near this one saying "
-                "so. If there are none, report this log.";
-        } else {
-            advice =
-                "If one of those sizes is your eye texture, that is the "
-                "collision -- change vscreen_res_width (2880 "
-                "is safe, 1920 is off). If none of them matches the "
-                "published size either, something between the game and the "
-                "headset is resizing the image -- an upscaler's input "
-                "resolution, or supersampling that moved mid-session. Report "
-                "this log so the recogniser can learn that layout.";
-        }
-        Log::get().note(
-            "vScreen: NOT ONE eye-sized render target in %u frames over %u seconds. The black void, the "
-            "panel distance and the transition flash fix all read that "
-            "count, so all three are inert -- not broken, starved. They will say nothing "
-            "further, which is why this line exists. Largest targets seen: %s. The panel "
-            "is at %ux%u and its exclusion answered no %llu time(s); the headset %s. %s",
-            s->frameNo, static_cast<uint32_t>((now - s->installMs) / 1000u),
-            s->rtSeenCount ? sizes : "none big enough to be one",
-            s->panelW, s->panelH,
-            static_cast<unsigned long long>(s->panelExclusions),
-            s->eyeW ? "has published its size" : "has published nothing",
-            advice);
-    }
 
     // ROLL THE SHAPE CANDIDATES, AND PROMOTE ONE IF THE DRAWS SAY SO.
     //
@@ -6217,17 +5795,6 @@ void vScreenFrameBoundary() {
                 "report this log.",
                 s->renderW, s->renderH, s->eyeW, s->eyeH, pct, best, s->eyeDrawsMax,
                 Config::get().iniName());
-            // ELITE'S SUPERSAMPLING BELOW 1.0 (design section 83, the VR warning): the measurement above IS the detection, from
-            // the render sizes and never from Elite's settings file. A world drawn under the eye's width and height is scaled
-            // up by the game before EDVR sees it, so EDVR's DLSS upscales an upscaled image and the holograms suffer with it.
-            // Said once here, in the log; the menu reads it for the headset (vScreenRenderBelowEye). Never in a flat session:
-            // it has no eye texture, so this branch is not reached with one.
-            if (vrss::below(s->renderW, s->renderH, s->eyeW, s->eyeH)) {
-                g_renderBelowEye.store(vrss::pack(s->renderW, s->renderH, s->eyeW, s->eyeH), std::memory_order_release);
-                char notice[1000];
-                vrss::formatLog(notice, sizeof(notice), s->renderW, s->renderH, s->eyeW, s->eyeH);
-                Log::get().note("%s", notice);
-            }
         }
     }
 
@@ -6618,9 +6185,6 @@ void vScreenFrameBoundary() {
     }
 
     s->eyeDrawsLastFrame = s->eyeDrawsThisFrame;
-    // The camera-buffer tap's frame counter, which the engine fix's window
-    // tests count in.
-    glitchFrameBoundary();
     // The particle billboards' target: let go of it when no plume or flare has been drawn for a while, so a
     // session without smoke does not copy the scene constants on every write (particle_capture_core.h).
     particleFrameBoundary();
@@ -6691,16 +6255,11 @@ void installVScreenFixes(ID3D11Device* device, HookMode mode) {
     g_state = new State();
     g_state->installMs = stampMs();
     g_state->windowStartMs = g_state->installMs;
-    g_state->blackVoid = false;
-    g_state->distanceScale = 0.0f;   // as the config reload sets it (the VR panel distance is gone)
-    g_state->distanceEnabled = true;
-    g_state->distanceIndex = readDistanceIndex(cfg);
     readEyeRenderSize(cfg, g_state);
     readCensusSkip(cfg, g_state);
     uiDepthConfigure(cfg);
     uiLayerConfigure(cfg);
     quadProbeConfigure(cfg);
-    introPanelConfigure(cfg);
     introSkipConfigure(cfg);
     introUpscaleConfigure(cfg);
     sharpenPassConfigure(cfg);
@@ -6709,7 +6268,6 @@ void installVScreenFixes(ID3D11Device* device, HookMode mode) {
     depthProbeConfigure(cfg);
     sunglareConfigure(cfg);
     exposureConfigure(cfg);
-    panelCurveConfigure(cfg);
     particleConfigure(cfg);
     objectProbeConfigure(cfg);
     pixelProbeConfigure(cfg);
@@ -7032,8 +6590,6 @@ void shutdownVScreenFixes() {
                     static_cast<unsigned long long>(g_state->voidClears),
                     g_state->eyeDrawsMax);
 
-    g_state->distanceEnabled = false;
-    panelCurveShutdown();
     particleShutdown();
     objectProbeShutdown();
     pixelProbeShutdown();
@@ -7052,11 +6608,6 @@ void shutdownVScreenFixes() {
     gpuCensusShutdown();
     gpuPassProfileShutdown();
     billboardShutdown();
-    // Both halves of the intro. Neither was on this roll-call, so a session
-    // that ended without a rendered scene ever arriving -- quitting from the
-    // menu -- freed nothing at all.
-    introPanelShutdown();
-    introCurveShutdown();
     introUpscaleShutdown();
     introSkipShutdown();
     temporalPassShutdown();

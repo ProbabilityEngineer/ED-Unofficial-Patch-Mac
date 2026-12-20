@@ -13,7 +13,6 @@
 #include <d3d11.h>
 
 #include "../common/config.h"
-#include "../common/frame_flag.h"   // glitchConsumerPresent: is a compositor hook alive
 #include "../common/guard.h"
 #include "../common/log.h"
 #include "../common/runtime_profile.h"   // runtimeFlatProfile: what a "pass" is counted in

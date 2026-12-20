@@ -17,8 +17,6 @@
 #include "../common/ini_name.h"
 #include "../common/install_scope.h"
 #include "../common/log.h"
-#include "../common/native_frame.h"           // nativeFrameLatchedFrames: the eye-submit count the watch samples
-#include "../common/native_render_settings.h"  // edvrQueryNativeRenderSizing: the runtime's live VR session
 #include "../common/runtime_profile.h"
 #include "cross_profile_cost.h"   // the live-session query's cost while flat runs, once a frame (log only)
 #include "../common/texture_lod_bias.h"       // readTextureLodBiasKey: the LOD bias default follows fix.temporal_aa
@@ -127,7 +125,7 @@ private:
             Log::get().note("mode watch: no folder notification (error %lu); polling once a second", GetLastError());
         }
         lastWrite_ = writeTime(file_);
-        submitsAtSample_ = nativeFrameLatchedFrames();
+        submitsAtSample_ = 0;
         nextSampleMs_ = nowMs() + kMaxWaitMs;
 
         for (;;) {
@@ -226,29 +224,10 @@ private:
     // state changes: "stopped" when a second with none follows one with some, "resumed" for the reverse.
     void sampleSubmits(uint64_t now) {
         if (now < nextSampleMs_) return;
-        const uint64_t total = nativeFrameLatchedFrames();
-        lastSecondSubmits_ = total - submitsAtSample_;
-        submitsAtSample_ = total;
         nextSampleMs_ = now + kMaxWaitMs;
-        const bool flowing = lastSecondSubmits_ > 0;
-        if (flowing && !flowing_)
-            Log::get().note("mode watch: eye submits resumed t=%llu (%llu/s)", static_cast<unsigned long long>(now),
-                            static_cast<unsigned long long>(lastSecondSubmits_));
-        else if (!flowing && flowing_)
-            Log::get().note("mode watch: eye submits stopped t=%llu", static_cast<unsigned long long>(now));
-        flowing_ = flowing;
     }
 
-    // A live rise found the profile flat and is waiting for the game's first eye submit. The first submit past the rise's baseline posts
-    // Vr (source "live-rise"); a flat start never submits one, so it stays flat.
-    void checkAwaitedSubmits(uint64_t now) {
-        if (!watch_.awaitingSubmits() || nativeFrameLatchedFrames() <= riseSubmits_) return;
-        const Step s = watch_.onEyeSubmits(now);
-        if (s.outcome != Outcome::Posted) return;
-        postMode(now, GameMode::Vr, true);
-        Log::get().note("mode watch: eye submits began after the live session; the game is a VR game");
-        Log::get().note("mode watch: live-rise t=%llu -> posted vr", static_cast<unsigned long long>(now));  // edup_log.py parses this line
-    }
+    void checkAwaitedSubmits(uint64_t) {}
 
     // The suffix every read and write line carries: the last full second's eye submits (zero until the first sample completes).
     const char* submitSuffix(char* buf, size_t size) const {
@@ -559,18 +538,6 @@ void modeWatchFrameBoundary() {
         }
         if (ready) commitPosted(posted);
     }
-
-    // The runtime's live flag, sampled once a frame; a rise asks the worker for a re-read (a VR start may write no file).
-    static bool lastLive = false;
-    EdvrNativeRenderSizing sizing{};
-    // The VR-side query always runs (switch detection needs it, Passthrough included), but is timed only while flat is the active profile:
-    // the report divides this site by flat frames, and Passthrough counts none (cross_profile_cost.h inactiveFor).
-    cross_profile::Probe probe = cross_profile::enterSite(cross_profile::Site::VrModeWatchFrame,
-        cross_profile::inactiveFor(cross_profile::Owner::Vr, runtimeFlatProfile(), false));
-    const bool live = edvrQueryNativeRenderSizing(EDVR_NATIVE_RENDER_SIZING_VERSION_1, sizeof(sizing), &sizing) && sizing.valid == 1;
-    probe.stop();
-    if (live && !lastLive) modeWatchHint(ModeHint::LiveRise);
-    lastLive = live;
 }
 
 bool modeWatchNoticeDue(char* out, size_t size) {

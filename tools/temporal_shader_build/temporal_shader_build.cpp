@@ -20,8 +20,6 @@
 #include "../../src/d3d11/engine_velocity_primary_copy_shader.h"
 #include "../../src/d3d11/skin_join_shader.h"
 #include "../../src/d3d11/eye_jump_lattice_shader.h"
-#include "../../src/d3d11/reticle_depth_shader.h"   // F85c: the reticle's hit-depth march
-#include "../../src/d3d11/head_containment_shader.h"   // F119: the head containment depth grid
 #include "../../src/d3d11/concourse_pane_shaders.h"    // the concourse cull's bake, backdrop and pane shaders, as text built from the cull core's constants
 #include "../../src/d3d11/visor_census_shader.h"   // F121b: the census of the HDR scene after the visor draw
 #include "../../src/d3d11/fixed_shader_source.h"
@@ -108,7 +106,6 @@ struct LegacyContract {
 #include "fixed_sharp_weapons_variants.h"
 #include "fixed_shield_ripple_variants.h"
 #include "fixed_glow_feed_variants.h"
-#include "fixed_visor_axis_variants.h"
 #include "fixed_srv_turret_variants.h"
 #include "fixed_cockpit_glass_variants.h"
 #include "../../src/d3d11/cockpit_glass_core.h"   // the game canopy shader's input signature, which the replacement must carry
@@ -334,8 +331,6 @@ static std::vector<Variant> fixedVariants(const std::string& core) {
     variants.insert(variants.end(), shieldRipple.begin(), shieldRipple.end());
     const auto glowFeed = glowFeedVariants();
     variants.insert(variants.end(), glowFeed.begin(), glowFeed.end());
-    const auto visorAxis = visorAxisVariants();
-    variants.insert(variants.end(), visorAxis.begin(), visorAxis.end());
     const auto srvTurret = srvTurretHudVariants();
     variants.insert(variants.end(), srvTurret.begin(), srvTurret.end());
     const auto cockpitGlass = cockpitGlassVariants();
@@ -430,10 +425,6 @@ static int generateTemporal(const Options& o) {
     const std::string uiLayerSmaaBlend = mapSmaaSource(edvr::kUiLayerSmaaBlendHlsl);
     std::vector<Variant> variants = {
         {"kEyeJumpLatticeBytecode", "eye_jump_lattice_cs", "main", nullptr, {}, false, edvr::kEyeJumpLatticeHlsl},
-        // F85c: the reticle's hit depth (reticle_depth_shader.h): one thread marches the aim line through an eye's scene depth. Its own source, entry "main".
-        {"kReticleDepthBytecode", "reticle_depth_cs", "main", nullptr, {}, false, edvr::kReticleDepthHlsl},
-        // F119: the head containment depth grid (head_containment_shader.h): one thread a cell nearest-depths 8 x 8 taps of an eye's scene depth and stencil. Entry "main".
-        {"kHeadContainmentBytecode", "head_containment_cs", "main", nullptr, {}, false, edvr::kHeadContainmentHlsl},
         // F121b: the census of the HDR scene after the visor draw (visor_census_shader.h): 64 x 64 threads of 4 x 4 taps count the non-finite taps, the black ones, the largest value and the mean luma. Entry "main".
         {"kVisorCensusBytecode", "visor_census_cs", "main", nullptr, {}, false, edvr::kVisorCensusHlsl},
         // F105: the in-world screens' coverage stand-in (world_screen_coverage.h; its text is in fixed_shader_source.h), a pixel shader.
@@ -496,7 +487,7 @@ static int generateTemporal(const Options& o) {
     const auto concourseNow = concourseVariants(concourse);
     variants.insert(variants.end(), concourseNow.begin(), concourseNow.end());
     const std::string flat = core + edvr::kFlatMonoShaderSource;
-    const std::string allSources = std::string(edvr::kTemporalCsHlsl) + flat + edvr::kEnginePrimaryCopyScatterCsHlsl + edvr::kSkinJoinCsHlsl + edvr::kEyeJumpLatticeHlsl + edvr::kReticleDepthHlsl + edvr::kHeadContainmentHlsl + edvr::kVisorCensusHlsl;
+    const std::string allSources = std::string(edvr::kTemporalCsHlsl) + flat + edvr::kEnginePrimaryCopyScatterCsHlsl + edvr::kSkinJoinCsHlsl + edvr::kEyeJumpLatticeHlsl + edvr::kVisorCensusHlsl;
     const std::string key = sourceKey(allSources.c_str(), variants, compilerPath());
     if (outputCurrent(o.output, key)) {
         std::printf("temporal shaders: unchanged (key %s), reusing %ls\n", key.c_str(), o.output.c_str());
@@ -617,7 +608,7 @@ static void selfTest() {
     coreLegacy.insert(coreLegacy.end(), originalCore.begin(), originalCore.end());
     coreLegacy.insert(coreLegacy.end(), originalExtra.begin(), originalExtra.end());
     auto coreFixed = fixedVariants(extractCore(edvr::kTemporalCsHlsl));
-    check(originalCore.size() == 28 && originalExtra.size() == 12 && coreFixed.size() == 91 && coreLegacy.size() + 44 == coreFixed.size(),
+    check(originalCore.size() == 28 && originalExtra.size() == 12 && coreFixed.size() == 90 && coreLegacy.size() + 43 == coreFixed.size(),
           "all original fixed shader contracts, three bounded diagnostics, six flat foreground shaders, the supercruise bars' geometry shader, the foreground map's four sibling-pass compute shaders (donor, fit and the shadow's two), the sky ring's compute shader, the UI layer's in-place composite, the explosion billboards' five facing transcriptions the sharp weapons' two source-pass shaders, the shield ripple's door pass, the HUD bloom feed pass, the star light pass, the visor's axis-centred vertex shader, the desktop window's two draw shaders, the scope lens's three compute passes, the SRV turret HUD's eleven geometry shaders, the VR maps' twelve (five transcribed vertex shaders, the probe's vertex and pixel shader, the sprites' depth issue's two pixel shaders, the System Map's marker vertex shader and the cut-out's vertex and pixel shader) the legacy cockpit glass's three pixel shaders (intact, ice overlay, condensation overlay), the HUD layer's FXAA, the stock-DXMT stream-output reorder and the HUD merge pass are registered");
     for(size_t i=0;i<coreFixed.size();++i)for(size_t j=0;j<i;++j)
         check(std::strcmp(coreFixed[i].symbol,coreFixed[j].symbol)!=0,"generated shader symbols do not collide");
@@ -1085,41 +1076,6 @@ static void selfTest() {
         }
     }
 
-    // The on-foot helmet visor's axis-centred vertex shader (src/d3d11/visor_axis_vs.h; F121): new, held to its own contract -- the symbol, source name, entry,
-    // profile and flags, the text it compiles, the vertex stage and what its DXBC reflects: the game's b1[91] and b2[2], ours at b3[1] (the uv shift), and the
-    // structured buffer at t0 (the HUD colour), bound to nothing else. tools/visor_axis_test runs these bytes against the game's own bytecode, compiled the
-    // same way (entry main, vs_5_0, flags 0).
-    {
-        auto& shader = coreFixed[coreLegacy.size() + 26];
-        check(!std::strcmp(shader.symbol, "kVisorAxisVsBytecode") && !std::strcmp(shader.sourceName, "visor_axis_vs") &&
-              !std::strcmp(shader.entry, "main") && !std::strcmp(shader.profile, "vs_5_0") && shader.alternate == edvr::kVisorAxisVS &&
-              shader.macros == nullptr && !shader.flags1 && !shader.flags2,
-              "the visor's axis-centred vertex shader has its distinct symbol and exact source/stage contract");
-        check(compile(compiler.fn, shader.alternate, shader, true) && shader.bytes.size() > 4 && !std::memcmp(shader.bytes.data(), "DXBC", 4),
-              "the visor's axis-centred vertex shader compiles to fixed DXBC");
-        if (reflect && !shader.bytes.empty()) {
-            ComPtr<ID3D11ShaderReflection> reflection;
-            D3D11_SHADER_DESC desc{};
-            const HRESULT hr = reflect(shader.bytes.data(), shader.bytes.size(), __uuidof(ID3D11ShaderReflection),
-                                       reinterpret_cast<void**>(reflection.GetAddressOf()));
-            bool ok = SUCCEEDED(hr) && reflection && SUCCEEDED(reflection->GetDesc(&desc)) &&
-                      D3D11_SHVER_GET_TYPE(desc.Version) == D3D11_SHVER_VERTEX_SHADER && D3D11_SHVER_GET_MAJOR(desc.Version) == 5 &&
-                      desc.BoundResources == 4;   // the three constant buffers and the structured buffer (reflection also lists T0 among the buffers)
-            struct Buffer { const char* name; UINT slot; UINT size; };
-            const Buffer buffers[] = {{"CB1", 1, 91 * 16}, {"CB2", 2, 2 * 16}, {"CBA", 3, 16}};
-            for (const Buffer& b : buffers) {
-                D3D11_SHADER_INPUT_BIND_DESC bind{};
-                D3D11_SHADER_BUFFER_DESC bufferDesc{};
-                ID3D11ShaderReflectionConstantBuffer* cbuffer = ok ? reflection->GetConstantBufferByName(b.name) : nullptr;
-                ok = ok && SUCCEEDED(reflection->GetResourceBindingDescByName(b.name, &bind)) && bind.Type == D3D_SIT_CBUFFER &&
-                     bind.BindPoint == b.slot && cbuffer && SUCCEEDED(cbuffer->GetDesc(&bufferDesc)) && bufferDesc.Size == b.size;
-            }
-            D3D11_SHADER_INPUT_BIND_DESC colour{};
-            ok = ok && SUCCEEDED(reflection->GetResourceBindingDescByName("T0", &colour)) && colour.Type == D3D_SIT_STRUCTURED && colour.BindPoint == 0;
-            check(ok, "the visor's axis-centred vertex shader keeps the game's b1[91] and b2[2] and the colour buffer at t0, and ours at b3[1], and binds nothing else");
-        }
-    }
-
     // The SRV turret HUD's eleven pass-through geometry shaders (src/d3d11/srv_turret_hud_shader.h; issue 140): new, so held to their own contract -- the symbol, source name, entry,
     // profile and flags, the text each compiles, and what its DXBC reflects: a Shader Model 5 geometry shader that takes triangles, emits at most three vertices as a triangle
     // strip, takes the output signature of its family's vertex shader element for element and register for register (srv_turret_math.h kSignatures, read from the fxc disassembly
@@ -1144,7 +1100,7 @@ static void selfTest() {
             {"kSrvTurretHudGsKBytecode", "srv turret hud pass-through K", edvr::kSrvTurretHudGsK},
         };
         for (size_t i = 0; i < stm::kSignatureCount; ++i) {
-            auto& shader = coreFixed[coreLegacy.size() + 27 + i];
+            auto& shader = coreFixed[coreLegacy.size() + 26 + i];
             check(!std::strcmp(shader.symbol, contracts[i].symbol) && !std::strcmp(shader.sourceName, contracts[i].name) &&
                   !std::strcmp(shader.entry, "main") && !std::strcmp(shader.profile, "gs_5_0") && shader.alternate == contracts[i].source &&
                   shader.macros == nullptr && !shader.flags1 && !shader.flags2,
@@ -1236,7 +1192,7 @@ static void selfTest() {
             {"kCockpitGlassCondensationOverlayPsBytecode", "cockpit_glass_condensation_overlay_ps", condensationMacros, true, 7, 11},
         };
         for (size_t v = 0; v < 3; ++v) {
-            auto& shader = coreFixed[coreLegacy.size() + 38 + v];
+            auto& shader = coreFixed[coreLegacy.size() + 37 + v];
             const GlassContract& want = contracts[v];
             check(!std::strcmp(shader.symbol, want.symbol) && !std::strcmp(shader.sourceName, want.sourceName) &&
                   !std::strcmp(shader.entry, "main") && !std::strcmp(shader.profile, "ps_5_0") && shader.alternate == edvr::kCockpitGlassLegacyPsHlsl &&

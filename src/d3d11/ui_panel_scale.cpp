@@ -13,7 +13,6 @@
 #include "../common/code_hook.h"               // codeHookNearPage: the data page within rel32 of the sites
 #include "../common/game_build.h"              // gameRva, gamePinMatches: build 337764's addresses, or an unknown build's by signature
 #include "../common/log.h"
-#include "../common/native_render_settings.h"  // edvrQueryNativeRenderSizing: W_out
 #include "../common/runtime_profile.h"         // runtimeFlatProfile: the flat profile's inputs
 
 #include <windows.h>
@@ -685,33 +684,6 @@ UiSsPick chooseSupersampling(float fxcfg) {
             uiSsWhyName(pick.why));
     }
     return pick;
-}
-
-// This frame's inputs, as EDVR has them; false while any is unknown.
-bool gatherInputs(UiPanelInputs* in, uint32_t* askW, uint32_t* askH, float* hmd, float* up, float* down,
-                  float* trueUp, float* trueDown) {
-    *hmd = uiSurfacesHmdQuality();
-    if (!(*hmd > 0.0f)) return false;
-    if (!nativeTemporalAsked(askW, askH) && !nativeTemporalRecommended(askW, askH)) return false;
-    if (!nativeTemporalVerticalTangents(up, down)) return false;
-    if (!nativeTemporalTrueVerticalTangents(trueUp, trueDown)) return false;
-    EdvrNativeRenderSizing s{};
-    uint32_t outW = 0, outH = 0;
-    if (!edvrQueryNativeRenderSizing(EDVR_NATIVE_RENDER_SIZING_VERSION_1, sizeof(s), &s) || s.valid != 1)
-        return false;
-    uiQualityRecommendedFromEyes(s.activeWidth, s.activeHeight, &outW, &outH);
-    in->renderW = uiQualityInternalDim(*askW, *hmd);
-    in->fovTangent = uiQualityFovTangent(*up, *down);
-    in->outputW = outW;
-    in->trueTangent = uiQualityFovTangent(*trueUp, *trueDown);
-    in->target = g_target.load(std::memory_order_acquire);
-    // The size budget's inputs: the .fxcfg's Supersampling as cached (the fallback; the boundary replaces it with the
-    // live one when that is believable, and makes no factor when neither is there), and the display and the 2D
-    // screen's forced width, which only widen the base.
-    in->supersampling = uiSurfacesSupersampling();
-    in->displayW = uiSurfacesDisplayWidth();
-    in->screenW = vscreenModeAppliedWidth();
-    return in->renderW && in->outputW && in->fovTangent > 0.0f && in->trueTangent > 0.0f;
 }
 
 // The flat profile's frame boundary (defined after uiPanelScaleFrameBoundary, which calls it with the key on).

@@ -34,8 +34,6 @@ extern "C" IMAGE_DOS_HEADER __ImageBase;
 #include "../common/texture_lod_bias.h"
 #include "texture_lod_bias_reader.h"
 #include "../common/runtime_profile.h"
-#include "../common/frame_flag.h"
-#include "../common/seat_context.h"   // seatContextPublish: the seat memory's word for the runtime
 #include "../common/guard.h"
 #include "../common/hotkey.h"
 #include "journal_watch.h"
@@ -97,7 +95,6 @@ extern "C" IMAGE_DOS_HEADER __ImageBase;
 #include "frame_ticks.h"     // g_frameTicks: what the Present hook's own work cost, by name
 #include "boundary_tick.h"   // one fault budget per frame-boundary tick
 #include "vscreen.h"
-#include "glitch_frame.h"
 #include "vscreen_res.h"
 #include "celestial_motion.h"
 #include "desktop_vsync.h"  // in VR Elite's Present goes out with sync interval 0: the headset paces the frame, not the monitor
@@ -1298,7 +1295,6 @@ EDVR_BOUNDARY_TICK(tkVscreenReclaimTick, "vscreen_reclaim_tick");
 EDVR_BOUNDARY_TICK(tkExposureReclaimTick, "exposure_reclaim_tick");
 EDVR_BOUNDARY_TICK(tkMtSample, "mt_sample");
 EDVR_BOUNDARY_TICK(tkConfigRefresh, "config_refresh");
-EDVR_BOUNDARY_TICK(tkFrameFlagPeer, "frame_flag_peer");
 EDVR_BOUNDARY_TICK(tkHookReclaim, "hook_reclaim");
 EDVR_BOUNDARY_TICK(tkContextReclaim, "context_reclaim");
 EDVR_BOUNDARY_TICK(tkProbeCensus, "probe_census");
@@ -1550,30 +1546,6 @@ void tickMtSample() {
     }
 }
 
-// frame_flag's layout check (tkFrameFlagPeer), on the config poll's cadence.
-void tickFrameFlagPeer() {
-    // frame_flag's layout check (frame_flag.h). The VR runtime half
-    // can load at any point in the session, so it is asked on this
-    // cadence; the first mismatch is said once.
-    {
-        static bool frameFlagMismatchNoted = false;
-        if (!frameFlagMismatchNoted) {
-            if (const uint32_t theirs = frameFlagPeerMismatch()) {
-                frameFlagMismatchNoted = true;
-                Log::get().note(
-                    "frame_flag: LAYOUT MISMATCH -- this d3d11.dll was built with the "
-                    "shared channel's v%u, the VR runtime half beside it with v%u. They "
-                    "come from different ED-UP builds, so the channel between them is "
-                    "refused: everything that crosses it (the transition-flash hold, "
-                    "the on-foot camera, the intro recentre, the "
-                    "settings menu's door) is absent this session. Reinstall ED-UP so "
-                    "both halves match.",
-                    kFrameFlagVersion, theirs);
-            }
-        }
-    }
-}
-
 void presentFrameBoundary() {
     // THE FRAME NUMBER, ADVANCED AND PUBLISHED BEFORE ANYTHING USES IT.
     //
@@ -1649,7 +1621,7 @@ void presentFrameBoundary() {
     // The game's own journal, polled about once a second: it states the
     // boundaries EDVR used to infer -- gameplay starting (LoadGame) and
     // on-foot sessions beginning (Disembark).
-    tkJournalWatch.run([] { journalWatchTick(); seatContextPublish(); });
+    tkJournalWatch.run([] { journalWatchTick(); });
     tkCelestialStatus.run(tickCelestialStatus);
     // The VR map camera (flat_stationary_camera_capture.h): its watch on the renderer hook, installed and read here once a frame, on the render thread that installs the other hooks. Flat only stands it down.
     tkMapCamera.run([] { mapCameraFrame(); });
@@ -1736,7 +1708,6 @@ void presentFrameBoundary() {
             g_state->fssModeLatchWanted = true;
             journalWatchSetEagerStatus(true);
         });
-        tkFrameFlagPeer.run(tickFrameFlagPeer);
         // The liveness pass, on the same once-a-second cadence. In-place
         // patches are on a table other tools can write too, and one that
         // installs after EDVR and resolves its "original" pointers from a
@@ -2275,18 +2246,6 @@ State& ensureState() {
 }
 
 }  // namespace
-
-// The commander's seat, for the runtime's seat memory (src/openxr/seat_memory.h), which is always on in the VR profile (the setting
-// advanced.cockpit_centre was retired 2026-10-14: keep shipped). In the flat profile the word is cleared to "nobody has written", which the
-// runtime reads as inactive. Called at the first export call (so the runtime's start-up finds it before any frame) and from the journal's tick
-// every frame: a few atomic loads and one compare.
-void seatContextPublish() {
-    static bool wrote = false;
-    if (!wrote) {
-        wrote = true;
-        publishSeatContext(0);
-    }
-}
 
 bool captureFlatProbeShader(char stage, uint64_t hash) {
     if (!g_state || !runtimeFeaturesAllowed() || !hash ||
@@ -2994,11 +2953,6 @@ void hookDevice(ID3D11Device* device) {
                     Config::get().iniName(), probe.c_str());
             }
             installExposureFix(device, ctxMode);
-            // Before the vScreen fixes, which ask it whether it needs their Map
-            // and Unmap hooks. It installs no hooks of its own -- it is driven
-            // from vScreen's Map and Unmap -- so nothing else depends on the
-            // order.
-            installGlitchFrameFix();
             installVScreenFixes(device, ctxMode);
             // visual.intro_video = skip in the flat profile (2026-10-14): armed here, at device creation, before the game opens the ident. vScreen's
             // own install does it too when it has a State; this call does not depend on that and is idempotent beside it.
@@ -3376,7 +3330,6 @@ void shutdownDeviceHooks() {
     uiPanelScaleShutdown();  // fix.ui_quality's four operands, back to the game's
     vertexResyncShutdown();  // the vertex-buffer resync's session line (the hook itself stays; the game's process exit says the line through Log::setExitLine)
     streamBoostShutdown();
-    shutdownGlitchFrameFix();
     shutdownVScreenFixes();
     shutdownExposureFix();
     // The swap-only or live-only probe's bare table, if that was what ran

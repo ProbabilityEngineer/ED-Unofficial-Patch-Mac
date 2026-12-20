@@ -20,7 +20,6 @@
 #include "map_camera_core.h"
 #include "flat_camera_inject.h"
 #include "eye_camera_capture_core.h"
-#include "vr_camera_census_core.h"
 #include "ui_layer.h"
 #include "../common/native_frame.h"
 #include "journal_watch.h"
@@ -73,8 +72,7 @@ struct EyeRefresh {
     uintptr_t camera=0, ctx=0, view=0;
     uint64_t call=0, observedCallerOffset=0, preQpc=0, postQpc=0, sourceEpoch=0;
     uint32_t thread=0, sourceOrdinal=UINT32_MAX, nativeFrame=0, postNativeFrame=0;
-    bool preRead=false, postRead=false, postSeen=false, injected=false;
-    VrCensusSnap pre{}, post{};
+    bool postSeen=false, injected=false;
 };
 struct EyeCapture {
     eyecamera::Window window;
@@ -739,19 +737,6 @@ void eyeSnapshotJson(EyeJson& j,const stationcam::Snapshot& s,unsigned& stages,u
     }
     j.put("],\"placed_written\":%u",emitted);
 }
-void eyeCameraJson(EyeJson& j,const VrCensusSnap& s,bool read) noexcept {
-    if(!read) { j.put("null"); return; }
-    float origin[4]{},axes[12]{},rows[16]{},view[16]{},projection[16]{},vp[16]{};
-    memcpy(origin,s.bytes+(0x50-kVrCensusSnapFrom),sizeof(origin));
-    memcpy(axes,s.bytes+(0x20-kVrCensusSnapFrom),sizeof(axes));
-    memcpy(view,s.bytes+(0x190-kVrCensusSnapFrom),sizeof(view));
-    memcpy(projection,s.bytes+(0x1D0-kVrCensusSnapFrom),sizeof(projection));
-    memcpy(vp,s.bytes+(0x210-kVrCensusSnapFrom),sizeof(vp));
-    const bool composed=vrCensusComposeRows(s,rows);
-    j.put("{\"kind\":%u,\"flags\":%u,\"stored_negative_origin\":",s.u(0x264),s.u(0x250));
-    j.floats(origin,4); j.put(",\"axes\":");j.floats(axes,12);
-    j.pose("cached_view",view,true);j.pose("cached_projection",projection,true);j.pose("cached_vp",vp,true);j.pose("composed_orientation_projection",rows,composed);j.put("}");
-}
 }
 
 void flatStationaryCameraEyeArm(uint32_t selectedLedgerFrame,const wchar_t* stamp) noexcept {
@@ -794,14 +779,13 @@ void flatStationaryCameraEyeRefreshPre(uintptr_t returnSlot,uintptr_t camera,uin
     r.sourceEpoch=g_eyeSourceEpoch;r.sourceOrdinal=g_eyeSourceOrdinal;
     uintptr_t ret=0;const uintptr_t base=s->gameBase.load(std::memory_order_acquire);
     if(sehCopy(nullptr,returnSlot,&ret,sizeof(ret)))r.observedCallerOffset=stationcam::rva(ret,base,s->imageSize);
-    r.preRead=camera && sehCopy(nullptr,camera+kVrCensusSnapFrom,r.pre.bytes,sizeof(r.pre.bytes));
 }
 void flatStationaryCameraEyeRefreshPost(uintptr_t camera,uint64_t callNo,bool injected) noexcept {
     State* s=stateOrNull();if(!s)return;EyeCapture& e=s->eye;
     if(!e.live.load(std::memory_order_acquire) || GetCurrentThreadId()!=e.ownerThread)return;
     const unsigned count=(e.refreshes<eyecamera::kRefresh)?e.refreshes:eyecamera::kRefresh;
     for(unsigned i=count;i>0;--i) {auto& r=e.refresh[i-1];if(r.call!=callNo || r.camera!=camera)continue;
-        r.postSeen=true;r.injected=injected;r.postQpc=eyeQpc();r.postNativeFrame=0;r.postRead=sehCopy(nullptr,camera+kVrCensusSnapFrom,r.post.bytes,sizeof(r.post.bytes));return;}
+        r.postSeen=true;r.injected=injected;r.postQpc=eyeQpc();r.postNativeFrame=0;return;}
 }
 void flatStationaryCameraEyeEnd() noexcept {
     State* s=stateOrNull();if(!s)return;
@@ -817,7 +801,7 @@ bool flatStationaryCameraEyeWrite(const wchar_t* path) noexcept {
     const unsigned sourceCount=calls<eyecamera::kSources?calls:eyecamera::kSources;
     const unsigned refreshCount=e.refreshes<eyecamera::kRefresh?e.refreshes:eyecamera::kRefresh;
     j.put("{\"version\":1,\"capture_id\":\"%s\",\"status\":\"%s\",\"sampled\":%u,\"selected_ledger_frame\":%u,\"ledger_frame\":%u,\"native_render_frame\":%u,\"epoch\":%llu,\"qpc_frequency\":%llu,\"begin_qpc\":%llu,\"end_qpc\":%llu,\"refresh_hook\":\"%s\",\"inflight\":%u,\"source_calls\":%u,\"source_overflow\":%u,\"refresh_calls\":%u,\"refresh_overflow\":%u,\"foreign_refresh_unavailable\":%u,",
-        stamp,e.status,unsigned(e.window.sampled),e.window.selected,e.ledgerFrame,e.nativeFrame,e.epoch,e.frequency,e.beginQpc,e.endQpc,flatCameraInjectObserveStatus(),inflight,calls,calls-sourceCount,e.refreshes,e.refreshes-refreshCount,e.foreignRefresh.load());
+        stamp,e.status,unsigned(e.window.sampled),e.window.selected,e.ledgerFrame,e.nativeFrame,e.epoch,e.frequency,e.beginQpc,e.endQpc,"none",inflight,calls,calls-sourceCount,e.refreshes,e.refreshes-refreshCount,e.foreignRefresh.load());
     j.put("\"source_hook_installed\":%u,\"resolved_mainview_caller_rva\":%llu,",unsigned(s->hook.installed()),stationcam::rva(s->mainViewCaller,s->gameBase.load(std::memory_order_acquire),s->imageSize));
     j.put("\"pose_encoding\":\"Readable lanes retained; nonfinite numeric lanes are null with exact uint32 bits alongside. CameraState XYZ validity is separate from fourth-lane validity; fourth lanes are not assumed homogeneous.\",\"hmd_entity_base\":\"unavailable: entity override identity and execution were not observed\",");
     j.put("\"limits\":{\"sources\":16,\"refreshes\":640,\"stages_written\":192,\"activities_written\":1024,\"placed_written\":64,\"file_bytes\":16777216},\"notes\":\"Original game camera pre-copy precedes EDVR injection/flush. Cached derived pre matrices can be stale. Post is collected only when the existing hook already redirected the return; absent post is unavailable. Source topology is post-original guarded memory, not proof of which activity executed. Same-thread source span is an actual nesting witness; absent span has no direct source join. Parent getter/override execution and HMD activity internals remain unavailable. EDVR pose is separate cached runtime evidence; applied alignment vector is unavailable here. Base/output poses carry raw origin; the legacy stored_negative_origin field is raw camera+0x50, with no sign conversion. Serialization quotas are independent of capture quotas.\",\"context\":{\"gui_known\":%u,\"gui\":%u,\"on_foot\":%u,\"suite_raw_known_bit_256\":%u,\"effective_render_mode\":%u,\"screen_held\":%u,\"previous_frame_screen_named\":%u},\"runtime_pose\":{\"available\":%u,\"frame_sequence\":%llu,\"now_sequence\":%u,\"reference_generation\":%u,\"eye_align_applied_serial\":%u,\"render\":",
@@ -829,8 +813,7 @@ bool flatStationaryCameraEyeWrite(const wchar_t* path) noexcept {
         if(ready) {j.put(",\"epoch\":%llu,\"ledger_frame\":%u,\"native_render_frame\":%u,\"end_native_render_frame\":%u,\"thread\":%u,\"begin_qpc\":%llu,\"end_qpc\":%llu,",r.epoch,r.ledgerFrame,r.nativeFrame,r.endNativeFrame,r.thread,r.beginQpc,r.endQpc);eyeSnapshotJson(j,r.snapshot,stages,activities,placed);}j.put("}");}
     j.put("],\"refreshes\":[");
     for(unsigned i=0;i<refreshCount;++i) {if(i)j.put(",");const auto& r=e.refresh[i];
-        j.put("{\"ordinal\":%u,\"call\":%llu,\"camera\":\"%p\",\"ctx\":\"%p\",\"view\":\"%p\",\"caller_rva\":%llu,\"thread\":%u,\"source_epoch\":%llu,\"source_ordinal\":%u,\"pre_qpc\":%llu,\"post_qpc\":%llu,\"post_seen\":%u,\"post_injected\":%u,\"pre\":",i,r.call,reinterpret_cast<void*>(r.camera),reinterpret_cast<void*>(r.ctx),reinterpret_cast<void*>(r.view),r.observedCallerOffset,r.thread,r.sourceEpoch,r.sourceOrdinal,r.preQpc,r.postQpc,unsigned(r.postSeen),unsigned(r.injected));
-        eyeCameraJson(j,r.pre,r.preRead);j.put(",\"post\":");eyeCameraJson(j,r.post,r.postRead);j.put(",\"native_render_frame\":%u,\"post_native_render_frame\":%u}",r.nativeFrame,r.postNativeFrame);}
+        j.put("{\"ordinal\":%u,\"call\":%llu,\"camera\":\"%p\",\"ctx\":\"%p\",\"view\":\"%p\",\"caller_rva\":%llu,\"thread\":%u,\"source_epoch\":%llu,\"source_ordinal\":%u,\"pre_qpc\":%llu,\"post_qpc\":%llu,\"post_seen\":%u,\"post_injected\":%u,\"pre\":null,\"post\":null,\"native_render_frame\":%u,\"post_native_render_frame\":%u}",i,r.call,reinterpret_cast<void*>(r.camera),reinterpret_cast<void*>(r.ctx),reinterpret_cast<void*>(r.view),r.observedCallerOffset,r.thread,r.sourceEpoch,r.sourceOrdinal,r.preQpc,r.postQpc,unsigned(r.postSeen),unsigned(r.injected),r.nativeFrame,r.postNativeFrame);}
     j.put("],\"serialization\":{\"stages_written\":%u,\"activities_written\":%u,\"placed_written\":%u},\"empty\":%u}",stages,activities,placed,unsigned(!calls&&!e.refreshes));
     const bool flushed=fflush(file)==0;const bool closed=fclose(file)==0;
     const bool ok=j.ok&&flushed&&closed;

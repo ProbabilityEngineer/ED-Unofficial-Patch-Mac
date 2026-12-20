@@ -35,14 +35,6 @@ struct IDXGISwapChain;
 
 namespace edvr {
 
-// GPU ray tangents: physical left/right/up/down magnitudes. The shared
-// vertical pair uses OpenVR's historical pfTop/pfBottom names instead.
-void menuPanelFrustum(int eye, uint32_t w, uint32_t h, float tans[4]);
-void menuPanelSetNativeFrustum(const float tans[4]);
-void menuPanelClearNativeFrustum();
-void* menuPanelCompositeNative(ID3D11Texture2D* src, int eye, const float* bounds,
-                               const float xf[12]);
-
 enum MenuLineStyle : uint8_t {
     kMenuRow = 0,       // label left, value right
     kMenuRowHi = 1,     // the highlighted row
@@ -290,6 +282,7 @@ bool menuPanelFlatRasterReady();
 // How many rasters the panel has taken so far (wraps). A caller that submitted content and wants to know its raster is the live one
 // compares this with the value it read before the submit.
 uint32_t menuPanelRasterSerial();
+uint32_t menuPanelDrawnValue();
 void menuPanelFlatResize();
 
 void menuPanelSetGeometry(const MenuGeometry& g);

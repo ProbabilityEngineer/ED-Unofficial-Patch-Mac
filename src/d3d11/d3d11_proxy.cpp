@@ -22,7 +22,6 @@
 #include "../common/config.h"
 #include "../common/runtime_profile.h"
 #include "../common/d3d11_device_identity.h"
-#include "../common/frame_flag.h"
 #include "../common/game_build.h"
 #include "../common/guard.h"
 #include "../common/iniedit.h"
@@ -223,24 +222,6 @@ void attachToDevice(ID3D11Device* device, IDXGISwapChain* swapChain,
         // device (device_hook.cpp says so in as many words), and the one the
         // game actually renders with is, on every rig measured, the first.
         // AddRef, and never release.
-        //
-        // This pointer is read by openvr_api.dll from a different call
-        // stack entirely, so nothing on that path holds the device alive.
-        // Every other consumer of a device pointer in this DLL runs inside a
-        // hook body where the caller provably does.
-        //
-        // Without the reference this is a use-after-free waiting for a game
-        // that drops its first device, and the smoke logs show the two
-        // devices reported at the SAME ADDRESS on occasion -- the allocator
-        // handing the block straight back, which makes staleness
-        // undetectable by comparing pointers.
-        //
-        // One reference held for the process lifetime. The device outlives
-        // the game either way.
-        if (!edvr::gameDevice()) {
-            device->AddRef();
-            edvr::publishGameDevice(device);
-        }
         edvr::hookDevice(device);
         if (swapChain) {
             edvr::hookSwapChain(swapChain);
@@ -477,8 +458,6 @@ BOOL CALLBACK initOnceCallback(PINIT_ONCE, PVOID, PVOID*) {
     if (edvr::runtimeFeaturesAllowed()) {
         // As early as the profile and the settings allow: Windows fixes a window's DPI awareness when the window is made.
         edvr::nativeResolutionStartup();
-        // The seat memory's setting, before any frame: the runtime's start-up reads it to choose between the stored seat and its own centre.
-        edvr::seatContextPublish();
         edvr::modeWatchStart();  // after the profile lines: the watch's first line follows them (mode_watch.h)
 
         const std::string build = edvr::gameBuildVersion();

@@ -26,13 +26,11 @@
 #include <cstring>
 #include <string>
 
-#include "../common/frame_flag.h"
 #include "../common/freeze_book.h"
 #include "../common/guard.h"
 #include "../common/log.h"
 #include "../common/perf_math.h"
 #include "../common/runtime_profile.h"  // runtimeFlatProfile: which profile the cross-profile cost line names
-#include "../common/slow_test.h"
 #include "../common/timing.h"
 #include "../common/vtable_hook.h"  // vtableWatchDumpRecent, the flip timeline
 #include "device_hook.h"
@@ -47,8 +45,6 @@
 #include "native_timing.h"
 #include "native_perf_history.h"
 #include "native_benchmark_collector.h"
-#include "native_render_labels.h"
-#include "../common/native_render_settings.h"
 #include "../common/config.h"
 
 namespace edvr {
@@ -244,9 +240,6 @@ struct State {
     bool     freezeTestDone = false;
     int      freezeTestMs = 0;
     uint64_t freezeTestArmedMs = 0;
-    // advanced.slow_test_ms (slowTestTick): read at the first frame; the hold runs 40 s from 90 s in (slow_test.h).
-    bool     slowTestRead = false;
-    SlowTestSchedule slowTest;
 
     // The drop log's rate limit, and the last drop for the page.
     uint64_t dropLogMs = 0;
@@ -836,43 +829,6 @@ void freezeTestTick() {
     Sleep(static_cast<DWORD>(s.freezeTestMs));
 }
 
-// A TEST-ONLY TRIGGER, advanced.slow_test_ms (0 = off, the default): ninety seconds into the session the runtime is
-// asked (frame_flag's requestEndFrameHold) to hold every xrEndFrame it makes that many milliseconds longer, inside the
-// call's timed region, and forty seconds later the request is withdrawn. From outside that is a vendor runtime that
-// stalls in xrEndFrame: the runtime's log shows native_end_frame_episode lines (the first call of the stall, then the
-// episode's end) and the slow regime's SLOW, still_slow and end lines naming the vendor's xrEndFrame as the owner
-// (slow_regime.h), and `edup_log.py --freezes` reads them. It slows the game on purpose; it is not a feature, and a
-// value above 0 is logged when it is read. The schedule is slow_test.h's; the runtime half only obeys the request.
-void slowTestTick() {
-    State& s = g_s;
-    if (s.slowTest.done()) return;
-    if (!s.slowTestRead) {
-        s.slowTestRead = true;
-        // The bounds are literals: gen_settings_schema reads them for the menu (slow_test.h's kSlowTestMaxMs is the same 500, pinned by tools\slow_regime_test).
-        const int ms = 0;
-        s.slowTest.arm(stampMs(), ms);
-        if (s.slowTest.on()) {
-            Log::get().note("slow test: slow_test_ms = %d. %llu s from now the runtime holds every xrEndFrame it makes %d ms longer, "
-                            "for %llu s, to test the end-frame episode and slow-regime lines. Set it back to 0.",
-                            ms, static_cast<unsigned long long>(kSlowTestStartMs / 1000), ms, static_cast<unsigned long long>(kSlowTestForMs / 1000));
-        }
-        return;
-    }
-    switch (s.slowTest.tick(nowMs())) {
-        case SlowTestSchedule::Step::Began:
-            requestEndFrameHold(s.slowTest.holdNowMs());
-            Log::get().note("slow test: the hold begins now: every xrEndFrame is held %u ms longer for %llu s.", s.slowTest.holdNowMs(),
-                            static_cast<unsigned long long>(kSlowTestForMs / 1000));
-            break;
-        case SlowTestSchedule::Step::Ended:
-            requestEndFrameHold(0);
-            Log::get().note("slow test: the hold ended. The runtime's frames are as they were.");
-            break;
-        case SlowTestSchedule::Step::None:
-            break;
-    }
-}
-
 // The refresh rate of the output the flat swap chain shows on, in millihertz (perfMonitorNoteSwapChain); 0 until one was read, and always 0 in VR.
 std::atomic<uint32_t> g_refreshMilliHz{0};
 
@@ -970,11 +926,6 @@ bool updateBenchmarkMetadata(State& s, const NativeTimingSnapshot& timing,
     }
     if (!metadata.inputWidth[0]) return false;
     if (refreshMetadata) {
-        NativeRenderLabels labels{};
-        if (nativeRenderLabels(&labels) && labels.valid) {
-            benchmarkCopy(metadata.runtime, sizeof(metadata.runtime), labels.runtimeName);
-            benchmarkCopy(metadata.headset, sizeof(metadata.headset), labels.systemName);
-        }
         const std::string aa = Config::get().getString("fix.temporal_aa", "off");
         const std::string dlss = "none";   // the DLSS model key went with DLSS (ed-metalfx stage 2b)
         benchmarkCopy(metadata.aaMode, sizeof(metadata.aaMode), aa.c_str());
@@ -1327,7 +1278,6 @@ void perfMonitorFrame(ID3D11Device* dev) {
         writeFreezeSummary("periodic", false);
     }
     freezeTestTick();
-    slowTestTick();
 
     if (s.active || (s.activeUntilMs && nowMs() < s.activeUntilMs)) {
         if (dueMs(s.slowMs, kSlowEveryMs)) {
@@ -1502,256 +1452,6 @@ void appendSlowTiles(Tile&& tile, bool flat) {
 }
 }
 
-int perfMonitorTiles(PerfTile* out, int max) {
-    State& s = g_s;
-    if (!out || max <= 0) return 0;
-    int n = 0;
-    auto tile = [&](const char* caption, const char* value, const char* sub) {
-        if (n >= max) return;
-        strncpy(out[n].caption, caption, sizeof(out[n].caption) - 1);
-        out[n].caption[sizeof(out[n].caption) - 1] = 0;
-        strncpy(out[n].value, value, sizeof(out[n].value) - 1);
-        out[n].value[sizeof(out[n].value) - 1] = 0;
-        strncpy(out[n].sub, sub ? sub : "", sizeof(out[n].sub) - 1);
-        out[n].sub[sizeof(out[n].sub) - 1] = 0;
-        ++n;
-    };
-    // Sub-lines are at most about thirty characters: a four-across tile
-    // fits sixteen a line in its face, over two lines.
-    char v[32], sub[40];
-
-    // The interval ring, summarised, and the drops attributed.
-    float present[kRing], busy[kRing];
-    int cnt = 0;
-    const bool native = nativeMenuActive();
-    const NativeTimingSnapshot nativeTiming = nativeTimingSnapshot();
-    const bool haveNativePeriod = native && nativeCpuReady(nativeTiming);
-    const uint64_t historyNow = GetTickCount64();
-    const auto nativeApplicationCpu = s.nativeHistory.applicationCpu(historyNow, 200);
-    const auto nativeApplicationGpu = s.nativeHistory.applicationGpu(historyNow, 200);
-    const auto nativeSubmit = s.nativeHistory.submit(historyNow, 200);
-    const auto nativeWait = s.nativeHistory.wait(historyNow, 200);
-    // The mean over fpsVR's own update window, so the two numbers can be
-    // read side by side. Averaging the whole ten-second ring instead read
-    // about a millisecond under it (flown 2026-09-07).
-    const float recentCpu = recentTimes().threadMs();
-    double edvrBoundary = 0.0;
-    for (int i = 0; i < s.count; ++i) {
-        const Frame& f = ringAt(i);
-        present[cnt] = f.presentMs;
-        const float b = f.presentMs - f.presentWaitMs;
-        busy[cnt] = f.native ? 0.0f : (b > 0.0f ? b : 0.0f);
-        ++cnt;
-        edvrBoundary += f.cpuBoundaryMs;
-    }
-    const PerfStats ps = perfStatsOf(present, cnt);
-    const char* noTiming = "native OpenXR timing unavailable";
-
-    // Row 1: the frame, as fpsVR reports it. On the native path the GPU
-    // and CPU figures are the runtime's own (NativePerfHistory); off it,
-    // the only one left is EDVR's measure of the render thread, the period
-    // less the time blocked in Present. The rows the compositor's frame
-    // timing filled -- app GPU, dropped, by cause, reprojected -- went with
-    // the openvr half that published it (frame_flag v34, 2026-09-23).
-    if (ps.count) {
-        snprintf(v, sizeof(v), "%.1f", perfFpsOf(ps.avgMs));
-        snprintf(sub, sizeof(sub), "fps, period %.1f ms", ps.avgMs);
-        tile("FRAME RATE", v, sub);
-        snprintf(v, sizeof(v), "%.0f", perfFpsOf(ps.p99Ms));
-        snprintf(sub, sizeof(sub), "fps, worst 1%% %.1f ms", ps.p99Ms);
-        tile("1% LOW", v, sub);
-    } else {
-        tile("FRAME RATE", "--", "measuring");
-        tile("1% LOW", "--", "");
-    }
-    // GPU TIME (2026-10-14): the application-render mean when that clock is on; with it off, the census's frame GPU span
-    // (boundary to boundary, one pair a frame). "--" only before the first pair has completed.
-    if (native) {
-        // With the application clock off the series holds the frame GPU work span (noteFrameWork), so its mean is the span's, not the application's.
-        const bool clockOn = gpuFrameSnapshot().enabled;
-        double spanLast = 0.0;
-        const bool spanDone = gpuCensusFrameSpan(&spanLast, nullptr);
-        const bool historyHas = nativeApplicationGpu.count != 0;
-        // The same choice the fps overlay line makes (frame_span_tile.h chooseGpuTime): the tile's application test is the clock alone.
-        const GpuTimeChoice pick = chooseGpuTime(clockOn, clockOn, historyHas, nativeApplicationGpu.meanMs, spanDone, spanLast);
-        const char* reason = clockOn ? noTiming : "frame GPU work span: no sample yet";
-        gpuTimeTileText(pick.source == GpuTimeSource::ApplicationRender, pick.ms, pick.source == GpuTimeSource::WorkSpan, pick.ms,
-                        reason, v, sizeof(v), sub, sizeof(sub));
-        tile("GPU TIME", v, sub);
-    }
-    if (native && nativeApplicationCpu.count) {
-        // The caller work per cycle: the game's thread from one pose wait's
-        // return to the next, submits included. An older runtime sends none,
-        // and its pre-submit time is named as such.
-        const bool preSubmit = nativeCpuPreSubmit(s.nativeHistory);
-        snprintf(v, sizeof(v), "%.1f", nativeApplicationCpu.meanMs);
-        snprintf(sub, sizeof(sub), preSubmit ? "ms; the runtime DLL is older" : "ms game thread per frame");
-        tile(preSubmit ? "CPU PRE-SUBMIT" : "CPU TIME", v, sub);
-    } else if (ps.count && !native) {
-        const PerfStats bs = perfStatsOf(busy, cnt);
-        // EDVR's own clock, and the tile says which figure it is.
-        snprintf(v, sizeof(v), "%.1f", recentCpu > 0.0f ? recentCpu : bs.avgMs);
-        snprintf(sub, sizeof(sub), "ms thread; no app stamps");
-        tile("CPU TIME", v, sub);
-    } else {
-        tile("CPU TIME", "--", native ? "application timing unavailable" : "");
-    }
-
-    // Row 2: the submit.
-    if (native && nativeSubmit.count) {
-        snprintf(v, sizeof(v), "%.1f", nativeSubmit.meanMs);
-        snprintf(sub, sizeof(sub), "ms elapsed; pose wait %.1f", nativeWait.meanMs);
-        tile("SUBMIT WALL", v, sub);
-    } else if (native) {
-        tile("SUBMIT WALL", "--", noTiming);
-    }
-
-    // Row 3: the display and the machine.
-    {
-        uint32_t ew = 0, eh = 0;
-        const bool haveEye = eyeTextureSize(&ew, &eh);
-        const double predicted = s.nativeHistory.predictedPeriod(historyNow);
-        if (native && haveNativePeriod && predicted > 0.0) {
-            snprintf(v, sizeof(v), "%.1f ms", predicted);
-            if (haveEye) snprintf(sub, sizeof(sub), "runtime prediction; %ux%u", ew, eh);
-            else snprintf(sub, sizeof(sub), "runtime prediction");
-        } else if (haveEye) {
-            snprintf(v, sizeof(v), "--");
-            snprintf(sub, sizeof(sub), "%ux%u per eye", ew, eh);
-        } else {
-            snprintf(v, sizeof(v), "--");
-            snprintf(sub, sizeof(sub), "not published yet");
-        }
-        tile(native ? "XR PERIOD" : "DISPLAY", v, sub);
-    }
-    // The slow samplers' tiles: CPU load, GPU load and temperature, VRAM, RAM (the flat Monitor shows the same four: appendSlowTiles).
-    appendSlowTiles(tile, false);
-    {
-        const double frames = cnt > 0 ? static_cast<double>(cnt) : 1.0;
-        if (native) {
-            char xr[32] = "--";
-            const char* xrSub = "native timing unavailable";
-            if (nativeTiming.active && !nativeTiming.invalid && nativeTiming.firstSequence) {
-                if (!nativeTiming.haveDeviceGpu) {
-                    xrSub = "pending";
-                } else {
-                    const auto& sample = nativeTiming.deviceGpu;
-                    const uint64_t age = nativeTimingAge(sample.completedAtMs);
-                    if (sample.status == EdvrNativeGpuDisabled) {
-                        snprintf(sub, sizeof(sub), "disabled; age %llums",
-                                 static_cast<unsigned long long>(age));
-                        xrSub = sub;
-                    } else if (sample.status == EdvrNativeGpuPending) {
-                        snprintf(sub, sizeof(sub), "pending; age %llums",
-                                 static_cast<unsigned long long>(age));
-                        xrSub = sub;
-                    } else if (age > 2000 || sample.status == EdvrNativeGpuStale) {
-                        snprintf(sub, sizeof(sub), "stale; age %llums",
-                                 static_cast<unsigned long long>(age));
-                        xrSub = sub;
-                    } else if (sample.status == EdvrNativeGpuNotSeparate) {
-                        xrSub = "N/A; not separate";
-                    } else if (sample.status == EdvrNativeGpuValid) {
-                        const auto copy = s.nativeHistory.transfer(historyNow, 200);
-                        const auto compose = s.nativeHistory.compose(historyNow, 200);
-                        if (copy.count && compose.count) {
-                            snprintf(xr, sizeof(xr), "%.2f / %.2f", copy.meanMs, compose.meanMs);
-                            snprintf(sub, sizeof(sub), "ms, 200ms mean; XR device only");
-                            xrSub = sub;
-                        } else xrSub = "no recent samples";
-                    } else {
-                        xrSub = "unavailable";
-                    }
-                }
-            }
-            tile("XR COPY/COMPOSE", xr, xrSub);
-        } else {
-            snprintf(v, sizeof(v), "--");
-            snprintf(sub, sizeof(sub), glitchConsumerPresent() ? "no pair yet" : "no openvr half");
-        }
-        if (!native) tile("ED-UP GPU", v, sub);
-        const double total = edvrBoundary / frames +
-                             (s.drawsSampled ? static_cast<double>(s.drawsMsRunning) : 0.0);
-        snprintf(v, sizeof(v), "%.2f", total);
-        if (native) {
-            snprintf(sub, sizeof(sub), "ms/frame; hooks/boundary only");
-        } else if (s.drawsSampled) {
-            snprintf(sub, sizeof(sub), "ms/frame; hooks %.2f", static_cast<double>(s.drawsMsRunning));
-        } else {
-            snprintf(sub, sizeof(sub), "ms/frame; hooks not yet");
-        }
-        tile("ED-UP CPU", v, sub);
-    }
-    {
-        uint32_t t = 0, resets = 0;
-        double avg = 0.0, mx = 0.0, rej = 0.0, clip = 0.0;
-        double temporal = -1.0, sharpen = -1.0;
-        bool trained = false;
-        // The engine fix.temporal_aa names RIGHT NOW, and its own word for
-        // the tile. Trying NVIDIA's totals first and falling through to
-        // AMD's read the engine that ran FIRST: neither total is cleared on
-        // a live switch, so after a dlss -> fsr A/B this tile kept printing
-        // "ms NVIDIA/call" beside a price line that said fsr (the review of
-        // 2026-09-16, F6). temporalPassTrainedTotals answers for the current
-        // engine and writes the word whatever it answers.
-        const char* engineWord = "NVIDIA";
-        if (temporalPassTrainedTotals(&t, &avg, &mx, &resets, &engineWord, nullptr) && t) {
-            temporal = avg;
-            trained = true;
-        } else if (temporalPassTotals(&t, &avg, &mx, &rej, &clip) && t) {
-            temporal = avg;
-        }
-        if (sharpenPassTotals(&t, &avg, &mx) && t) sharpen = avg;
-        if (temporal >= 0.0 && sharpen >= 0.0) {
-            snprintf(v, sizeof(v), "%.1f+%.1f", temporal, sharpen);
-            // The trained-engine figure here is a pooled average over every
-            // call (any role, either eye), not one eye's price -- say so
-            // rather than mislabel it "ms/eye" alongside the sharpen pass,
-            // which genuinely is per eye. trained's format has one %s; the
-            // untrained one has none and simply ignores the extra argument.
-            snprintf(sub, sizeof(sub),
-                     trained ? "ms %s/call + sharpen/eye" : "ms/eye temporal + sharpen",
-                     engineWord);
-        } else if (temporal >= 0.0) {
-            snprintf(v, sizeof(v), "%.2f", temporal);
-            snprintf(sub, sizeof(sub), trained ? "ms/call, %s's pass" : "ms/eye, temporal pass",
-                     engineWord);
-        } else if (sharpen >= 0.0) {
-            snprintf(v, sizeof(v), "%.2f", sharpen);
-            snprintf(sub, sizeof(sub), "ms/eye, sharpen");
-        } else {
-            snprintf(v, sizeof(v), "--");
-            snprintf(sub, sizeof(sub), "no pass running");
-        }
-        tile("ED-UP PASSES", v, sub);
-    }
-    // The display side, which no producer tile can show: the runtime's
-    // predicted period is the display cadence it advertises -- the same ring
-    // value the periodic native-metrics log line prints -- and against the
-    // base rate, a prediction past 1.5x base means the headset is delivering
-    // a throttled display rate (e.g. SteamVR halving 90 Hz to 45 under the
-    // wall) no matter what FRAME RATE's producer cadence reads. No runtime
-    // accepted/completed-frame counter with display timestamps crosses the
-    // ABI, so there is deliberately no measured display-cadence figure here.
-    if (native) {
-        const double predicted = s.nativeHistory.predictedPeriod(historyNow);
-        const double baseMs = s.nativeHistory.basePeriodMs(historyNow);
-        if (predicted > 0.0) {
-            snprintf(v, sizeof(v), "%.1f", 1000.0 / predicted);
-            if (baseMs > 0.0) {
-                snprintf(sub, sizeof(sub), "Hz display (base %.1f)%s", 1000.0 / baseMs,
-                         NativePerfHistory::displayThrottled(predicted, baseMs) ? "; THROTTLED" : "");
-            } else {
-                snprintf(sub, sizeof(sub), "Hz display; base unknown");
-            }
-        } else {
-            snprintf(v, sizeof(v), "--");
-            snprintf(sub, sizeof(sub), "runtime prediction unavailable");
-        }
-        tile("DISPLAY", v, sub);
-    }
-    return n;
-}
 namespace {
 // Long frames (a Present gap over twice the budget, the judge's own test) in the newest `seconds` of the ring.
 int dropsInLast(float seconds) {
@@ -1918,80 +1618,6 @@ void perfMonitorLastDropLine(char* buf, size_t bufLen) {
     const uint64_t ago = nowMs() - s.lastDropMs;
     snprintf(buf, bufLen, "Last long frame %.0f s ago: %.1f ms between Presents. ED-UP events: %s.",
              static_cast<double>(ago) / 1000.0, static_cast<double>(s.lastDropFrameMs), ev);
-    buf[bufLen - 1] = 0;
-}
-void perfMonitorLocalGpuLine(char* buf, size_t bufLen) {
-    if (!buf || !bufLen) return;
-    if (nativeMenuActive()) {
-        const NativeTimingSnapshot timing = nativeTimingSnapshot();
-        const GpuFrameSnapshot snap = gpuFrameSnapshot();
-        const char* label = snap.haveResult && snap.result.source == GpuSpanSource::ApplicationRender
-                                ? "Application render" : "Render to submit";
-        if (!timing.active || !timing.firstSequence) { snprintf(buf, bufLen, "%s: native timing unavailable", label); return; }
-        double spanMs = 0.0;
-        if (!snap.enabled && gpuCensusFrameSpan(&spanMs, nullptr)) {
-            snprintf(buf, bufLen, "Frame GPU work span: %.2f ms (D3D11; first command to last; includes GPU idle inside the frame)", spanMs); return;
-        }
-        if (!snap.enabled) { snprintf(buf, bufLen, "%s: disabled", label); return; }
-        if (!snap.haveResult) { snprintf(buf, bufLen, "%s: pending", label); return; }
-        if (snap.result.reason == GpuSpanReason::Valid && snap.result.sequence < timing.firstSequence) {
-            snprintf(buf, bufLen, "%s: pending (new native session)", label); return;
-        }
-        if (snap.result.reason != GpuSpanReason::Valid) {
-            snprintf(buf, bufLen, "%s: unavailable (%s)", label, gpuFrameReason(snap.result.reason)); return;
-        }
-        const uint64_t age = nativeGpuAge(snap);
-        if (age > 2000) { snprintf(buf, bufLen, "%s: stale", label); return; }
-        snprintf(buf, bufLen, "%s: %.2f ms (elapsed; frame %llu; age %llu ms)", label,
-                 snap.result.outerMs, static_cast<unsigned long long>(snap.result.sourceFrame),
-                 static_cast<unsigned long long>(age));
-        buf[bufLen - 1] = 0;
-        return;
-    }
-    const GpuFrameSnapshot snap = gpuFrameSnapshot();
-    double spanMs = 0.0;
-    if (!snap.enabled && gpuCensusFrameSpan(&spanMs, nullptr)) {
-        snprintf(buf, bufLen, "Frame GPU work span: %.2f ms (D3D11; first command to last; includes GPU idle inside the frame)", spanMs); return;
-    }
-    if (!snap.enabled) { snprintf(buf, bufLen, "Render to submit: disabled"); return; }
-    if (!snap.haveResult) { snprintf(buf, bufLen, "Render to submit: pending"); return; }
-    if (snap.result.reason != GpuSpanReason::Valid) {
-        snprintf(buf, bufLen, "Render to submit: unavailable (%s; D3D11)",
-                 gpuFrameReason(snap.result.reason)); return;
-    }
-    const uint64_t elapsed = GetTickCount64() >= snap.capturedAtMs
-                                 ? GetTickCount64() - snap.capturedAtMs : 0;
-    const uint64_t age = snap.result.ageMs + elapsed;
-    if (age > 2000) { snprintf(buf, bufLen, "Render to submit: stale"); return; }
-    snprintf(buf, bufLen, "Render to submit: %.2f ms (D3D11; frame %llu; age %llu ms)",
-             snap.result.outerMs, static_cast<unsigned long long>(snap.result.sourceFrame),
-             static_cast<unsigned long long>(age));
-    buf[bufLen - 1] = 0;
-}
-void perfMonitorNativeTimingLine(char* buf, size_t bufLen) {
-    if (!buf || !bufLen) return;
-    const NativeTimingSnapshot timing = nativeTimingSnapshot();
-    if (!nativeMenuActive()) { buf[0] = 0; return; }
-    if (!timing.active || !timing.firstSequence) {
-        snprintf(buf, bufLen, "Native wall timing: unavailable");
-        return;
-    }
-    if (timing.invalid) {
-        snprintf(buf, bufLen, "Native wall timing: invalid");
-        return;
-    }
-    if (!timing.haveCpu) {
-        snprintf(buf, bufLen, "Native wall timing: pending");
-        return;
-    }
-    if (nativeTimingAge(timing.capturedAtMs) > 2000) {
-        snprintf(buf, bufLen, "Native wall timing: stale");
-        return;
-    }
-    const auto& f = timing.cpu;
-    snprintf(buf, bufLen, "Wall ms: wait %.1f; temporal %.1f menu %.1f transfer %.1f compose %.1f",
-             timing.waitMs, f.temporalMs[0] + f.temporalMs[1], f.menuMs[0] + f.menuMs[1],
-             f.transferMs[0] + f.transferMs[1], f.composeMs);
     buf[bufLen - 1] = 0;
 }
 int perfMonitorGraph(int which, float* out, int max, float* budgetMs) {

@@ -64,7 +64,6 @@ struct PerfTile {
     char value[24];
     char sub[40];
 };
-int perfMonitorTiles(PerfTile* out, int max);
 
 // The flat profile's Monitor tiles (the F8 menu's Monitor page, off the native path): the rendered rate, its frame time and 1% low; when a bridge exists this
 // session the presented rate, its 1% low and the frame generation factor; then the slow samplers' CPU load, GPU, VRAM and RAM. Returns how many.
@@ -111,15 +110,6 @@ int perfMonitorGraph(int which, float* out, int max, float* budgetMs);
 // included -- wall time, not exclusive CPU execution); "cpu (pre-submit)" is
 // an older runtime's application time, pose wait end to submit only.
 void perfMonitorOverlayLine(char* buf, size_t bufLen);
-
-// The local D3D11 render-to-submit diagnostic, kept separate from SteamVR's
-// compositor numbers. The line reports disabled, pending, invalid, or stale
-// state explicitly rather than treating it as a zero.
-void perfMonitorLocalGpuLine(char* buf, size_t bufLen);
-// Native OpenXR timing is wall time on the serialized owner/producer path:
-// submit spans include blocking and rendezvous, while producer spans include
-// queued GPU work and exclude the XR device. These are never compositor times.
-void perfMonitorNativeTimingLine(char* buf, size_t bufLen);
 
 // DROP ATTRIBUTION (docs/settings-menu.md, "diagnosing drops caused by the
 // mod"). Every frame's ring entry carries what EDVR did in it -- the events

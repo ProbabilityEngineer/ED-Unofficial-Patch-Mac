@@ -23,7 +23,6 @@
 #include <thread>
 #include <vector>
 
-#include "../common/frame_flag.h"
 #include "../common/perf_graph.h"
 #include "../common/guard.h"
 #include "../common/log.h"
@@ -1062,6 +1061,7 @@ ID3D11ShaderResourceView* g_monSrv = nullptr;
 ID3D11Device*             g_monDevice = nullptr;   // borrowed while g_monTex holds its device
 int                       g_monW = 0, g_monH = 0;
 std::atomic<uint32_t>     g_monSerial{0};
+std::atomic<uint32_t>     g_menuDrawn{0};
 std::atomic<uint8_t>      g_monOwner{0};           // the uploaded raster's slotOwner, stored before its serial moves
 MenuGeometry              g_monGeom;               // under g_geomMutex, with g_geom
 
@@ -1410,13 +1410,9 @@ void* compositeInner(void* srcTex, int eye, const float* bounds, const float* xf
         // left eye, right edge of the right); the vertical pair as measured,
         // or derived symmetric from the region's shape when unpublished.
         Params p{};
-        if (flat) {
-            p.tans[0] = p.tans[1] = 1.0f;
-            p.tans[2] = p.tans[3] = static_cast<float>(regionH) /
-                                         static_cast<float>(regionW ? regionW : 1);
-        } else {
-            menuPanelFrustum(eye, regionW, regionH, p.tans);
-        }
+        p.tans[0] = p.tans[1] = 1.0f;
+        p.tans[2] = p.tans[3] = static_cast<float>(regionH) /
+                                     static_cast<float>(regionW ? regionW : 1);
         // Where the panel lands in this eye. Outside it entirely: forward
         // the frame untouched, nothing copied, nothing dispatched. Behind
         // the eye (a look away from a world-anchored panel): the whole
@@ -1555,7 +1551,6 @@ void* compositeInner(void* srcTex, int eye, const float* bounds, const float* xf
                             static_cast<UINT>(box[2]), static_cast<UINT>(box[3]), 1};
             }
             ++g_draws;
-            if (!flat) bumpMenuDrawn();
             if (!g_firstNoted) {
                 g_firstNoted = true;
                 Log::get().note(
@@ -1621,35 +1616,6 @@ void uploadMonitorRaster(ID3D11Device* dev) {
 
 // ---------------------------------------------------------------------------
 
-void menuPanelFrustum(int eye, uint32_t w, uint32_t h, float tans[4]) {
-    if (g_nativeFrustum) { memcpy(tans, g_nativeTans, sizeof(g_nativeTans)); return; }
-    float outer = 1.0f, inner = 1.0f;
-    eyeTangents(&outer, &inner);
-    float rawTop = 0.0f, rawBottom = 0.0f;
-    if (!eyeTangentsVertical(&rawTop, &rawBottom)) {
-        rawTop = rawBottom = (outer + inner) * 0.5f *
-                            static_cast<float>(h) / static_cast<float>(w ? w : 1);
-    }
-    tans[0] = eye == 0 ? outer : inner;
-    tans[1] = eye == 0 ? inner : outer;
-    // OpenVR pfBottom is the +Y edge; pfTop is the -Y edge. The channel
-    // preserves those API names (intro_panel reconstructs the projection
-    // matrix from them), but our ray shader needs physical up then down.
-    // Reversing these displaces a Quest 3 panel and makes it swim on turns;
-    // a symmetric headset conceals the error entirely.
-    tans[2] = rawBottom;
-    tans[3] = rawTop;
-}
-
-void menuPanelSetNativeFrustum(const float tans[4]) { if (tans) { memcpy(g_nativeTans,tans,sizeof(g_nativeTans)); g_nativeFrustum=true; } }
-void menuPanelClearNativeFrustum() { g_nativeFrustum=false; }
-void* menuPanelCompositeNative(ID3D11Texture2D* src, int eye, const float* bounds, const float xf[12]) {
-    if (graphicsRuntimeDisabled() || !src || !xf || eye < 0 || eye > 1) return nullptr;
-    void* out = nullptr;
-    guardedBudget(g_budget, [&] { out = compositeInner(src, eye, bounds, xf); });
-    return out;
-}
-
 bool menuPanelCompositeFlat(IDXGISwapChain* swap) {
     if (!swap || graphicsRuntimeDisabled()) return false;
     MenuGeometry g, mg;
@@ -1712,7 +1678,7 @@ bool menuPanelCompositeFlatTexture(ID3D11Texture2D* back) {
             copied = true;
         }
     }
-    if (copied) bumpMenuDrawn();
+    if (copied) g_menuDrawn.fetch_add(1, std::memory_order_relaxed);
     bool monitorCopied = false;
     if (monitorUp) {
         PanelSource ps;
@@ -1763,6 +1729,7 @@ bool menuPanelFlatRasterReady() { return g_panelSrv != nullptr; }
 uint32_t menuPanelRasterSerial() { return g_rasterSerial.load(std::memory_order_acquire); }
 bool menuPanelMonitorRasterReady() { return g_monSrv != nullptr; }
 uint32_t menuPanelMonitorRasterSerial() { return g_monSerial.load(std::memory_order_acquire); }
+uint32_t menuPanelDrawnValue() { return g_menuDrawn.load(std::memory_order_relaxed); }
 uint8_t menuPanelMonitorRasterOwner() { return g_monOwner.load(std::memory_order_relaxed); }
 
 void menuPanelSubmitMonitor(const MenuContent& c) {

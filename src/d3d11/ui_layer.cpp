@@ -34,7 +34,6 @@
 #include "ui_layer_fxaa.h"  // ...and FXAA, one pass, for light (ui_layer_hud_aa.h parses the choice)
 #include "ui_layer_hud_aa.h"  // hudAaParse: off | light (FXAA) | sharp (SMAA), the one reading the menu and the layer share
 #include "shield_ripple_shaders.h"  // the shield ripple's door pass
-#include "scope_zoom.h"  // the scope lens: right after the ripple at the door
 #include "sharp_weapons.h"  // the weapons layer's source pass, blend states and step bindings
 #include "temporal_shader_bytecode.h"
 #include "draw_state_describe.h"  // viewName, describeBlend/describeDs, shapeOf, dsStateOf
@@ -59,7 +58,6 @@
 #include "ui_surfaces.h"   // the instruments: the target, the frame count, the atlas line
 #include "vscreen.h"       // the raw OM/RS entry points, vScreenIsEyeSized, vScreenPanelSize
 #include "internal_call_scope.h"
-#include "submitted_eye.h"  // F198: the submitted textures' tracker, the marker fix's eye source 'S'
 
 #include "../common/config.h"
 #include "../common/guard.h"
@@ -565,23 +563,6 @@ struct Eye {
     UiLayerFxaa fxaa;
 };
 Eye g_eye[2];
-
-// The scope's gunsight mark rides the weapons layer (A3) but fails alone, and only for the press of the sights it failed in: marks the layer took and no re-issue published for
-// kCrispHdrMissFrames frames in a row, or a layer, 8-bit layer or blend state the mark's take could not make, take the mark back to the scene, magnified with the world as before the
-// arc, until the next press (scopeZoomPressId). The weapons fire, the HUD and the rest of the layer are unaffected, and so is the weapons half's own stand-down above: a creation
-// failure found by the mark never stands the weapons fire down, which tries for itself when it next draws.
-MarkStandDown g_markDown;
-bool markStoodDown() { return g_markDown.active(scopeZoomPressId()); }
-void markStandDown(int eye, uint32_t streak, const char* why) {
-    const uint32_t press = scopeZoomPressId();
-    if (g_markDown.active(press)) return;
-    g_markDown.stand(press);
-    g_eye[0].wMarkMissStreak = g_eye[1].wMarkMissStreak = 0;   // the next press counts afresh
-    scopeZoomNoteMarkStandDown();
-    Log::get().note("scope zoom: the gunsight mark's route through the weapons layer stands down until the next press of the sights (press %u, %s eye, streak %u) -- %s. The mark is drawn in the "
-                    "scene as it always was, magnified with the world, until then (the weapons fire and the rest of the layer are unaffected).",
-                    press, eye == 0 ? "left" : "right", streak, why ? why : "a refusal");
-}
 
 // ------------------------------------------------------------ the draw path
 
@@ -1198,17 +1179,9 @@ void noteToneSight(uint64_t seq, const void* res, int eye, uint8_t outcome) {
     t.nSlots = 0;
 }
 uint32_t g_lostLines = 0;
-// A layer whose frame held the scope's gunsight mark and no weapons fire is lost as a mark (A3): one line a press of the sights says so, and the weapons fire's 24 lines are not spent on it.
-uint32_t g_markLostPress = ~0u;   // the press whose mark-only line was written
-void noteWeaponsLost(int eye, const Eye& e, uint64_t nextSeq, bool markOnly = false) {
-    const uint32_t press = scopeZoomPressId();
-    if (markOnly) {
-        if (g_markLostPress == press) return;
-        g_markLostPress = press;
-    } else {
-        if (g_lostLines >= 24) return;
-        ++g_lostLines;
-    }
+void noteWeaponsLost(int eye, const Eye& e, uint64_t nextSeq, bool /*markOnly*/ = false) {
+    if (g_lostLines >= 24) return;
+    ++g_lostLines;
     static const char* const kOutcome[] = {"admitted", "no eye's content matched", "the 8-bit layer was busy", "a second tonemap for the eye"};
     char sights[900];
     sights[0] = 0;
@@ -1222,13 +1195,12 @@ void noteWeaponsLost(int eye, const Eye& e, uint64_t nextSeq, bool markOnly = fa
         used += static_cast<size_t>(w);
     }
     char label[96];
-    if (markOnly) _snprintf_s(label, _TRUNCATE, "of the scope's gunsight mark alone (press %u of the sights; one line a press)", press);
-    else _snprintf_s(label, _TRUNCATE, "%u (of the first 24 lines)", g_lostLines);
+    _snprintf_s(label, _TRUNCATE, "%u (of the first 24 lines)", g_lostLines);
     Log::get().note(
-        "sharp weapons: lost layer %s: the %s eye's %s content is frame %llu (%u draws, first into %p, %u of them into another "
+        "sharp weapons: lost layer %s: the %s eye's weapons content is frame %llu (%u draws, first into %p, %u of them into another "
         "target) and no tonemap published it; its HUD layer holds frame %llu (%u draws, tonemapped for frame %llu); the next draw into the layer is frame %llu; "
         "the last tonemap-shaped draws seen, newest first: %s.",
-        label, eye == 0 ? "left" : "right", markOnly ? "gunsight mark" : "weapons", static_cast<unsigned long long>(e.wSeq), e.wDraws, e.wTarget, e.wOtherTargets,
+        label, eye == 0 ? "left" : "right", static_cast<unsigned long long>(e.wSeq), e.wDraws, e.wTarget, e.wOtherTargets,
         static_cast<unsigned long long>(e.hdrSeq), e.hdrDraws, static_cast<unsigned long long>(e.hdrToneSeq),
         static_cast<unsigned long long>(nextSeq), n ? sights : "none yet");
 }
@@ -2392,16 +2364,7 @@ bool beginInner(ID3D11DeviceContext* ctx, int which) {
                 weaponsStandDown(why);
             }
         }
-        if (lost.mark) {
-            if (!lost.fire && !lost.glass) noteWeaponsLost(g_draw.eye, e, g_draw.seq, true);
-            if (++e.wMarkMissStreak >= kCrispHdrMissFrames) {
-                char why[200];
-                _snprintf_s(why, _TRUNCATE,
-                            "the gunsight mark's weapons-layer content reached no tonemap for %u consecutive frames (the mark was taken out of the scene but never came back)",
-                            kCrispHdrMissFrames);
-                markStandDown(g_draw.eye, e.wMarkMissStreak, why);
-            }
-        }
+        if (lost.mark && !lost.fire && !lost.glass) noteWeaponsLost(g_draw.eye, e, g_draw.seq, true);
     }
     // Recreating an idle target can require a clear within this frame; it
     // does not mean content from an earlier frame was lost.
@@ -2744,7 +2707,6 @@ bool beginInner(ID3D11DeviceContext* ctx, int which) {
         ++g_win.redirected;
         ++g_sessionRedirected;
         noteTaken(g_draw.family, g_draw.eye, layerW, layerH);
-        if (g_draw.family == UiLayerFamily::kScopeMark) scopeZoomNoteMark(static_cast<uint32_t>(g_draw.eye), g_draw.seq, g_draw.markPath);   // the press line's marks per eye and path
         // The on-foot maps gate gave the layer the 2D screen (a TAKE; the route's re-issue, where the game's own draw lands in
         // its eye, is not): this eye's picture is the layer's, and the door may run layer-only for it (uiLayerDoorLayerOnly).
         if (g_draw.family == UiLayerFamily::kScreen && !g_draw.hdr && !g_draw.reissue && detail::g_uiLayerMapsOn) {
@@ -4198,11 +4160,6 @@ void appendScopeMarkIdentity(char* detail, size_t cap, const UiBlendRt* gameBlen
 
 }  // namespace
 
-static_assert(static_cast<uint32_t>(UiMarkDepth::kUntested) == scopezoom::kMarkPathUntested && static_cast<uint32_t>(UiMarkDepth::kSeeded) == scopezoom::kMarkPathSeeded &&
-                  static_cast<uint32_t>(UiMarkDepth::kSeededReadOnly) == scopezoom::kMarkPathSeededReadOnly && static_cast<uint32_t>(UiMarkDepth::kTestsOff) == scopezoom::kMarkPathTestsOff &&
-                  static_cast<uint32_t>(UiMarkDepth::kRefused) == scopezoom::kMarkPaths,
-              "the press line's mark depth paths are the layer's");
-
 bool uiLayerDecide(ID3D11DeviceContext* ctx, int familyInt, bool verdictForwards,
                    bool substituted, int knownEye) {
     g_lastDecision = 0;
@@ -4240,8 +4197,6 @@ bool uiLayerDecide(ID3D11DeviceContext* ctx, int familyInt, bool verdictForwards
     // (asked for that family alone).
     // The two halves are independent: the weapons fire is its own, every other family fix.ui_quality's.
     f.familyEnabled = uiLayerFamilyEnabled(family, detail::g_uiQualityLive, g_weaponsLive, g_rippleLive);
-    // The scope's gunsight mark has a stand-down of its own beside the weapons half's, for the press of the sights it happened in: the mark goes back to the scene alone.
-    if (family == UiLayerFamily::kScopeMark && markStoodDown()) f.familyEnabled = false;
     // The ripple's first-draw checks (R1): until both pass the 820E draw stays in the scene, and a failure stands the ripple down to stock.
     if (family == UiLayerFamily::kShieldRipple && f.familyEnabled) f.familyEnabled = rippleR1Allows(ctx);
     if (family == UiLayerFamily::kScreen) ++g_win.screenAsked;
@@ -5203,11 +5158,8 @@ bool crispTakeReady(ID3D11DeviceContext* ctx, int eye) {
 }
 
 bool weaponsTakeReady(ID3D11DeviceContext* ctx, int eye, bool forMark) {
-    // A creation failure belongs to the family that asked: the weapons fire's stands the weapons half down for the session, as it always did; the mark's stands the mark down alone, for the
-    // press (markStandDown), and leaves the weapons half untouched, so the weapons fire tries for itself at its next draw.
     const auto fail = [&](const char* why) {
-        if (forMark) markStandDown(eye, g_eye[eye].wMarkMissStreak, why);
-        else weaponsStandDown(why);
+        if (!forMark) weaponsStandDown(why);
         return false;
     };
     if (!ensureWeaponsLayerFor(ctx, eye, forMark ? "the scope's gunsight mark" : "the weapons fire")) return fail("the weapons layer could not be created");
@@ -6495,25 +6447,6 @@ void uiLayerCrispToneEnd(ID3D11DeviceContext* ctx) {
                             eye == 0 ? "left" : "right", plan.sourcePass ? "by tonemap difference, T(F_up + L) - T(F_up) through the game's own tonemap draw" : "by the plain add", e.w, e.h);
         }
     }
-    if (hadWeapons && e.wMarks) {
-        // The scope's gunsight mark has lines of its own, for a frame that held a mark whether or not weapons fire was in the layer too (the composite is the layer's, and the weapons
-        // lines above say it for the fire): the first eye-frame it was carried by the tonemap difference, and, at most once a press of the sights, why a frame was composited plain.
-        // The press line counts both (composites matched/plain/none).
-        static bool markEngagedNoted = false;
-        static uint32_t markPlainPress = ~0u;
-        if (plan.sourcePass && !markEngagedNoted) {
-            markEngagedNoted = true;
-            Log::get().note("scope zoom: the gunsight mark in the %s eye's weapons layer was composited by tonemap difference -- T(F_up + M) - T(F_up) through the game's own tonemap draw, "
-                            "%ux%u, the stock brightness.",
-                            eye == 0 ? "left" : "right", e.w, e.h);
-        }
-        if (!plan.sourcePass && markPlainPress != scopeZoomPressId()) {
-            markPlainPress = scopeZoomPressId();
-            Log::get().note("scope zoom: the gunsight mark in the %s eye's weapons layer was composited by the plain add in press %u of the sights (brighter than stock) -- %s; counted in the "
-                            "press line (composites matched/plain/none), one line a press.",
-                            eye == 0 ? "left" : "right", markPlainPress, plainWhy ? plainWhy : "the matched composite was not planned for the frame");
-        }
-    }
     if (!crispToneSeenBefore(static_cast<uint8_t>(CrispToneDecline::kCount), vs, ps)) {
         Log::get().note("crisp hud: tonemap re-issue engaged (%s, vs %016llX ps %016llX) -- the %s "
                         "eye's HDR HUD layer (%ux%u) is tonemapped into its 8-bit layer at ps t%d, "
@@ -6909,28 +6842,10 @@ const void* uiLayerSubmittedTarget(uint32_t eye) {
     return eye <= 1 ? g_eye[eye].submitted : nullptr;
 }
 
-// F198: the submitted textures with their sizes, for the eye source 'S' (submitted_eye.h). Plain state: treat (which insists on the render thread) writes it and the
-// draws on that thread read it.
-namespace {
-submittedeye::Tracker g_submittedEyes;
-}  // namespace
-
-void uiLayerNoteSubmittedSized(uint32_t eye, const void* submitted, uint32_t width, uint32_t height) {
-    if (eye > 1) return;
-    g_submittedEyes.note(static_cast<int>(eye), submitted, width, height, 0);
-}
-
-int uiLayerEyeOfSubmitted(const void* res) {
-    return g_submittedEyes.eyeOf(res);
-}
-
 bool uiLayerDoorFromPass(uint32_t eye) {
     return eye <= 1 && g_eye[eye].doorFromPass;
 }
 
-uint32_t g_eyeSinceRearm = 1u << 30;    // composites since the last re-arm (huge: none in force; the native on-foot mode edges that re-armed it went with VR)
-uint32_t g_eyeSwapStreak = 0;           // consecutive swapped composites (F30: at every composite, re-arm or not)
-constexpr uint32_t kEyeRearmWindow = 2000, kEyeSwapPersist = 30;
 ID3D11Texture2D* uiLayerComposite(uint64_t sequence, uint32_t eye, ID3D11Texture2D* frame,
                                   const uint32_t region[4], const float layerUv[4], bool ownedFrame, bool resolved) {
     // The flat adapter's ask for this composite (uiLayerFlatSetEdgeSmoothing), taken whatever happens below so it never carries to another call.
@@ -6940,23 +6855,6 @@ ID3D11Texture2D* uiLayerComposite(uint64_t sequence, uint32_t eye, ID3D11Texture
     if (eye > 1 || !frame || !region || !layerUv) return nullptr;
     g_seedCensus.door(eye, sequence);
     Eye& e = g_eye[eye];
-    // C1a (crisp_reticle.h): while the crisp arming is up, each eye-frame reaching the composite is counted for the press line, with whether a gunsight quad had been taken into the eye's
-    // weapons layer in that frame (the test the mark's composite count below makes). Outside a press of the sights the arming is down: one relaxed load.
-    if (scopeZoomCrispArmed()) scopeZoomNoteCrispFrame(eye, e.wMarks != 0 && e.wSeq == sequence);
-    // The scope's gunsight mark (A3): an eye-frame whose weapons layer held a mark is counted once, as the composite below served it -- the tonemap difference, the plain add, or not
-    // at all (the layer's content never reached the picture) -- whichever way this function returns. The press line states the three counts.
-    struct MarkFrame {
-        Eye& e;
-        uint64_t sequence;
-        bool composited = false;
-        ~MarkFrame() {
-            if (!e.wMarks || e.wSeq != sequence || e.wMarkNotedSeq == sequence) return;
-            e.wMarkNotedSeq = sequence;
-            scopeZoomNoteMarkComposite(!composited || e.wPubSeq != sequence ? scopezoom::kMarkCompositeNone
-                                       : e.wPubMatched                      ? scopezoom::kMarkCompositeMatched
-                                                                            : scopezoom::kMarkCompositePlain);
-        }
-    } markFrame{e, sequence};
     // The shield ripple: the picture is rewritten over the bubble's coverage BEFORE the weapons/HUD composite below (the ripple must not touch them). A frame
     // that is not EDVR's own comes back rewritten in EDVR's copy of it, which stands in for it from here on.
     Ptr<ID3D11Texture2D> rewritten;
@@ -6970,86 +6868,10 @@ ID3D11Texture2D* uiLayerComposite(uint64_t sequence, uint32_t eye, ID3D11Texture
         frame = rewritten.Get();
         ownedFrame = false;
     }
-    // The scope lens (scope_zoom.h): the aiming (right) eye's picture inside the scope's frame, magnified by the game's zoom, after the upscaler and RCAS and before the weapons/HUD
-    // composite (which must not be magnified). A frame EDVR rewrites in full every frame, or the ripple's private copy of one, is written in place; any other comes back as the lens's
-    // own copy, which stands in for it from here on. The frame must be the upscaler's picture (e.doorFromPass): the lens reads its c unjittered. F202: with no temporal mode running
-    // (g_temporal false: fix.temporal_aa, the gate temporalPassWantsFssChrome reads) the game's own picture is that picture, unjittered, and the lens takes it (scopezoom::lensPictureResolved;
-    // with a mode running the answer is e.doorFromPass, as before). The gunsight mark (C1a) rides the weapons layer, which is not live then: it stays in the scene and is magnified with
-    // the picture. A frame that is not EDVR's own comes back as the lens's copy, and the share the runtime makes of the right eye's finished picture to the left (F106) is taken after this.
-    // B3: the left eye's picture, copied for that lens before the left eye's own UI composite (the part of it the lens may read, when the left eye is drawn as the zoomed view).
-    if (eye == 0 && scopeZoomWanted()) {
-        guarded("scopeZoom.leftDoor", [&] {
-            ScopeZoomLeftArgs leftArgs;
-            leftArgs.sequence = sequence;
-            leftArgs.frame = frame;
-            leftArgs.region = region;
-            leftArgs.resolved = e.doorFromPass;
-            scopeZoomLeftDoor(leftArgs);
-        });
-    }
-    if (eye == 1 && scopeZoomWanted()) {
-        guarded("scopeZoom.door", [&] {
-            ScopeZoomDoorArgs lensArgs;
-            lensArgs.eye = eye;
-            lensArgs.sequence = sequence;
-            lensArgs.frame = frame;
-            lensArgs.region = region;
-            lensArgs.inPlace = ownedFrame || rewritten;
-            lensArgs.resolved = scopezoom::lensPictureResolved(e.doorFromPass, g_temporal);
-            lensArgs.gameOwn = lensArgs.resolved && !e.doorFromPass;
-            Ptr<ID3D11Texture2D> lensCopy;
-            scopeZoomDoor(lensArgs, &lensCopy);
-            if (lensCopy) {
-                rewritten = lensCopy;
-                frame = rewritten.Get();
-                ownedFrame = false;
-            }
-        });
-    }
     if (!e.srv || !e.rtv || e.compositedSeq == sequence) return handOn();
     const bool hasUi = e.seq == sequence && e.draws;
     if (!hasUi) return handOn();
     e.compositedSeq = sequence;
-    {
-        // The eye check: did the UI this layer holds leave the target the
-        // game submitted (or copied into what it submitted) for THIS eye?
-        ++g_eyeSinceRearm;
-        const void* mine = e.submittedSeq == sequence ? e.submitted : nullptr;
-        const void* theirs = g_eye[1 - eye].submitted;  // this frame's or last: stable textures
-        const void* copied = e.copiedSeq == sequence ? e.copiedTo : nullptr;
-        if (!mine || mine == theirs) {
-            ++g_win.eyeUntold;
-        } else if (e.target == mine || copied == mine) {
-            ++g_win.eyeMatched;
-            g_eyeSwapStreak = 0;
-        } else if (theirs && (e.target == theirs || copied == theirs)) {
-            // The game's Submit says this UI belongs to the other eye. Inside a re-arm window the mismatch is tolerated for
-            // kEyeSwapPersist composites (this eye's composite is skipped); a mismatch that persists stands down.
-            // F30: the swap is skipped and counted at every composite, re-arm or not. The layer stands down only after kEyeSwapPersist
-            // consecutive swapped composites; a matched composite resets the streak (above).
-            ++g_win.eyeSwapped;
-            const bool rearmed = g_eyeSinceRearm <= kEyeRearmWindow;
-            if (++g_eyeSwapStreak < kEyeSwapPersist) {
-                if (g_eyeSwapStreak == 1) {
-                    Log::get().note("ui quality: layer: the %s eye's layer holds UI from the other eye's target (mine %p, theirs %p, target %p, "
-                                    "copied %p): skipped, streak 1 of %u (a native on-foot re-arm %s in force)",
-                                    eye == 0 ? "left" : "right", mine, theirs, e.target, copied, static_cast<unsigned>(kEyeSwapPersist),
-                                    rearmed ? "is" : "is not");
-                }
-                return nullptr;
-            }
-            Log::get().note(
-                "ui quality: layer: the %s eye's layer holds UI from the target the game submitted for the %s eye (mine %p, theirs %p, target %p, "
-                "copied %p) -- %u composites in a row. The eye rule (first target of a frame = left) is backwards on this rig.",
-                eye == 0 ? "left" : "right", eye == 0 ? "right" : "left", mine, theirs, e.target, copied, static_cast<unsigned>(g_eyeSwapStreak));
-            g_eyeStoodDown = true;   // F30: the frame boundary re-arms it on the next native render-mode edge
-            standDown(rearmed ? "the eye check found the layer's eyes swapped after a native on-foot re-arm (persistent)"
-                              : "the eye check found the layer's eyes swapped");
-            return nullptr;
-        } else {
-            ++g_win.eyeUntold;
-        }
-    }
     if (graphicsRuntimeDisabled()) return nullptr;
     const bool useMult = e.mSrv && e.mSeq == sequence;
     ID3D11Texture2D* result = nullptr;
@@ -7057,7 +6879,6 @@ ID3D11Texture2D* uiLayerComposite(uint64_t sequence, uint32_t eye, ID3D11Texture
     const bool ran = guardedBudget(g_compositeBudget, [&] {
         result = compositeInner(e, eye, frame, region, layerUv, useMult, ownedFrame, &why, aaMode);
     });
-    markFrame.composited = result != nullptr;
     if (!result) {
         ++g_win.compositeRefused;
         // The UI of this frame is in the layer and will not reach the eye:
@@ -7343,7 +7164,6 @@ void releaseDeviceObjects() {
     }
     g_rip.csTried = false;
     g_rip.stage.Reset();
-    scopeZoomRelease();   // the scope lens's passes, buffers and copies (scope_zoom.cpp)
     g_rip.check = 0;
     g_rip.filter = 0;
     g_rip.gainZ = g_rip.gainY = 0.0f;

@@ -20,21 +20,15 @@
 #include "../common/default_flat_ini.h"
 #include "../common/fps_overlay_mode.h"
 #include "../common/runtime_profile.h"
-#include "../common/terrain_checkerboard_notice.h"   // tcn:: (the VR status hint below; goes with the profile fold)
-#include "../common/frame_flag.h"
 #include "../common/guard.h"
 #include "../common/hotkey.h"
 #include "flat_notice_queue.h"
 #include "../common/iniedit.h"
 #include "../common/log.h"
-#include "../common/native_render_settings.h"
-#include "../common/openxr_resolution_entries.h"
-#include "../common/parallel_projection_notice.h"
 #include "../common/proxy.h"
 #include "../common/star_glow.h"        // starGlowPercent: the Star glow row's hint follows the setting
 #include "../common/timing.h"
 #include "../common/temporal_mode.h"
-#include "../common/vr_supersample_notice.h"
 #include "../common/vscreen_fit.h"
 #include "aa_compare.h"     // aaCompareNoteMenuEdit(): an F8 pick of the AA mode ends an AA comparison
 #include "../common/aa_compare.h"   // aacmp::noticeText: notice cards are at least as wide as F7's off notice
@@ -50,7 +44,6 @@
 #include "joy_watch.h"
 #include "menu_edit_hold.h"
 #include "menu_write.h"
-#include "menu_aim_prompt.h"    // F177: the aiming choice at start: the page's words, the trigger, the writes
 #include "menu_flat_rows.h"
 #include "menu_flat_status.h"
 #include "menu_flat_status_layout.h"
@@ -63,8 +56,6 @@
 #include "menu_flat_layout.h"
 #include "menu_pages.h"
 #include "menu_restart.h"
-#include "native_menu.h"
-#include "native_render_labels.h"
 #include "menu_schema.h"
 #include "perf_monitor.h"
 #include "sharpen_pass.h"
@@ -73,7 +64,6 @@
 #include "ui_layer_math.h"  // uiQualityParse: the HUD Anti-Aliasing row dims while fix.ui_quality is off (or the anti-aliasing is), UI quality read as the layer reads it
 #include "flat_ui_layer.h"   // flatUiLayerHudToneMergedRecently: the HUD Anti-Aliasing row's hint at SS >= 1.0
 #include "ui_layer_hud_aa.h"  // hudAaParse/hudAaWord: the HUD Anti-Aliasing row shows and steps off | light | sharp
-#include "vscreen.h"        // vScreenRenderBelowEye: Elite's Supersampling below 1, from the sizes
 #include "concourse_pane.h"     // concoursePaneTakeToast: the concourse window mode's toast (TEMPORARY, docs\concourse-cull-2026-11-05.md)
 #include "hdr_output.h"         // hdrOutputOn: whether HDR is running, for the HDR white rows
 #include "hdr_output_rules.h"   // the peak tracking (peakTrackNits) and the nits ranges
@@ -135,7 +125,7 @@ constexpr uint64_t kMonitorRefreshMs = 250;
 // R twice within this long resets a row to its shipped value.
 constexpr uint64_t kResetArmMs = 3000;
 
-enum class EntryKind { Setting, Action, Heading, PluginSetting, Approval, AimChoice };
+enum class EntryKind { Setting, Action, Heading, PluginSetting, Approval };
 
 struct Entry {
     EntryKind   kind = EntryKind::Setting;
@@ -144,8 +134,7 @@ struct Entry {
     int         pluginSetting = -1; // index into g_pluginRows.rows() for PluginSetting
     uint32_t    candidateId = 0;    // plugin manager candidate id for Approval; looked up when drawn and when activated
     const char* text = "";       // for Heading
-    bool        note = false;    // a Heading drawn as a line of small text (F177's page), not as a group heading
-    int         choice = -1;     // for AimChoice: the row of menu_aim_prompt.h (F177)
+    bool        note = false;    // a Heading drawn as a line of small text, not as a group heading
 };
 
 struct Page {
@@ -281,13 +270,6 @@ struct State {
     bool        dimRowsGenSeen = false;
     unsigned    dimRows = 0;
     int         mfxAsFsrShown = 0;   // flatRuntimeMfxAsFsr as the page was last drawn (mfxAsFsrTick)
-    // Elite's Supersampling below 1.0 in VR (vr_supersample_notice.h, design section 83): the headset toast is said once a
-    // session, the Status line and the settings pages' note whenever vScreen has measured it. Never in a flat session.
-    bool        vrSupersamplingToasted = false;
-    // Parallel projection left on for a canted Pimax (parallel_projection_notice.h, docs/canted-projection.md): decided once a menu session,
-    // at the first tick that holds the eye poses and the headset's names. The notice is the toast (said then) and the Status page's hint.
-    // The latch belongs to the session nativeMenuSessionId names, so a close or a new session starts it again.
-    ppn::SessionLatch parallelProjection;
     float alpha = 0.0f;
     uint64_t openedMs = 0;
     uint64_t lastInputMs = 0;
@@ -301,12 +283,6 @@ struct State {
     bool badgeLinesNoted = false;
     bool contentDirty = true;
     bool developerBuilt = false;
-
-    // The graphics provider publishes the live OpenXR view bounds after the
-    // native session starts.  Keep the last coherent snapshot so the menu
-    // can preview a restart value without constructing a runtime of its own.
-    EdvrNativeRenderSizing renderSizing{};
-    bool renderSizingAvailable = false;
 
     KeyRepeat keys[12];
     bool shiftHeld = false;
@@ -421,21 +397,6 @@ struct State {
     std::string lastWrite;
     std::vector<std::string> menuWroteDotted;  // one-shot suppression of outside-edit toasts
 
-    // F177: the aiming choice at start (menu_aim_prompt.h). The two settings it reads are cached at each configure, the rest is the page's own life.
-    bool     aimPromptKeyOn = true;        // menu.aim_choice_prompt
-    bool     nativeOnFootKeyOn = true;     // fix.native_on_foot
-    bool     aimPromptUp = false;          // the page is the one on screen
-    bool     aimPromptWide = false;        // its card is still on screen (it stays through the fade-out, so the geometry and the raster agree)
-    bool     aimPromptShown = false;       // it opened once this session: never again
-    bool     aimPromptPicked = false;      // a choice was made, so the close says so and not "later"
-    bool     aimPromptNoted = false;       // the "not shown" reason was said
-    bool     aimPromptGaveUp = false;      // the open failed kRetryMax times with the door ready
-    int      aimPromptReturnPage = 0;      // the page the menu showed before it
-    int      aimPromptFailedWithDoor = 0;  // open attempts that failed with the door ready (F190: a try without the door is waiting, never counted)
-    uint64_t aimPromptNextTryMs = 0;
-    aimprompt::Door aimPromptDoor;         // F190: when the door was first ready in this stretch of the VR profile (cleared at a profile switch); the page opens 2 s after
-    bool     aimPromptAfterSwitch = false; // F190: this stretch of the VR profile began with a live switch from flat, so the shown line says so
-
     // The reset-to-shipped arm.
     int      resetArmedEntry = -1;
     uint64_t resetArmedMs = 0;
@@ -506,11 +467,6 @@ std::string boolWord(bool on, const std::string& current) {
 
 // What a step or a typed value writes into the file (menu_schema.h): 0.30 -> 0.3, 1.00 -> 1.0.
 std::string formatNumber(double v, int precision) { return menuFileNumber(v, precision); }
-
-bool isOpenxrRenderScaleRow(const MenuRowDef& d) {
-    return strcmp(d.section, "fix") == 0 &&
-           strcmp(d.key, "openxr_resolution") == 0;
-}
 
 // fix.temporal_aa_model (the DLSS preset row): NVIDIA's reconstruction
 // model, which only DLSS and DLAA read (temporal_mode.h). It stays on the
@@ -820,437 +776,9 @@ bool parseVscreenWidth(const std::string& text, uint32_t* out) {
     return true;
 }
 
-bool coherentNativeRenderSizing(const EdvrNativeRenderSizing& sizing) {
-    if (sizing.size != sizeof(sizing) ||
-        sizing.version != EDVR_NATIVE_RENDER_SIZING_VERSION_1 ||
-        sizing.valid != 1 || sizing.generation == 0 ||
-        !std::isfinite(sizing.requestedScale) ||
-        !std::isfinite(sizing.effectiveScale) || sizing.reserved != 0) {
-        return false;
-    }
-    const float expected = edvr::native_render::effectiveScale(
-        sizing.requestedScale, sizing.eyes, 2);
-    if (std::fabs(expected - sizing.effectiveScale) > 0.0001f) return false;
-    for (unsigned eye = 0; eye < 2; ++eye) {
-        const EdvrNativeRenderViewBounds& bounds = sizing.eyes[eye];
-        if (!bounds.originalWidth || !bounds.originalHeight ||
-            !bounds.maxWidth || !bounds.maxHeight ||
-            bounds.originalWidth > bounds.maxWidth ||
-            bounds.originalHeight > bounds.maxHeight ||
-            !sizing.activeWidth[eye] || !sizing.activeHeight[eye] ||
-            sizing.activeWidth[eye] > bounds.maxWidth ||
-            sizing.activeHeight[eye] > bounds.maxHeight) {
-            return false;
-        }
-        if (sizing.activeWidth[eye] != edvr::native_render::scaledDimension(
-                bounds.originalWidth, bounds.maxWidth, sizing.effectiveScale) ||
-            sizing.activeHeight[eye] != edvr::native_render::scaledDimension(
-                bounds.originalHeight, bounds.maxHeight, sizing.effectiveScale)) {
-            return false;
-        }
-    }
-    return true;
-}
-
-bool readNativeRenderSizing(EdvrNativeRenderSizing* out) {
-    if (!out) return false;
-    EdvrNativeRenderSizing candidate{};
-    if (!edvrQueryNativeRenderSizing(EDVR_NATIVE_RENDER_SIZING_VERSION_1,
-                                     sizeof(candidate), &candidate) ||
-        !coherentNativeRenderSizing(candidate)) {
-        return false;
-    }
-    *out = candidate;
-    return true;
-}
-
-// The shared formatter, so the label, the hint, the tooltip and the
-// graphics log cannot disagree on 180 versus 180.0.
-std::string percentText(float scale) {
-    return edvr::native_render::formatPercent(scale * 100.0f) + "%";
-}
-
-std::string dimensionsText(uint32_t w, uint32_t h) {
-    char text[32];
-    snprintf(text, sizeof(text), "%ux%u", w, h);
-    return text;
-}
-
-std::string megapixelsText(uint32_t w, uint32_t h) {
-    char text[32];
-    snprintf(text, sizeof(text), "%.1f MP", edvr::native_render::megapixels(w, h));
-    return text;
-}
-
-std::string eyeDimensions(const EdvrNativeRenderSizing& sizing, float scale) {
-    const float effective = edvr::native_render::effectiveScale(
-        scale, sizing.eyes, 2);
-    const uint32_t width[2] = {
-        edvr::native_render::scaledDimension(sizing.eyes[0].originalWidth,
-                                             sizing.eyes[0].maxWidth, effective),
-        edvr::native_render::scaledDimension(sizing.eyes[1].originalWidth,
-                                             sizing.eyes[1].maxWidth, effective)};
-    const uint32_t height[2] = {
-        edvr::native_render::scaledDimension(sizing.eyes[0].originalHeight,
-                                             sizing.eyes[0].maxHeight, effective),
-        edvr::native_render::scaledDimension(sizing.eyes[1].originalHeight,
-                                             sizing.eyes[1].maxHeight, effective)};
-    char text[96];
-    if (width[0] == width[1] && height[0] == height[1]) {
-        snprintf(text, sizeof(text), "%ux%u", width[0], height[0]);
-    } else {
-        snprintf(text, sizeof(text), "L%ux%u R%ux%u", width[0], height[0],
-                 width[1], height[1]);
-    }
-    return text;
-}
-
-// ---------------------------------------------------------------------------
-// fix.openxr_resolution: a list of per-headset widths, of which the row shows
-// only the worn headset's (docs/openxr-resolution-per-headset-2026-09-14.md,
-// "Menu"). Everything below reads the sizing and the labels LIVE rather than
-// from s.renderSizing: that snapshot is refreshed only while the menu is open,
-// and two of the sites (the reload badge and its audit line) run with it
-// closed.
-
-// The worn headset: its tokens and eye 0's recommendation, when the sizing
-// is coherent and the last query's labels are valid. False before the first
-// query and after the host closes, which the Status page shows as `unknown`.
-bool currentHeadset(std::string* rt, std::string* sys, uint32_t* w, uint32_t* h,
-                    EdvrNativeRenderSizing* sizingOut = nullptr,
-                    NativeRenderLabels* labelsOut = nullptr) {
-    EdvrNativeRenderSizing sizing{};
-    NativeRenderLabels labels{};
-    if (!readNativeRenderSizing(&sizing) || !nativeRenderLabels(&labels)) return false;
-    if (rt) *rt = labels.runtimeToken;
-    if (sys) *sys = labels.systemToken;
-    if (w) *w = sizing.eyes[0].originalWidth;
-    if (h) *h = sizing.eyes[0].originalHeight;
-    if (sizingOut) *sizingOut = sizing;
-    if (labelsOut) *labelsOut = labels;
-    return true;
-}
-
-// What one on-disk value means for the worn headset, computed once so the
-// label, the value column, the hint, the tooltip, the badge, the step and
-// the log line all derive from the same numbers. The scale chain is the
-// host's own: clampScale (0.25..2.0) then effectiveScale (the runtime's
-// maximum over both eyes and both axes) then scaledDimension.
-struct ResolutionView {
-    bool        headset = false;   // sizing coherent and labels valid
-    std::string rt, sys, key;      // the worn tokens and rt/sys
-    NativeRenderLabels labels{};
-    EdvrNativeRenderSizing sizing{};
-    edvr::native_render::ResolutionEntry entries[edvr::native_render::kResolutionEntryMax];
-    size_t      entryCount = 0;
-    uint32_t    matched = 0;       // 0 none, 1 runtime/system, 2 runtime-only
-    uint32_t    entryWidth = 0;    // the matched entry's width, 0 when none
-    uint32_t    width = 0;         // resolved: the entry's, else the recommendation
-    float       asked = 1.0f;      // width / recommendation, unclamped
-    float       requested = 1.0f;  // clampScale(asked)
-    float       effective = 1.0f;  // after the runtime cap
-    uint32_t    afterW[2] = {};    // per eye, after a restart
-    uint32_t    afterH[2] = {};
-    int         clamp = 0;         // 0 none, 1 capped at 200%, -1 floored at 25%, 2 runtime cap
-};
-
-ResolutionView resolutionView(const std::string& value) {
-    using namespace edvr::native_render;
-    ResolutionView v;
-    v.headset = currentHeadset(&v.rt, &v.sys, nullptr, nullptr, &v.sizing, &v.labels);
-    v.entryCount = parseResolutionEntries(value.c_str(), v.entries, nullptr);
-    if (!v.headset) return v;
-    v.key = headsetKey(v.rt, v.sys);
-    v.entryWidth = resolveResolutionWidth(v.entries, v.entryCount, v.rt, v.sys, &v.matched);
-    const uint32_t rec = v.sizing.eyes[0].originalWidth;
-    v.width = v.entryWidth ? v.entryWidth : rec;
-    v.asked = widthToScale(v.width, rec);
-    v.requested = clampScale(v.asked);
-    v.effective = effectiveScale(v.requested, v.sizing.eyes, 2);
-    for (unsigned eye = 0; eye < 2; ++eye) {
-        v.afterW[eye] = scaledDimension(v.sizing.eyes[eye].originalWidth,
-                                        v.sizing.eyes[eye].maxWidth, v.effective);
-        v.afterH[eye] = scaledDimension(v.sizing.eyes[eye].originalHeight,
-                                        v.sizing.eyes[eye].maxHeight, v.effective);
-    }
-    // The runtime's cap is named first: it binds whatever the 2x clamp did.
-    if (v.effective + 0.0005f < v.requested) v.clamp = 2;
-    else if (v.asked > EDVR_NATIVE_RENDER_SCALE_MAXIMUM + 0.0005f) v.clamp = 1;
-    else if (v.asked < EDVR_NATIVE_RENDER_SCALE_MINIMUM - 0.0005f) v.clamp = -1;
-    return v;
-}
-
-// The width the on-disk value gives the worn headset: the matched entry's,
-// else the recommendation; 0 with no headset.
-uint32_t resolvedWidth(const std::string& value, uint32_t* matched = nullptr) {
-    const ResolutionView v = resolutionView(value);
-    if (matched) *matched = v.matched;
-    return v.headset ? v.width : 0;
-}
-
-// The restart badge for this row: whether the width the on-disk value would
-// build differs from the width the host DID build for this VR start, as an
-// integer compare of the same arithmetic. A typed width above 2x resolves
-// to the same active width as 2x and badges nothing; a canonicalising
-// rewrite of the list, or a hand edit to another headset's entry, badges
-// nothing either. With no coherent sizing no restart is known to be needed.
-bool renderScaleRowPending(const std::string& value) {
-    const ResolutionView v = resolutionView(value);
-    return v.headset && v.afterW[0] != v.sizing.activeWidth[0];
-}
-
-// Whether an entry keyed on the WORN key exists for R to remove: the exact
-// runtime/system entry, or -- when the system token is empty, so the worn
-// key is the runtime alone -- the runtime-only entry the menu itself wrote
-// for this headset (matched 2 with no system). A runtime-only fallback under
-// a non-empty system token is another key's entry and is left alone. (One rule,
-// kept as its own function: the resolution row is the only per-headset row now,
-// but the field-of-view trims had a row that asked the same question.)
-bool wornEntryRemovable(bool headset, uint32_t matched, const std::string& sys) {
-    return headset && (matched == 1 || (matched == 2 && sys.empty()));
-}
-
-bool resolutionEntryRemovable(const ResolutionView& v) {
-    return wornEntryRemovable(v.headset, v.matched, v.sys);
-}
-
-bool sameEyes(const ResolutionView& v) {
-    return v.afterW[0] == v.afterW[1] && v.afterH[0] == v.afterH[1] &&
-           v.sizing.activeWidth[0] == v.sizing.activeWidth[1] &&
-           v.sizing.activeHeight[0] == v.sizing.activeHeight[1];
-}
-
-std::string activeDimensions(const EdvrNativeRenderSizing& sizing) {
-    if (sizing.activeWidth[0] == sizing.activeWidth[1] &&
-        sizing.activeHeight[0] == sizing.activeHeight[1]) {
-        return dimensionsText(sizing.activeWidth[0], sizing.activeHeight[0]);
-    }
-    return "L" + dimensionsText(sizing.activeWidth[0], sizing.activeHeight[0]) + " R" +
-           dimensionsText(sizing.activeWidth[1], sizing.activeHeight[1]);
-}
-
-// "(11.6 MP, 180%)", or with the clamp that applied: "(11.6 MP, 200% cap)",
-// "(0.2 MP, 25% floor)", "(66.2 MP, runtime cap 164.5%)".
-std::string afterRestartFacts(const ResolutionView& v) {
-    std::string p = "(" + megapixelsText(v.afterW[0], v.afterH[0]) + ", ";
-    if (v.clamp == 2) p += "runtime cap " + percentText(v.effective);
-    else if (v.clamp == 1) p += "200% cap";
-    else if (v.clamp == -1) p += "25% floor";
-    else p += percentText(v.effective);
-    return p + ")";
-}
-
-std::string openxrResolutionLabel(const ResolutionView& v) {
-    if (!v.headset) return "Per eye resolution";
-    char text[48];
-    snprintf(text, sizeof(text), "Per eye resolution %u px", v.width);
-    return text;
-}
-
-std::string openxrResolutionValue(const ResolutionView& v) {
-    if (!v.headset) return "unavailable";
-    const std::string dimensions = eyeDimensions(v.sizing, v.requested);
-    // The value column carries pixels. Distinct eyes are expanded in the
-    // always-visible selected-row hint; keep the explicitly labelled left
-    // eye here so neither number is clipped by the fixed-width column.
-    const size_t rightEye = dimensions.find(" R");
-    return dimensions.substr(0, rightEye);
-}
-
-// Why the row has no headset to key on. On the native path the host has
-// not published its sizing yet (the per-tick refresh picks it up within a
-// second of VR init, so "a moment" is honest); off the native path no
-// query ever runs and the key is inert for the whole session, which is
-// said plainly so nobody there waits, retries or hunts for a publish that
-// never comes. nativeMenuActive() is the predicate the Status page's
-// Runtime line already uses.
-constexpr const char* kNoHeadsetSizing = "No headset sizing published yet; try again in a moment.";
-constexpr const char* kNotNativeWrite = "not written: native OpenXR only";
-const char* noHeadsetWriteText() { return nativeMenuActive() ? kNoHeadsetSizing : kNotNativeWrite; }
-
-// The two-line hint under the rows. When the eyes differ the megapixels and
-// percent move to the tooltip and the hint keeps the L/R form, because the
-// longest distinct-eye hint already fills the box (measured 2026-09-14).
-std::string openxrResolutionHint(const ResolutionView& v) {
-    if (!v.headset) {
-        return nativeMenuActive() ? "Headset sizing not published yet. Changes apply after a game restart."
-                                  : "Native OpenXR only; this runtime ignores it.";
-    }
-    const uint32_t recW = v.sizing.eyes[0].originalWidth, recH = v.sizing.eyes[0].originalHeight;
-    std::string hint;
-    if (!v.entryWidth) {
-        hint = "Not set for this headset: 100% = ";
-        if (sameEyes(v)) {
-            hint += dimensionsText(recW, recH) + " (" + megapixelsText(recW, recH) + ")";
-            // Only after an entry was removed on a rig still running it:
-            // the fresh case has nothing running but 100%. (Measured
-            // 2026-09-14: two lines at 16384x16384; the distinct-eye form
-            // with this clause would be three, so it leaves it to the
-            // tooltip.)
-            if (v.afterW[0] != v.sizing.activeWidth[0]) hint += ". Active: " + activeDimensions(v.sizing);
-        } else {
-            hint += eyeDimensions(v.sizing, 1.0f);
-        }
-        return hint + " / eye.";
-    }
-    hint = "After restart: ";
-    if (sameEyes(v)) {
-        hint += dimensionsText(v.afterW[0], v.afterH[0]) + " " + afterRestartFacts(v);
-    } else {
-        hint += eyeDimensions(v.sizing, v.requested);
-    }
-    return hint + ". Active: " + activeDimensions(v.sizing) + " / eye.";
-}
-
-// The tooltip's facts line, in place of the Text default (no range,
-// `Shipped (empty)`).
-const char* openxrResolutionFacts() {
-    return "Range: a quarter to twice the recommended width, within runtime limits.  "
-           "Shipped 100% (no entry).  Applies after a game restart.";
-}
-
-// "Saved for: " and the list, for a per-headset row's tooltip: at most four
-// entries, so the ini prose after them is not pushed out of the 1024-byte
-// popup (the log line carries the whole list). The entry in effect for the
-// worn headset -- the exact key, or the runtime-only fallback -- is marked,
-// and is always among the four shown: past the fourth it takes the last slot,
-// so its marker cannot be hidden behind `and N more`. With an empty system
-// token the runtime-only entry IS this headset's own (the key is the runtime
-// alone), so it is not called a fallback.
-std::string savedForText(const edvr::native_render::HeadsetEntry* entries, size_t count,
-                         bool headset, const std::string& rt, const std::string& sys,
-                         uint32_t matched, uint32_t value) {
-    std::string body = "\nSaved for: ";
-    if (!count || !entries) return body + "none.";
-    size_t matchedAt = count;
-    for (size_t i = 0; i < count && matchedAt == count; ++i) {
-        const edvr::native_render::HeadsetEntry& e = entries[i];
-        if (headset && e.runtime == rt && e.value == value &&
-            ((matched == 1 && e.system == sys) || (matched == 2 && e.system.empty()))) {
-            matchedAt = i;
-        }
-    }
-    const size_t shown = (std::min)(count, static_cast<size_t>(4));
-    for (size_t i = 0; i < shown; ++i) {
-        const size_t at = (i + 1 == shown && matchedAt >= shown) ? matchedAt : i;
-        if (i) body += ", ";
-        body += edvr::native_render::formatHeadsetEntry(entries[at]);
-        if (at == matchedAt) {
-            body += (matched == 2 && !sys.empty()) ? " (this headset, runtime-only)"
-                                                   : " (this headset)";
-        }
-    }
-    if (count > shown) {
-        char more[64];
-        snprintf(more, sizeof(more), " and %u more (see %s)",
-                 static_cast<unsigned>(count - shown), Config::get().iniName());
-        body += more;
-    }
-    return body + ".";
-}
-
-// The tooltip's body: the headset, the recommendation, the after-restart and
-// active sizes, what Elite actually submits against what it was given, and
-// the saved entries.
-std::string openxrResolutionTooltip(const ResolutionView& v) {
-    using namespace edvr::native_render;
-    std::string body;
-    if (!v.headset) {
-        body = nativeMenuActive() ? "This headset: unknown (no headset sizing published yet)."
-                                  : "This headset: not read (native OpenXR only; this runtime ignores the key).";
-    } else {
-        const uint32_t recW = v.sizing.eyes[0].originalWidth, recH = v.sizing.eyes[0].originalHeight;
-        body = "This headset: " + v.key + " (" + v.labels.runtimeName + ", ";
-        body += v.sys.empty() ? std::string("runtime reported no system name)")
-                              : std::string(v.labels.systemName) + ")";
-        body += ". Runtime recommends " + dimensionsText(recW, recH) + " per eye (" +
-                megapixelsText(recW, recH) + "); 100% is that, not the panel.";
-        char digits[16];
-        snprintf(digits, sizeof(digits), "%u", v.width);
-        if (!v.entryWidth) {
-            body += "\nAfter restart: no entry, 100% = " + eyeDimensions(v.sizing, 1.0f) +
-                    " per eye (" + megapixelsText(recW, recH) + ").";
-        } else {
-            body += std::string("\nAfter restart: ") + digits + " wide";
-            if (v.matched == 2) body += " (runtime-only entry " + v.rt + ":" + digits + ")";
-            body += " = " + eyeDimensions(v.sizing, v.requested) + " per eye " + afterRestartFacts(v) + ".";
-        }
-        body += "\nActive: " + activeDimensions(v.sizing) + ".";
-        // What Elite submits, against the size it was GIVEN (the active size).
-        uint32_t ew = 0, eh = 0;
-        if (eyeTextureSize(&ew, &eh) && ew && v.sizing.activeWidth[0]) {
-            char line[120];
-            snprintf(line, sizeof(line), "\nElite submits %ux%u (x%.2f of the active size).", ew, eh,
-                     static_cast<double>(ew) / static_cast<double>(v.sizing.activeWidth[0]));
-            body += line;
-        }
-    }
-    body += savedForText(v.entries, v.entryCount, v.headset, v.rt, v.sys, v.matched,
-                         v.entryWidth);
-    return body;
-}
-
-// One Left/Right step: 100 px, on the grid of round hundreds (Sean's
-// choice, 2026-09-15; the earlier 5%-of-recommendation grid gave 88 px on
-// the Quest 3 and 248 on the Pimax and never landed on a number anyone
-// would type). A press moves to the ADJACENT hundred in the direction
-// pressed (3283 -> 3300 or 3200; the 1824 recommendation -> 1900 or 1800),
-// `mult` hundreds with Shift, and the result is clamped to a quarter..twice
-// the recommendation and to the effective cap over both eyes and both axes
-// (the height can bind before maxWidth does). A press never moves against
-// its own direction: Right from a width already above the clamp leaves it
-// alone rather than writing the lower clamped value.
-constexpr uint32_t kResolutionStep = 100;
-uint32_t steppedResolution(const ResolutionView& v, int dir, int mult) {
-    const uint32_t rec = v.sizing.eyes[0].originalWidth;
-    const double count = static_cast<double>(mult > 0 ? mult : 1);
-    const double pos = static_cast<double>(v.width) / kResolutionStep;
-    const double target = dir > 0 ? std::floor(pos) + count : std::ceil(pos) - count;
-    double snapped = target * kResolutionStep;
-    const double lo = std::ceil(rec * 0.25);
-    double hi = rec * 2.0;
-    const uint32_t cap = edvr::native_render::effectiveWidthCap(v.sizing.eyes);
-    if (cap && cap < hi) hi = cap;
-    if (snapped < lo) snapped = lo;
-    if (snapped > hi) snapped = hi;
-    if (snapped < 1.0) snapped = 1.0;
-    if (snapped > edvr::native_render::kResolutionWidthMax) snapped = edvr::native_render::kResolutionWidthMax;
-    if (dir > 0 && snapped < v.width) return v.width;
-    if (dir < 0 && snapped > v.width) return v.width;
-    return static_cast<uint32_t>(snapped);
-}
-
-// A typed width for this row: digits only, 1..16384.
-bool parseTypedWidth(const std::string& text, uint32_t* out) {
-    std::string digits = text;
-    while (!digits.empty() && digits.front() == ' ') digits.erase(digits.begin());
-    while (!digits.empty() && digits.back() == ' ') digits.pop_back();
-    if (digits.empty() || digits.size() > 5) return false;
-    uint32_t width = 0;
-    for (char c : digits) {
-        if (c < '0' || c > '9') return false;
-        width = width * 10 + static_cast<uint32_t>(c - '0');
-    }
-    if (width < 1 || width > edvr::native_render::kResolutionWidthMax) return false;
-    if (out) *out = width;
-    return true;
-}
-
-// Names the settings file this process read (Config::iniName), never a literal one.
-std::string eightHeadsetsText() {
-    return std::string("Eight headsets saved; remove one in ") + Config::get().iniName() + " first.";
-}
-// A runtime whose name has no ASCII letter or digit yields an empty runtime
-// token, which the grammar cannot key an entry on (mergeHeadsetEntry refuses
-// it); said as such rather than as a full list.
-constexpr const char* kNoRuntimeToken = "not written: the runtime's name yields no key";
-
 // Whether a row that needs a restart has an on-disk value the running game
-// does not have. The resolution row is compared on the WORN headset's width,
-// never as text: a hand edit to another headset's entry, or a canonicalising
-// rewrite of the list, changes nothing here and must badge nothing.
-bool rowPending(const MenuRowDef& d, const std::string& value, const std::string& snapshot) {
-    if (isOpenxrRenderScaleRow(d)) return renderScaleRowPending(value);
+// does not have.
+bool rowPending(const MenuRowDef&, const std::string& value, const std::string& snapshot) {
     return value != snapshot;
 }
 
@@ -2146,35 +1674,6 @@ void moveRowAfter(Page& p, const char* section, const char* key, const char* aft
     p.entries.insert(p.entries.begin() + (from < after ? after : after + 1), moved);
 }
 
-// F177: the aiming choice page (menu_aim_prompt.h): the heading, the words as lines of small text, the three rows. The row lit is the player's current setting.
-Page makeAimPromptPage() {
-    Page p;
-    p.name = aimprompt::kPageName;
-    p.prompt = true;
-    p.visibleRows = aimprompt::kPageLines;
-    Entry h;
-    h.kind = EntryKind::Heading;
-    h.text = aimprompt::kHeading;
-    p.entries.push_back(h);
-    for (int i = 0; i < aimprompt::kNoteCount; ++i) {
-        Entry n;
-        n.kind = EntryKind::Heading;
-        n.note = true;
-        n.text = aimprompt::kNotes[i];
-        p.entries.push_back(n);
-    }
-    const int firstRow = static_cast<int>(p.entries.size());
-    for (int c = 0; c < aimprompt::kChoiceCount; ++c) {
-        Entry e;
-        e.kind = EntryKind::AimChoice;
-        e.choice = c;
-        p.entries.push_back(e);
-    }
-    const bool lookOn = _stricmp(std::string("off").c_str(), "on") == 0;
-    p.highlight = firstRow + aimprompt::highlightFor(lookOn);
-    return p;
-}
-
 // The flat profile's three tabs (menu_flat_rows.h). Each walks the generated schema (edup.ini order) and keeps the rows its table names.
 // Performance: the flat settings the panel always had. The rows are the table in menu_flat_rows.h, which a rig checks
 // against the flat profile's key gate: a row listed there whose key is refused fails the build instead of reading a silent 0.
@@ -2372,9 +1871,7 @@ void buildPages() {
         }
         s.badgeLinesMax = most;
     }
-    // F177: while the aiming choice is up its page is the last, and the one shown.
-    if (s.aimPromptUp) s.pages.push_back(makeAimPromptPage());
-    s.page = s.aimPromptUp ? static_cast<int>(s.pages.size()) - 1 : keepPage < static_cast<int>(s.pages.size()) ? keepPage : 0;
+    s.page = keepPage < static_cast<int>(s.pages.size()) ? keepPage : 0;
     // Same page, same rows: put the highlight and the scroll back. A page
     // whose rows changed (an action registered on Instruments) starts at
     // its first row as before.
@@ -2454,9 +1951,8 @@ void addMonitorNote(MenuContent& c, const char* text) {
 // the slow samplers, and strips for the CPU, the rendered and the presented
 // period; it has no GPU strip (nothing times the flat frame on the GPU).
 void buildMonitor(MenuContent& c) {
-    const bool flat = true;
     PerfTile tiles[kMenuMaxTiles];
-    const int n = flat ? perfMonitorFlatTiles(tiles, kMenuMaxTiles) : perfMonitorTiles(tiles, kMenuMaxTiles);
+    const int n = perfMonitorFlatTiles(tiles, kMenuMaxTiles);
     for (int i = 0; i < n; ++i) {
         strncpy(c.tiles[i].caption, tiles[i].caption, sizeof(c.tiles[i].caption) - 1);
         strncpy(c.tiles[i].value, tiles[i].value, sizeof(c.tiles[i].value) - 1);
@@ -2464,24 +1960,13 @@ void buildMonitor(MenuContent& c) {
     }
     c.tileCount = n;
     // Three across in flat: the card is a fraction of the screen's height (menu_flat_layout.h), so four tiles would be too narrow for their numbers.
-    c.tileColumns = flat ? 3 : 4;
-    if (flat) {
-        // "FG stopped: <why>" or "Presented: unavailable (<why>)", only for a session with the bridge (perf_presented.h).
+    c.tileColumns = 3;
+    {
         PerfReadout r;
         perfMonitorReadout(&r, 0.0f);
         char note[200];
         formatBridgeNote(r, note, sizeof(note));
         if (note[0]) addMonitorNote(c, note);
-    } else {
-        // The local render-to-submit diagnostic is separate from SteamVR's gauges.
-        char line[200];
-        perfMonitorLocalGpuLine(line, sizeof(line));
-        addMonitorNote(c, line);
-    }
-    if (nativeMenuActive()) {
-        char line[240];
-        perfMonitorNativeTimingLine(line, sizeof(line));
-        addMonitorNote(c, line);
     }
     // One line under the gauges: the last drop and what EDVR was doing.
     {
@@ -2491,26 +1976,13 @@ void buildMonitor(MenuContent& c) {
     }
     c.compact = true;
     c.graphCount = 0;
-    const bool nativeGraphs = nativeMenuActive();
-    // VR: two strips, fpsVR's pair -- the GPU frame the compositor measured, and the render thread's own busy time. Flat: the CPU's, the rendered period and,
-    // under the bridge, the presented one.
-    const int vrKinds[2] = {kGraphGpu, kGraphCpu};
-    const char* vrNames[2] = {"GPU", "CPU"};
     const int flatKinds[3] = {kGraphCpu, kGraphPeriod, kGraphPresented};
     const char* flatNames[3] = {"CPU thread", "Rendered", "Presented"};
-    const int strips = flat ? 3 : 2;
-    for (int g = 0; g < strips; ++g) {
-        const int kind = flat ? flatKinds[g] : vrKinds[g];
+    for (int g = 0; g < 3; ++g) {
         MenuGraph& mg = c.graphs[c.graphCount];
-        mg.count = perfMonitorGraph(kind, mg.samples, static_cast<int>(sizeof(mg.samples) / sizeof(mg.samples[0])), &mg.budgetMs);
+        mg.count = perfMonitorGraph(flatKinds[g], mg.samples, static_cast<int>(sizeof(mg.samples) / sizeof(mg.samples[0])), &mg.budgetMs);
         if (!mg.count) continue;
-        if (flat) {
-            snprintf(mg.label, sizeof(mg.label), "%s", flatNames[g]);
-        } else {
-            mg.zeroIsValid = nativeGraphs;
-            snprintf(mg.label, sizeof(mg.label), "%s",
-                     nativeGraphs ? (g == 0 ? "Producer GPU" : "Application wall") : vrNames[g]);
-        }
+        snprintf(mg.label, sizeof(mg.label), "%s", flatNames[g]);
         ++c.graphCount;
     }
 }
@@ -2518,18 +1990,9 @@ void buildMonitor(MenuContent& c) {
 // ---------------------------------------------------------------------------
 // Content
 
-// THE TOOLTIP'S STRIP (the fractions live in menu_panel.h, because the
-// raster draws from the same numbers the model reserves). The bitmap is
-// wider than the menu card by a gap and a tooltip's width. The strip is
-// transparent when no tooltip is up, so the panel's size never changes as
-// one comes and goes -- and the whole bitmap is SLID along its own surface
-// so the CARD lands where the user was looking rather than the bitmap's
-// middle.
-// F177's page has no tooltip strip beside it: it is wide enough to hold its words and has no rows with a tooltip.
-bool tooltipsOn() { return g_s.tooltipDelayS > 0.0f && !g_s.aimPromptWide; }
+bool tooltipsOn() { return g_s.tooltipDelayS > 0.0f; }
 
-// The card's width in degrees: the player's width_degrees, or the aiming choice page's own while its card is on screen.
-float cardWidthDeg() { return g_s.aimPromptWide ? aimprompt::kWidthDeg : g_s.widthDeg; }
+float cardWidthDeg() { return g_s.widthDeg; }
 
 // The panel's half-width in METRES: the card exactly as wide as
 // width_degrees asks, plus the strip beside it. Scaled in metres and not in
@@ -2837,21 +2300,7 @@ void buildContent(MenuContent& c) {
     State& s = g_s;
     memset(&c, 0, sizeof(c));
     c.popupLine = -1;
-    // F177: the aiming choice page has its own, wider card, with no strip beside it, and its text is shrunk (never grown) until its widest line fits that card.
-    const bool promptPage = s.aimPromptUp && !s.pages.empty() && s.pages[s.page].prompt;
-    if (promptPage) {
-        sizeContent(c, aimprompt::kWidthDeg, s.textDeg, false);
-        static double widestEm = 0.0;   // the face is fixed, so the measure is taken once
-        if (!(widestEm > 0.0)) {
-            for (int i = 0; i < aimprompt::kNoteCount; ++i) {
-                const double em = menuPanelMeasureLine(aimprompt::kNotes[i], 100) / 100.0;
-                if (em > widestEm) widestEm = em;
-            }
-        }
-        c.capPx = aimprompt::fitCapPx(c.cardPx, c.capPx, widestEm);
-    } else {
-        sizeContent(c, s.widthDeg, s.textDeg, tooltipsOn());
-    }
+    sizeContent(c, s.widthDeg, s.textDeg, tooltipsOn());
 
     // If the FPS overlay is locked to the menu, show the same readout at the
     // top of the menu panel so both are visible for A/B testing.
@@ -2870,7 +2319,6 @@ void buildContent(MenuContent& c) {
         const int total = static_cast<int>(s.pages.size());
         const int pad = c.capPx * 8 / 10;
         const int gap = c.capPx / 2;
-        const bool single = promptPage;   // F177: the page is the only tab while it is up
         const int arrow = c.capPx;    // the room an arrow takes at either end
         int room = c.cardPx - 2 * pad;
         // The tab face: the panel's own, shrunk until every page's tab fits the row (menu_tab_strip.h); the widths are measured in it, as the raster lays them.
@@ -2878,7 +2326,7 @@ void buildContent(MenuContent& c) {
             const char* names[64];
             const int n = total < 64 ? total : 64;
             for (int i = 0; i < n; ++i) names[i] = s.pages[i].name;
-            c.tabFontPx = single ? tabStripDefaultEm(c.capPx) : tabStripFitEm(names, n, room, c.capPx, &menuPanelTabWidth);
+            c.tabFontPx = tabStripFitEm(names, n, room, c.capPx, &menuPanelTabWidth);
         }
         const int tabEm = c.tabFontPx;
         auto tabWidth = [&](int i) { return menuPanelTabWidth(s.pages[i].name, tabEm); };
@@ -2887,7 +2335,7 @@ void buildContent(MenuContent& c) {
         // before the arrows that say what is left over.
         first = last = s.page;
         room -= tabWidth(s.page);
-        for (bool grew = true; grew && !single;) {
+        for (bool grew = true; grew;) {
             grew = false;
             if (last + 1 < total) {
                 const int need = tabWidth(last + 1) + gap + (last + 2 < total ? arrow : 0);
@@ -2911,8 +2359,8 @@ void buildContent(MenuContent& c) {
             strncpy(c.tabs[c.tabCount++], s.pages[i].name, sizeof(c.tabs[0]) - 1);
         }
         c.activeTab = s.page - first;
-        c.tabMoreLeft = first > 0 && !single;
-        c.tabMoreRight = last < total - 1 && !single;
+        c.tabMoreLeft = first > 0;
+        c.tabMoreRight = last < total - 1;
     }
     Page& p = s.pages[s.page];
     const int pendingN = pendingRestartCount();
@@ -2971,11 +2419,6 @@ void buildContent(MenuContent& c) {
                 continue;
             }
             const bool hi = (i == p.highlight);
-            if (e.kind == EntryKind::AimChoice) {
-                strncpy(l.left, aimprompt::kRows[e.choice], sizeof(l.left) - 1);
-                l.style = hi ? kMenuRowHi : kMenuRow;
-                continue;
-            }
             if (e.kind == EntryKind::Action) {
                 const Action& a = g_actions[e.action];
                 strncpy(l.left, a.label.c_str(), sizeof(l.left) - 1);
@@ -3090,26 +2533,13 @@ void buildContent(MenuContent& c) {
                 _stricmp(Config::get().getString("advanced.hdr_system_map_mode", "hdr").c_str(), "sdr") == 0) {
                 strncpy(l.left, "SDR map white", sizeof(l.left) - 1);
             }
-            const bool openxrScaleRow = isOpenxrRenderScaleRow(d);
-            // The worn headset's entry, resolved once for every site of this
-            // row below (label, value, hint, tooltip, reset prompt).
-            const ResolutionView res = openxrScaleRow ? resolutionView(r.value) : ResolutionView{};
-            if (openxrScaleRow) {
-                snprintf(l.left, sizeof(l.left), "%s", openxrResolutionLabel(res).c_str());
-            }
-            std::string v = openxrScaleRow ? openxrResolutionValue(res)
-                                           : displayValue(d, r.value);
+            std::string v = displayValue(d, r.value);
             if (editingThis) {
                 // What has been typed, with a caret. The raster shows a
                 // typed row in the value colour whatever its kind.
                 v = s.editBuf + "_";
             } else if (waiting) {
-                // The resolution preview already describes the selected
-                // after-restart value.  The pending badge supplies the same
-                // timing cue as every other restart row, while keeping the
-                // per-eye dimensions readable. A conditional row (menu_restart.h)
-                // whose value is its launch value shows no arrow: only the badge.
-                if (!openxrScaleRow && r.value != r.snapshot) v = displayValue(d, r.snapshot) + " -> " + v;
+                if (r.value != r.snapshot) v = displayValue(d, r.snapshot) + " -> " + v;
                 l.badge = kBadgePending;
             } else if (stopped) {
                 l.badge = kBadgeStopped;   // the value stays as set; the highlighted row's hint says why (xessFgRestartHint)
@@ -3196,9 +2626,6 @@ void buildContent(MenuContent& c) {
                 snprintf(c.hint, sizeof(c.hint), "%s", flatBloomHint);
             if (const char* bloomHint = sgb::rowHint(true, hi && isStarGlowRow(d), s.starGlowBloom.percent(), s.starGlowBloom.state()))
                 snprintf(c.hint, sizeof(c.hint), "%s", bloomHint);
-            if (hi && openxrScaleRow) {
-                snprintf(c.hint, sizeof(c.hint), "%s", openxrResolutionHint(res).c_str());
-            }
             if (hi && isVscreenResolutionRow(d)) {
                 // announce=false: this runs every frame the row is highlighted,
                 // not once at startup, so the resolver must stay silent here.
@@ -3232,9 +2659,7 @@ void buildContent(MenuContent& c) {
                 // to change a value needs -- its range, its shipped value,
                 // when it applies, and which key does it.
                 std::string body;
-                if (openxrScaleRow) {
-                    body += openxrResolutionFacts();
-                } else if (isVscreenResolutionRow(d) && d.lo[0] && d.hi[0]) {
+                if (isVscreenResolutionRow(d) && d.lo[0] && d.hi[0]) {
                     body += std::string("\"auto\", or a width in pixels from ") + d.lo +
                             " to " + d.hi + ". The height always follows it at 16:9.  ";
                 } else if (d.kind == MenuKind::Number && d.lo[0] && d.hi[0]) {
@@ -3249,7 +2674,7 @@ void buildContent(MenuContent& c) {
                     }
                     if (!list.empty()) body += "Choices: " + list + ".  ";
                 }
-                if (!openxrScaleRow) {
+                {
                     std::string switchOn;
                     const bool asSwitch = twoChoiceSwitch(d, &switchOn, nullptr);
                     const std::string shippedText = asSwitch ? (_stricmp(d.shipped, switchOn.c_str()) == 0 ? "on" : "off") : displayValue(d, d.shipped);
@@ -3258,33 +2683,9 @@ void buildContent(MenuContent& c) {
                              : d.applies == 2 ? "Takes effect at the next launch."
                                               : "When it applies is not documented.");
                 }
-                if (openxrScaleRow) body += "\n" + openxrResolutionTooltip(res);
                 if (editingThis) {
                     body += s.editBad ? "\nThat is not a value this key accepts."
                                       : "\nEnter writes it, Escape leaves it alone.";
-                } else if (s.resetArmedEntry == i && openxrScaleRow) {
-                    // R clears only the worn headset's entry, never the
-                    // whole list; say what it falls back to -- and when
-                    // there is nothing keyed on the worn key to remove,
-                    // say that instead of promising a removal the second
-                    // press then declines (resolutionEntryRemovable).
-                    if (!res.headset) {
-                        body += std::string("\nR would remove this headset's entry, but ") +
-                                (nativeMenuActive() ? "no headset sizing is published yet."
-                                                    : "this runtime ignores it (native OpenXR only).");
-                    } else if (!resolutionEntryRemovable(res)) {
-                        body += "\nNo entry for this headset; R removes nothing.";
-                    } else {
-                        std::string fallback = "100%";
-                        const ResolutionView after = resolutionView(edvr::native_render::removeResolutionEntry(
-                            r.value, res.rt, res.sys));
-                        if (after.matched == 2) {
-                            char digits[16];
-                            snprintf(digits, sizeof(digits), "%u", after.entryWidth);
-                            fallback = after.rt + ":" + digits;
-                        }
-                        body += "\nPress R again to remove this headset's entry (back to " + fallback + ").";
-                    }
                 } else if (dustHint) {
                     body += std::string("\n") + dustHint;
                 } else if (dim) {
@@ -3439,11 +2840,6 @@ void buildContent(MenuContent& c) {
     // THE GAME had never been visible -- the likeliest root of "how do I
     // change tabs". The width is the card less the raster's pad either
     // side (menu_panel.cpp: pad = cap * 8 / 10).
-    if (promptPage) {
-        // F177: the page says how to answer it, and nothing else; the pending count and the legend of the other pages are not its business.
-        snprintf(c.footer, sizeof(c.footer), "%s", aimprompt::kFooter);
-        return;
-    }
     {
         FooterWrite write = FooterWrite::None;
         if (s.lastWrite.compare(0, 7, "FAILED:") == 0) write = FooterWrite::Failed;
@@ -3679,107 +3075,9 @@ void applyChange(int defIndex, const std::string& fileValue, bool held = false) 
     trackHdrPeakForScene(defIndex, fileValue);
 }
 
-// What one per-headset write needs to know about the row it is changing: the
-// worn key, what that key resolves to now, and what ONE entry may hold. The
-// resolution row fills it from its ResolutionView. (The field-of-view trims
-// filled it from a row of their own until 2026-09-29; they are ini-only now.)
-struct HeadsetWrite {
-    bool        headset = false;
-    std::string rt, sys, key;
-    uint32_t    matched = 0;
-    uint32_t    entryValue = 0;   // what the worn key resolves to now
-    uint32_t    lo = 1, hi = edvr::native_render::kResolutionWidthMax;
-};
-
-HeadsetWrite headsetWriteOf(const ResolutionView& v) {
-    HeadsetWrite w;
-    w.headset = v.headset;
-    w.rt = v.rt;
-    w.sys = v.sys;
-    w.key = v.key;
-    w.matched = v.matched;
-    w.entryValue = v.entryWidth;
-    w.lo = edvr::native_render::kResolutionWidthMin;
-    w.hi = edvr::native_render::kResolutionWidthMax;
-    return w;
-}
-
-// The write for a per-headset list (fix.openxr_resolution): the
-// worn headset's entry merged into the list (every other headset's entry kept
-// -- re-serialised in the canonical `rt/sys:V` spacing and case, never resized
-// or re-keyed -- malformed tokens dropped and named), the whole list written
-// through the one-value merge. `value` 0 removes the entry. False, with the
-// reason in the last-write line, when there is no headset to key on, the
-// runtime's name yields no token, or the list is full.
-bool applyHeadsetChange(int defIndex, const HeadsetWrite& w, uint32_t value, bool held = false) {
-    using namespace edvr::native_render;
-    State& s = g_s;
-    if (!w.headset) {
-        s.lastWrite = noHeadsetWriteText();
-        s.contentDirty = true;
-        return false;
-    }
-    if (w.rt.empty()) {
-        s.lastWrite = kNoRuntimeToken;
-        s.contentDirty = true;
-        return false;
-    }
-    const std::string& before = g_rows[defIndex].value;
-    std::string list;
-    if (value) {
-        if (!mergeHeadsetEntry(before, w.rt, w.sys, value, &list, w.lo, w.hi)) {
-            s.lastWrite = eightHeadsetsText();
-            s.contentDirty = true;
-            return false;
-        }
-    } else {
-        list = removeHeadsetEntry(before, w.rt, w.sys, w.lo, w.hi);
-    }
-    WriteJob job;
-    job.def = defIndex;
-    job.dotted = dottedOf(kMenuRows[defIndex]);
-    job.value = list;
-    job.headset = w.key;
-    char digits[16];
-    if (w.matched == 1 || (w.matched == 2 && w.sys.empty())) {
-        // The entry keyed on the worn key (the runtime-only one IS this
-        // headset's own when the system token is empty).
-        snprintf(digits, sizeof(digits), "%u", w.entryValue);
-        job.fromValue = digits;
-    } else if (w.matched == 2) {
-        // No entry under the worn key, but a runtime-only fallback was in
-        // effect; the log says so rather than hiding the value that ran.
-        snprintf(digits, sizeof(digits), "%u", w.entryValue);
-        job.fromValue = "(none; was " + w.rt + ":" + digits + ")";
-    } else {
-        job.fromValue = "(none)";
-    }
-    if (value) {
-        snprintf(digits, sizeof(digits), "%u", value);
-        job.toValue = digits;
-    } else {
-        job.toValue = "(none)";
-    }
-    HeadsetEntry parsed[kHeadsetEntryMax];
-    std::vector<std::string> skipped;
-    parseHeadsetEntries(before.c_str(), parsed, &skipped, w.lo, w.hi);
-    for (const std::string& token : skipped) {
-        if (!job.dropped.empty()) job.dropped += ", ";
-        job.dropped += token;
-    }
-    enqueueChange(job, held);
-    return true;
-}
-
-bool applyResolutionChange(int defIndex, const ResolutionView& v, uint32_t width, bool held = false) {
-    return applyHeadsetChange(defIndex, headsetWriteOf(v), width, held);
-}
-
 // The worker's results, on the frame thread: the log line, the Status
 // page's last-write, the reload request for each landed write, and the
 // row put back to what the file says when a write failed.
-void aimPromptWriteDone(const WriteDone& w);   // F177, below with the keys
-
 void drainWrites() {
     State& s = g_s;
     std::vector<WriteDone> done;
@@ -3790,10 +3088,6 @@ void drainWrites() {
     }
     bool parentsChanged = false;
     for (const WriteDone& w : done) {
-        if (w.job.destination == WriteDestination::Pairs) {   // F177: the aiming choice, no row owns it
-            aimPromptWriteDone(w);
-            continue;
-        }
         const bool rolledBack = completeMenuWrite(w, s, kMenuRows, g_rows, kRowDefCount,
             [](const MenuRowDef& d) { return rowValue(d); },
             [](const MenuRowDef& d, const std::string& value, const std::string& snapshot) {
@@ -3851,20 +3145,6 @@ void stepRow(int defIndex, int dir, int mult) {
         g_s.contentDirty = true;
         return;
     }
-    if (isOpenxrRenderScaleRow(d)) {
-        // A width for the worn headset, stepped by 100 px on the grid of
-        // round hundreds (steppedResolution); the generated row is Text,
-        // for which stepping would otherwise be a no-op.
-        const ResolutionView v = resolutionView(cur);
-        if (!v.headset) {
-            g_s.lastWrite = noHeadsetWriteText();
-            g_s.contentDirty = true;
-            return;
-        }
-        const uint32_t next = steppedResolution(v, dir, mult);
-        if (next != v.width) applyResolutionChange(defIndex, v, next, true);
-        return;
-    }
     switch (d.kind) {
         case MenuKind::Toggle: {
             const bool on = boolOf(cur, boolOf(d.shipped, false));
@@ -3906,69 +3186,11 @@ void commitEdit();
 // Capturing a hotkey, defined after the keys.
 void beginCapture(int entryIndex, int defIndex);
 
-// F177: a row of the aiming choice page was chosen. A choice is one write job holding both pairs, then the page closes; "Ask me next time" closes it and writes nothing.
-void closeMenu(const char* why);
-void aimPromptPick(int choice) {
-    State& s = g_s;
-    if (choice == aimprompt::kLater) {
-        closeMenu("aim choice: ask next time");
-        return;
-    }
-    const aimprompt::Writes w = aimprompt::writesFor(choice);
-    if (w.count != 2) {
-        closeMenu("aim choice: no such row");
-        return;
-    }
-    WriteJob job;
-    job.destination = WriteDestination::Pairs;
-    job.dotted = w.pair[0].key;
-    job.value = w.pair[0].value;
-    for (int i = 0; i < w.count; ++i) job.pairs.emplace_back(w.pair[i].key, w.pair[i].value);
-    s.aimPromptPicked = true;
-    // Either setting can be seen by a reload before the write completion is drained.
-    menuNoteOwnChange(w.pair[0].key);
-    menuNoteOwnChange(w.pair[1].key);
-    enqueueWrite(job);
-    Log::get().note("%s", choice == aimprompt::kLookToAim ? aimprompt::kLogPickedLookToAim : aimprompt::kLogPickedMouse);
-    closeMenu("aim choice");
-}
-
-// The write of a pick came back (drainWrites). The line that says it landed, or that it did not: a failed write leaves both settings as they were and the page on, and a toast says so.
-void aimPromptWriteDone(const WriteDone& w) {
-    State& s = g_s;
-    char line[400];
-    if (w.ok) {
-        // A reload can consume the marks before the worker saves the pair.
-        for (const auto& pair : w.job.pairs) menuNoteOwnChange(pair.first.c_str());
-        aimprompt::Writes wr;
-        wr.count = static_cast<int>(w.job.pairs.size()) == 2 ? 2 : 0;
-        for (int i = 0; i < wr.count; ++i) wr.pair[i] = {w.job.pairs[static_cast<size_t>(i)].first.c_str(), w.job.pairs[static_cast<size_t>(i)].second.c_str()};
-        aimprompt::formatSaved(line, sizeof(line), wr, Config::get().iniName());
-        s.lastWrite = w.job.dotted + " = " + w.job.value;
-        s.pollRequest = true;
-        s.reconcileAfterPoll = true;
-    } else {
-        for (const auto& pair : w.job.pairs) {
-            auto& keys = s.menuWroteDotted;
-            keys.erase(std::remove(keys.begin(), keys.end(), pair.first), keys.end());
-        }
-        aimprompt::formatWriteFailed(line, sizeof(line), w.err.c_str());
-        s.lastWrite = "FAILED: " + w.err;
-        if (s.toasts) s.toastQueue.push_back("Aiming choice not saved (see the log)");
-    }
-    Log::get().note("%s", line);
-    s.contentDirty = true;
-}
-
 void activateEntry() {
     State& s = g_s;
     Page& p = s.pages[s.page];
     if (p.status || p.entries.empty()) return;
     const Entry& e = p.entries[p.highlight];
-    if (e.kind == EntryKind::AimChoice) {
-        aimPromptPick(e.choice);   // the page closes and is rebuilt away: nothing below may use p or e
-        return;
-    }
     if (e.kind == EntryKind::Approval) {
         const uint32_t id = e.candidateId;   // copied: the rebuild below frees the entry
         std::string why;
@@ -4049,7 +3271,7 @@ void moveHighlight(int dir) {
 void changePage(int dir) {
     State& s = g_s;
     const int n = static_cast<int>(s.pages.size());
-    if (n == 0 || s.aimPromptUp) return;   // F177: the aiming choice page is the only page while it is up
+    if (n == 0) return;
     s.page = ((s.page + dir) % n + n) % n;
     s.resetArmedEntry = -1;
     noteHighlightMoved();
@@ -4240,9 +3462,6 @@ bool editBufferBad() {
     const State& s = g_s;
     if (s.editDef < 0) return false;
     const MenuRowDef& d = kMenuRows[s.editDef];
-    // The per-headset row takes one headset's number -- a width in pixels,
-    // 1..16384 -- never the list.
-    if (isOpenxrRenderScaleRow(d)) return !parseTypedWidth(s.editBuf, nullptr);
     if (isVscreenResolutionRow(d)) return !parseVscreenWidth(s.editBuf, nullptr);
     if (d.kind != MenuKind::Number) return false;
     if (s.editBuf.empty()) return true;
@@ -4285,20 +3504,6 @@ void beginEdit(int entryIndex, int defIndex) {
         s.contentDirty = true;
         return;
     }
-    if (isOpenxrRenderScaleRow(kMenuRows[defIndex])) {
-        // The buffer holds the worn headset's width as digits, never the
-        // list (so kEditMax cannot cut it); with no headset to key on the
-        // edit is refused and the Status page says why.
-        const uint32_t width = resolvedWidth(seed);
-        if (!width) {
-            s.lastWrite = noHeadsetWriteText();
-            s.contentDirty = true;
-            return;
-        }
-        char digits[16];
-        snprintf(digits, sizeof(digits), "%u", width);
-        seed = digits;
-    }
     s.editEntry = entryIndex;
     s.editDef = defIndex;
     s.editBuf = seed;
@@ -4340,29 +3545,13 @@ void commitEdit() {
     cancelEdit();
     const MenuRowDef& d = kMenuRows[def];
     if (bad) {
-        // The per-headset row drops the dotted key: with it the line is 70
-        // bytes and the Status page's 63-byte field cut the range off
-        // mid-word (the row is highlighted and the key is the tooltip's
-        // title).
-        if (isOpenxrRenderScaleRow(d)) {
-            s.lastWrite = "not written: needs a width in pixels, 1 to 16384";
-        } else if (isVscreenResolutionRow(d)) {
+        if (isVscreenResolutionRow(d)) {
             s.lastWrite = "not written: needs \"auto\" or a width in pixels, 640 to 8192";
         } else {
             s.lastWrite = std::string("not written: ") + dottedOf(d) + " needs a number" +
                           (d.lo[0] && d.hi[0] ? std::string(" from ") + d.lo + " to " + d.hi : "");
         }
         s.contentDirty = true;
-        return;
-    }
-    if (isOpenxrRenderScaleRow(d)) {
-        // The typed width is the worn headset's entry; the file gets the
-        // merged list, the other headsets' entries untouched.
-        uint32_t width = 0;
-        const ResolutionView view = resolutionView(g_rows[def].value);
-        if (parseTypedWidth(v, &width) && (width != view.width || !view.entryWidth)) {
-            applyResolutionChange(def, view, width);
-        }
         return;
     }
     if (v != g_rows[def].value) applyChange(def, v);
@@ -4727,22 +3916,7 @@ void dispatchNav(MenuNav nav, uint64_t now) {
                 if (s.resetArmedEntry == p.highlight && now - s.resetArmedMs < kResetArmMs) {
                     const int def = p.entries[p.highlight].def;
                     const MenuRowDef& d = kMenuRows[def];
-                    if (isOpenxrRenderScaleRow(d)) {
-                        // Only the worn headset's entry goes, never
-                        // d.shipped (the empty list, every headset's entry).
-                        const ResolutionView v = resolutionView(g_rows[def].value);
-                        if (!v.headset) {
-                            s.lastWrite = noHeadsetWriteText();
-                            s.contentDirty = true;
-                        } else if (!resolutionEntryRemovable(v)) {
-                            // The key has its own Status line two above;
-                            // naming it here overran the 63-byte field.
-                            s.lastWrite = "no entry to remove for this headset";
-                            s.contentDirty = true;
-                        } else {
-                            applyResolutionChange(def, v, 0);
-                        }
-                    } else if (isCockpitGlassDirtRow(d) && cockpitGlassDirtRowDisabled()) {
+                    if (isCockpitGlassDirtRow(d) && cockpitGlassDirtRowDisabled()) {
                         s.lastWrite = cockpitGlassDirtRefusal();
                         s.contentDirty = true;
                     } else if (isHdrWhiteRow(d) && hdrWhiteRowDisabled()) {
@@ -4993,153 +4167,11 @@ void handlePadNavigation(uint64_t now) {
 }
 
 // ---------------------------------------------------------------------------
-// Head-aim
-
-// Rotate and translate the current head into the anchor's frame: org is
-// the head's position, dir its forward, both in anchor space.
-bool headRayInAnchor(float org[3], float dir[3]) {
-    const State& s = g_s;
-    if (!s.anchorValid) return false;
-    float c[12];
-    if (!headPose(c)) return false;
-    const float* a = s.anchor;
-    const float dt[3] = {c[3] - a[3], c[7] - a[7], c[11] - a[11]};
-    // World forward of the current head: R * (0,0,-1) = the negated third column.
-    const float fw[3] = {-c[2], -c[6], -c[10]};
-    for (int i = 0; i < 3; ++i) {
-        // Ra^T * v: dot with Ra's i-th column.
-        org[i] = a[0 * 4 + i] * dt[0] + a[1 * 4 + i] * dt[1] + a[2 * 4 + i] * dt[2];
-        dir[i] = a[0 * 4 + i] * fw[0] + a[1 * 4 + i] * fw[1] + a[2 * 4 + i] * fw[2];
-    }
-    return true;
-}
-
-void handleAim(uint64_t now) {
-    State& s = g_s;
-    if (s.aimMode == 1) return;
-    // A look that wanders must not take the row out from under a value
-    // being typed, or one waiting for its key.
-    if (s.editEntry >= 0 || s.captureEntry >= 0) return;
-    Page& p = s.pages[s.page];
-    if (p.status || p.entries.empty()) return;
-    float org[3], dir[3];
-    if (!headRayInAnchor(org, dir)) return;
-    const float aspect = menuPanelAspect();
-    if (!(aspect > 0.0f)) return;
-    // The whole panel, strip included: the hit test works in the bitmap's
-    // own coordinates, and menuPanelLineAt rejects the strip itself.
-    const float halfW = panelHalfW(cardWidthDeg(), tooltipsOn());
-    const float halfH = halfW * aspect;
-    const float shift = panelShift(halfW, tooltipsOn());
-    float su = 0.0f, sv = 0.0f;
-    int line = -1;
-    const bool onPanel = menuPanelHit(org, dir, s.distance, s.curve, halfW, halfH, shift, &su, &sv);
-    if (onPanel) {
-        line = menuPanelLineAt(su, 1.0f - sv);
-        // Reading the tooltip is using the menu. Without this, resting on
-        // the card generates no input at all and an idle_dismiss set by
-        // hand would close the panel mid-sentence.
-        s.lastInputMs = now;
-    }
-    // The line index is into the CONTENT's window; map it to an entry.
-    int entry = -1;
-    if (line >= 0) {
-        entry = p.scroll + line;
-        if (entry >= static_cast<int>(p.entries.size())) entry = -1;
-        else if (p.entries[entry].kind == EntryKind::Heading) entry = -1;
-    }
-    if (entry == s.aimLast) {
-        if (s.aimSameCount < 1000) ++s.aimSameCount;
-    } else {
-        s.aimLast = entry;
-        s.aimSameCount = 0;
-    }
-    if (entry < 0) return;
-    // Parked after a key press until the look moves two rows away.
-    if (s.aimParked) {
-        if (abs(entry - p.highlight) >= 2) s.aimParked = false;
-        else return;
-    }
-    // Hysteresis: a resting head must not flicker the highlight. Three
-    // consecutive ticks on the new row (about 33 ms), and the row must be
-    // a neighbour crossed decisively or a jump.
-    if (entry != p.highlight && s.aimSameCount >= 3) {
-        p.highlight = entry;
-        s.resetArmedEntry = -1;
-        noteHighlightMoved();
-        s.contentDirty = true;
-        s.lastInputMs = now;
-    }
-}
-
-// ---------------------------------------------------------------------------
-// Open, close, anchor
-
-// Anchor the panel where the head is looking, UPRIGHT IN THE WORLD: the
-// anchor's yaw and pitch are the head's look direction's, its roll is
-// zero, so the panel's edges are level whatever tilt the head had at the
-// summon (the first build latched the whole head pose, roll included, and
-// a head cocked at F8 got a cocked menu -- flown 2026-09-07). The offsets
-// add to those angles: zero and zero is where you are looking; a toast
-// sits a little below. R = Ry(yaw) * Rx(pitch), no Rz.
-void latchAnchor(float yawDeg, float pitchDeg) {
-    State& s = g_s;
-    float c[12];
-    if (!headPose(c)) {
-        s.anchorValid = false;
-        return;
-    }
-    // The look direction is minus the pose's third column; its yaw is
-    // read on the horizon, its pitch from its rise. Looking straight up or
-    // down leaves no horizon to read a yaw from, so the head's up axis
-    // stands in (it points along the horizon then: forward when looking
-    // down, backward when looking up).
-    float fx = -c[2], fy = -c[6], fz = -c[10];
-    float hx = fx, hz = fz;
-    if (hx * hx + hz * hz < 0.05f * 0.05f) {
-        const float sgn = fy < 0.0f ? 1.0f : -1.0f;
-        hx = sgn * c[1];
-        hz = sgn * c[9];
-    }
-    const float yaw = atan2f(-hx, -hz) + yawDeg * 0.0174532925f;
-    const float rise = fy > 1.0f ? 1.0f : (fy < -1.0f ? -1.0f : fy);
-    const float pitch = asinf(rise) + pitchDeg * 0.0174532925f;
-    const float cy = cosf(yaw), sy = sinf(yaw), cp = cosf(pitch), sp = sinf(pitch);
-    // Ry(yaw) * Rx(pitch), row-major, with the head's position.
-    const float out[12] = {cy, sy * sp, sy * cp, c[3],
-                           0.0f, cp, -sp, c[7],
-                           -sy, cy * sp, cy * cp, c[11]};
-    memcpy(s.anchor, out, sizeof(out));
-    s.anchorValid = true;
-    publishMenuAnchor(out);
-}
+// Open, close
 
 void openMenu(uint64_t now) {
     State& s = g_s;
     const MenuProfilePolicy pol = menuPolicyFor(true);
-    const bool world = pol.anchor == MenuAnchor::World;
-    if (world) {
-        if (!glitchConsumerPresent() && !nativeMenuAvailable()) {
-            if (!s.noConsumerNoted) {
-                s.noConsumerNoted = true;
-                Log::get().note("menu: the menu key was pressed, but no compositor consumer has "
-                                "hooked the compositor, so there is no door to draw the panel "
-                                "at. The menu stays closed and the keyboard stays the game's. "
-                                "See the runtime diagnosis in this log.");
-            }
-            return;
-        }
-        if (!s.aimPromptUp) s.aimPromptWide = false;   // F177: an ordinary open while the wide card was fading takes the player's own width back
-        latchAnchor(0.0f, 0.0f);
-        if (!s.anchorValid) {
-            if (!s.noPoseNoted) {
-                s.noPoseNoted = true;
-                Log::get().note("menu: no head pose has been published yet, so the panel has "
-                                "nowhere to anchor. Try again once the headset is tracking.");
-            }
-            return;
-        }
-    }
     inputGateInstall();
     if (pol.padNavigation) {
         s.padIndex = -1;
@@ -5148,25 +4180,11 @@ void openMenu(uint64_t now) {
         s.padNavigation.prime(0);
         inputGateSetPadPrivate(false, -1);
     }
-    // Every tracker is seeded from the raw key: one held as the menu opens
-    // -- W for thrust, Down on the way in -- does nothing until released
-    // and pressed afresh. handleKeys runs only while open, so before this
-    // a Down held through the summon fired once on the first tick and then
-    // repeated; with W/S adopted (held constantly for thrust) the seed is
-    // required, not optional, and it changes the fixed keys the same way.
     for (KeyRepeat& k : s.keys) keyRepeatPrime(k, rawKeyDown(k.vk));
     for (KeyRepeat& k : s.editKeys) keyRepeatPrime(k, rawKeyDown(k.vk));
-    if (pol.adoptGameKeys) {
-        for (int i = 0; i < s.aliases.count; ++i) {
-            keyRepeatPrime(s.aliasKeys[i], rawKeyDown(s.aliasKeys[i].vk));
-        }
-    }
-    // Rebuild from the refreshed parents. Flat also needs a rebuild each time it opens.
-    const bool parentsChanged = !s.reconcileAfterPoll && refreshRowValues();
-    if (parentsChanged || !world || s.developer != s.developerBuilt) buildPages();
+    if (!s.reconcileAfterPoll) refreshRowValues();
+    buildPages();
     if (menuProfileHasPage(MenuPageSource::Hotkeys, true)) {
-        // Elite's bindings are read for the Hotkeys page's badges when the menu opens (and again
-        // when Elite rewrites them: VR only, the flat profile does not read them, see menuAdoptGameBindings), never per frame; nothing from a capture survives a close.
         s.clashStale = true;
         s.captureEntry = -1;
         s.noteUntilMs = 0;
@@ -5177,34 +4195,17 @@ void openMenu(uint64_t now) {
     s.highlightSinceMs = now;
     s.tooltipUp = false;
     s.contentDirty = true;
-    if (world) {
-        s.lastDrawnMs = now;   // grace: the first draw has not had a chance yet
-        s.aimParked = false;
-        s.toastUp = false;
-        s.toastAlpha = 0.0f;
-        s.overlayUp = false;
-        s.overlayAlpha = 0.0f;
-    } else {
-        s.lastDrawn = menuDrawnValue();
-        s.lastDrawnMs = 0;
-        s.escapeDown = rawKeyDown(VK_ESCAPE);
-        s.flatNativeScaleShown = flatRuntimeNativeScale();
-        s.flatSettingsForce = true;   // Elite's graphics files are looked at when the panel opens
-        s.flatDisplayDirty.store(true, std::memory_order_release);
-        s.alpha = 1.0f;
-    }
+    s.lastDrawn = menuPanelDrawnValue();
+    s.lastDrawnMs = 0;
+    s.escapeDown = rawKeyDown(VK_ESCAPE);
+    s.flatNativeScaleShown = flatRuntimeNativeScale();
+    s.flatSettingsForce = true;   // Elite's graphics files are looked at when the panel opens
+    s.flatDisplayDirty.store(true, std::memory_order_release);
+    s.alpha = 1.0f;
     starGlowBloomMenuOpened();   // Elite's Bloom option is read again at every opening (flat: the Star glow row greys out while it is off)
-    if (world) {
-        perfMonitorNoteEvent(kEvMenu);
-        Log::get().note("menu: open (%s, %.1f m, keys %s).", s.pages[s.page].name,
-                        static_cast<double>(s.distance), s.privateWanted ? "private" : "shared");
-    } else {
-        Log::get().note("menu: flat graphics panel open; keyboard %s.",
-                        s.privateWanted ? "private" : "shared");
-    }
+    Log::get().note("menu: flat graphics panel open; keyboard %s.",
+                    s.privateWanted ? "private" : "shared");
 }
-
-void aimPromptClosed();   // F177, below
 
 void closeMenu(const char* why) {
     State& s = g_s;
@@ -5220,164 +4221,32 @@ void closeMenu(const char* why) {
     if (menuPolicyFor(true).primesHotkeysOnClose) hotkeysPrimeAll(); // a held navigation key must not become a hotkey on close
     perfMonitorNoteEvent(kEvMenu);
     Log::get().note("menu: closed (%s).", why);
-    // Changes still waiting for a restart: say so once, now the open menu's badges and footer are gone. Not at a profile switch: the pending state
-    // belongs to the profile being left (menuProfileSwitch retakes the snapshot).
     if (strcmp(why, "profile switch") != 0) {
         char notice[64];
         menuRestartCloseNotice(pendingRestartCount(), notice, sizeof(notice));
         if (notice[0]) menuShowNotice(notice);
     }
-    if (s.aimPromptUp) aimPromptClosed();
-}
-
-// F177: the aiming choice page leaves with the menu. A close that was not a pick (Esc, the menu key, idle, a tracking change) says "later" and writes nothing; the page is rebuilt away and the menu
-// goes back to the page it had shown before it.
-void aimPromptClosed() {
-    State& s = g_s;
-    s.aimPromptUp = false;   // aimPromptWide stays until the card has faded, so the geometry and the raster agree
-    if (!s.aimPromptPicked) Log::get().note("%s", aimprompt::kLogLater);
-    buildPages();
-    s.page = s.aimPromptReturnPage >= 0 && s.aimPromptReturnPage < static_cast<int>(s.pages.size()) ? s.aimPromptReturnPage : 0;
-    s.contentDirty = true;
-}
-
-// F177: opens the menu on the aiming choice page; false when the menu could not open (no compositor door yet, no head pose), with the pages as they were.
-bool openAimPrompt(uint64_t now) {
-    State& s = g_s;
-    s.aimPromptReturnPage = s.page;
-    s.aimPromptUp = true;
-    s.aimPromptWide = true;
-    buildPages();
-    openMenu(now);
-    if (s.open) return true;
-    s.aimPromptUp = false;
-    s.aimPromptWide = false;
-    buildPages();
-    s.page = s.aimPromptReturnPage >= 0 && s.aimPromptReturnPage < static_cast<int>(s.pages.size()) ? s.aimPromptReturnPage : 0;
-    return false;
-}
-
-// F177: the reason the page will not open, said once a session.
-void aimPromptNoteNotShown(const char* reason) {
-    State& s = g_s;
-    if (s.aimPromptNoted) return;
-    s.aimPromptNoted = true;
-    char line[200];
-    aimprompt::formatNotShown(line, sizeof(line), reason);
-    Log::get().note("%s", line);
-}
-
-// Seconds since the game's process was created, for the line that says when the page opened.
-double secondsSinceProcessStart() {
-    FILETIME created{}, exited{}, kernel{}, user{}, nowFt{};
-    if (!GetProcessTimes(GetCurrentProcess(), &created, &exited, &kernel, &user)) return 0.0;
-    GetSystemTimeAsFileTime(&nowFt);
-    ULARGE_INTEGER a{}, b{};
-    a.LowPart = created.dwLowDateTime;
-    a.HighPart = created.dwHighDateTime;
-    b.LowPart = nowFt.dwLowDateTime;
-    b.HighPart = nowFt.dwHighDateTime;
-    return b.QuadPart > a.QuadPart ? static_cast<double>(b.QuadPart - a.QuadPart) / 1.0e7 : 0.0;
-}
-
-// The page opened: never again this session, and the line says on which frame and how long after the game started.
-void aimPromptNoteShown(aimprompt::Frame frame) {
-    State& s = g_s;
-    s.aimPromptShown = true;
-    s.aimPromptNoted = true;   // it showed: no "not shown" line follows
-    char line[160];
-    aimprompt::formatShown(line, sizeof(line), frame, secondsSinceProcessStart());
-    Log::get().note("%s", line);
-}
-
-// F177, F188, F190: once a session, in the headset, the menu opens itself on the aiming choice page (menu_aim_prompt.h decides; the facts are the menu's own). The door is the first Submit of Elite's
-// eye frames (the compositor consumer's or the native menu's pose): at game load that comes with the splash, before the game's first rendered scene, and in a session that began flat it comes
-// after the player turned 3D on. The page opens 2 s after the door is first ready in this stretch of the VR profile.
-void aimPromptTick(uint64_t now) {
-    State& s = g_s;
-    if (s.aimPromptShown || s.aimPromptGaveUp) return;
-    aimprompt::Trigger t;
-    t.vr = false;
-    t.keyOn = s.aimPromptKeyOn;
-    t.nativeOnFoot = s.nativeOnFootKeyOn;
-    t.menuOpen = s.open;
-    t.shownThisSession = s.aimPromptShown;
-    t.focused = gameHasFocus();
-    const aimprompt::Decision d = aimprompt::decide(t);
-    if (d.verdict == aimprompt::Verdict::NotShown) {
-        aimPromptNoteNotShown(d.reason);
-        return;
-    }
-    if (d.verdict != aimprompt::Verdict::Show || now < s.aimPromptNextTryMs) return;
-    s.aimPromptNextTryMs = now + aimprompt::kRetryMs;
-    // The door is asked first, so a try before the first Submit says nothing: openMenu would note a menu key press that never happened.
-    float headNow[12];
-    const bool doorReady = (glitchConsumerPresent() || nativeMenuAvailable()) && headPose(headNow);
-    if (aimprompt::stepFor(&s.aimPromptDoor, doorReady, now) != aimprompt::Step::Open) return;   // waiting for the door, or settling: nothing is tried and nothing counts
-    const bool scenePast = sceneArrived();
-    const bool opened = openAimPrompt(now);
-    switch (aimprompt::afterAttempt(opened, doorReady, &s.aimPromptFailedWithDoor)) {
-        case aimprompt::Retry::Opened:
-            aimPromptNoteShown(aimprompt::frameFor(false, s.aimPromptAfterSwitch, scenePast));
-            break;
-        case aimprompt::Retry::GiveUp:
-            s.aimPromptGaveUp = true;
-            aimPromptNoteNotShown("the menu could not open in 10 s although the compositor door and a head pose were ready");
-            break;
-        case aimprompt::Retry::TryAgain:
-            break;
-    }
-}
-
-// F190: the player's first opening of the menu in the headset, before the page has shown this session, opens it on the aiming choice page in place of its usual one. Returns true when the key
-// press was taken (the page is up, or the menu could not open and said why); false when the usual open follows. A give-up of the tick above does not stop it: the player opening the menu is
-// the door being ready.
-bool aimPromptOnFirstMenuOpen(uint64_t now) {
-    State& s = g_s;
-    aimprompt::Trigger t;
-    t.vr = false;
-    t.keyOn = s.aimPromptKeyOn;
-    t.nativeOnFoot = s.nativeOnFootKeyOn;
-    t.menuOpen = s.open;
-    t.shownThisSession = s.aimPromptShown;
-    t.focused = true;
-    if (!aimprompt::opensOnFirstMenu(t)) return false;
-    if (openAimPrompt(now)) aimPromptNoteShown(aimprompt::frameFor(true, s.aimPromptAfterSwitch, sceneArrived()));
-    return true;
 }
 
 }  // namespace
 
-// Called at a profile switch, render thread, frame boundary. The menu closes; the flat panel's raster and its device objects
-// are let go by calling menuPanelFlatResize directly (menuFlatResize returns early unless the flat profile is active, and the
-// profile now active may be VR); and the first-time block of menuConfigure runs again under the new profile. Safe when the menu
-// never configured: menuPanelFlatResize tests each pointer, and inputGateSetPrivate(false) is a no-op while the flag is clear.
 void menuProfileSwitch() {
     State& s = g_s;
     if (s.open) closeMenu("profile switch");
-    // Pending row values and toast marks describe the profile being left.
     for (RowState& row : g_rows) row.edits.discard();
     s.menuWroteDotted.clear();
     s.reconcileAfterPoll = false;
-    // The outgoing profile's flat notice, queued or on screen, goes with it: Config::switchProfile clears the AA comparison override it described.
     s.flatNotice.clear();
     s.screenNotice.clear();
     s.flatReadout.clear();
-    s.monitorPanelOpen = false;   // session state: the incoming profile starts with the monitor panel down
+    s.monitorPanelOpen = false;
     s.monitorPanel.clear();
     inputGateSetPrivate(false);
     menuPanelFlatResize();
-    s.lastDrawn = menuDrawnValue();
+    s.lastDrawn = menuPanelDrawnValue();
     s.lastDrawnMs = 0;
     s.contentDirty = true;
     s.configured = false;
-    // F190: the next stretch of the VR profile starts its own door, its settle and its count of failed tries. The profile still answers for the one being left (commitPosted calls this before it
-    // sets the new one), so a profile that is not VR (flat, or the pass-through of a VR-only install on a game started flat) means the next stretch begins with a switch to VR. A "not shown"
-    // reason said in the flat profile does not stand for the VR one.
-    s.aimPromptDoor = aimprompt::Door{};
-    s.aimPromptFailedWithDoor = 0;
-    s.aimPromptAfterSwitch = true;
-    if (!s.aimPromptShown) s.aimPromptNoted = false;
 }
 
 bool menuIsConfigured() { return g_s.configured; }
@@ -5564,8 +4433,6 @@ static void menuReadMenuKeys(Config& cfg) {
     s.widthDeg = w;
     s.tooltipsWere = s.tooltipDelayS > 0.0f;
     s.toasts = cfg.getBool("menu.toasts", true);
-    s.aimPromptKeyOn = false;   // F177
-    s.nativeOnFootKeyOn = _stricmp(std::string("off").c_str(), "on") == 0;
     const bool dev = false;
     if (dev != s.developer) {
         s.developer = dev;
@@ -5642,17 +4509,7 @@ void menuConfigure(Config& cfg) {
         refreshRowValues();
         takeSnapshot();
         buildPages();
-        if (flat) {
-            Log::get().note("menu: flat graphics panel configured; summon with %s.", key.c_str());
-            // F177: the flat profile has no aiming choice page; the log says so once.
-            aimPromptNoteNotShown("the flat profile has no such page");
-        } else {
-            Log::get().note("menu: %d rows in the table (%d on the Fixes/Performance pages); "
-                            "summon with %s. docs/settings-menu.md.",
-                            kRowDefCount,
-                            static_cast<int>(s.pages[0].entries.size() + s.pages[1].entries.size()),
-                            key.c_str());
-        }
+        Log::get().note("menu: flat graphics panel configured; summon with %s.", key.c_str());
     }
 }
 
@@ -5724,51 +4581,18 @@ void menuNoteConfigReloaded() {
         if (r.edits.writePending()) continue;
         const std::string v = rowValue(d);
         const std::string dotted = dottedOf(d);
-        const bool openxrScaleRow = isOpenxrRenderScaleRow(d);
         if (v != r.value) {
-            const std::string was = r.value;
             r.value = v;
             s.contentDirty = true;
             if (menuRowControlsPages(d)) parentsChanged = true;
             const auto& keys = s.menuWroteDotted;
             const bool byMenu = std::find(keys.begin(), keys.end(), dotted) != keys.end();
-            if (!byMenu && openxrScaleRow) {
-                // The list would toast truncated; say what it means here.
-                // A hand edit that touched only another headset's entry
-                // changes nothing for the worn one, and says so rather
-                // than announcing a width that is not pending.
-                const uint32_t width = resolvedWidth(v);
-                char text[96];
-                if (width && width == resolvedWidth(was)) {
-                    snprintf(text, sizeof(text), "OpenXR res.: list changed (not this headset)");
-                } else if (width) {
-                    snprintf(text, sizeof(text), "OpenXR res.: %u wide for this headset (after restart)", width);
-                } else {
-                    snprintf(text, sizeof(text), "OpenXR res.: list changed (after restart)");
-                }
-                changed.push_back(text);
-            } else if (!byMenu) {
+            if (!byMenu) {
                 changed.push_back(std::string(d.label) + ": " + displayValue(d, v) +
                                  (d.applies == 2 ? " (restart required)" : ""));
             }
         }
-        if (d.applies == 2 && s.snapshotTaken && openxrScaleRow) {
-            // Numerically, against what the host built: a hand edit to
-            // another headset's entry or a canonicalising rewrite of the
-            // list badges nothing (renderScaleRowPending).
-            r.pending = renderScaleRowPending(v);
-            if (r.pending && !r.auditNoted) {
-                r.auditNoted = true;
-                const ResolutionView view = resolutionView(v);
-                Log::get().note("%s: %s now gives this headset (%s) %u wide on disk but is read "
-                                "when VR starts; the running value is %u wide (%s). Restart the game "
-                                "to apply it.",
-                                Config::get().iniName(), dotted.c_str(), view.key.c_str(), view.width,
-                                view.sizing.activeWidth[0],
-                                percentText(edvr::native_render::widthToScale(
-                                    view.sizing.activeWidth[0], view.sizing.eyes[0].originalWidth)).c_str());
-            }
-        } else if (d.applies == 2 && s.snapshotTaken) {
+        if (d.applies == 2 && s.snapshotTaken) {
             r.pending = rowPending(d, v, r.snapshot);
             if (r.pending && !r.auditNoted) {
                 r.auditNoted = true;
@@ -5807,7 +4631,7 @@ void menuFlatBeforePresent(IDXGISwapChain* swap, unsigned flags) {
 void menuFlatResize() {
     if (!runtimeFeaturesAllowed()) return;
     menuPanelFlatResize();
-    g_s.lastDrawn = menuDrawnValue();
+    g_s.lastDrawn = menuPanelDrawnValue();
     g_s.lastDrawnMs = 0;
     g_s.contentDirty = true;
     g_s.flatDisplayDirty.store(true, std::memory_order_release);
@@ -5831,192 +4655,55 @@ void menuTick(ID3D11Device* dev) {
     // One body for both profiles (menu_policy.h). The order of the steps is each profile's own order with the other's steps left out; a step that only one
     // profile has is gated by the policy field that names why, or by `world` where it is the VR panel's tooling the design brings to flat step by step.
     const MenuProfilePolicy pol = menuPolicyFor(true);
-    const bool world = pol.anchor == MenuAnchor::World;
     const bool hotkeysPage = menuProfileHasPage(MenuPageSource::Hotkeys, true);   // one answer, the page table's (menu_pages.h)
     guardedBudget(g_budget, [&] {
-        if (world) {
-            static uint64_t lastNativeRevision = 0;
-            const uint64_t nativeRevision = nativeMenuRevision();
-            if (nativeRevision != lastNativeRevision) {
-                lastNativeRevision = nativeRevision;
-                closeMenu("native tracking origin or availability changed");
-                s.alpha = 0.0f;
-            }
-        }
         const uint64_t now = nowMs();
-        uint64_t dt = 0;
-        if (pol.fade) {
-            dt = s.lastTickMs ? now - s.lastTickMs : 0;
-            s.lastTickMs = now;
-        }
-        // The clock the content build reads, so the tooltip's dwell and the
-        // raster agree on when the row was last moved.
         s.tickMs = now;
 
-        // The monitor's ring: one clock read and a store per frame, and the
-        // compositor's sample when a new one was published. Its slow
-        // samplers run only while the Monitor page is showing. Both profiles
-        // (the flat one rings the rendered and the presented frame rate; the
-        // flat census stays the driver of engine motion's clock, which
-        // perfMonitorFrame leaves alone there).
         perfMonitorFrame(dev);
-        perfMonitorSetActive((s.open && s.pages[s.page].monitor) || s.monitorPanelOpen);   // the flat monitor panel needs the slow samplers too
-        tickHeldEdit(now);   // a held numeric edit whose burst has ended is written now (menu_edit_hold.h); the worker's results are drained after it
-        // A completed write can have been parsed by an earlier poll while its row was still protected. If the requested poll found nothing new, refresh from that cached Config.
+        perfMonitorSetActive((s.open && s.pages[s.page].monitor) || s.monitorPanelOpen);
+        tickHeldEdit(now);
         if (s.reconcileAfterPoll && !s.pollRequest) menuNoteConfigReloaded();
-        // Writes the worker finished since last frame.
         drainWrites();
 
-        // The Hotkeys page's upkeep. A hotkey rebound anywhere (this page, the ini, a rewrite of
-        // the registry by the reload) changes which keys are EDVR's: the panel keys adopted from
-        // Elite are resolved against that set (rule R5), so they are resolved again when it moves.
-        if (pol.adoptGameKeys) {
-            int vks[16];
-            const int n = hotkeyRegisteredKeys(vks, 16);
-            uint32_t sig = 2166136261u ^ static_cast<uint32_t>(n);
-            for (int i = 0; i < n; ++i) sig = (sig ^ static_cast<uint32_t>(vks[i])) * 16777619u;
-            sig |= 1u;   // never 0: 0 is "not yet looked"
-            if (s.registeredSig && sig != s.registeredSig && s.aliasSource >= 3) {
-                if (resolveAliases()) logAliasOutcome("your hotkeys changed -- ");
-            }
-            s.registeredSig = sig;
-        }
         if (hotkeysPage) {
             if (s.noteUntilMs && s.tickMs >= s.noteUntilMs) {
                 s.noteUntilMs = 0;
                 s.noteDef = -1;
                 s.contentDirty = true;
             }
-            // A belt for the suspension of EDVR's hotkeys (hotkey.h): it is only ever on while a row waits.
             if (s.captureEntry < 0 && hotkeysSuspended()) hotkeysSuspend(false);
             if (s.open) {
                 const Page& page = s.pages[s.page];
                 if (s.clashStale && !page.entries.empty() && page.entries[0].kind == EntryKind::Setting &&
                     kMenuRows[page.entries[0].def].kind == MenuKind::Hotkey) {
-                    refreshHotkeyClashes();   // only the page that shows the badges reads the files
+                    refreshHotkeyClashes();
                 }
             }
         }
 
-        if (pol.noticePlacement == MenuNoticePlacement::WorldToast) {
-            // The 3D mode watch (mode_watch.h): a commit says once, as a toast, which profile EDVR is running now, or that it is paused.
-            {
-                char modeToast[160];
-                if (modeWatchNoticeDue(modeToast, sizeof(modeToast))) {
-                    if (s.toasts) {
-                        s.toastQueue.push_back(modeToast);
-                        Log::get().note("mode watch: notice queued as a toast (\"%s\")", modeToast);
-                    } else {
-                        Log::get().note("mode watch: notice not queued: menu.toasts is off");
-                    }
-                    s.contentDirty = true;
-                }
-            }
-
-            // Elite's Supersampling below 1.0 (vr_supersample_notice.h, design section 83): once vScreen has measured the world
-            // rendered under the eye texture, the headset says so once a session as a toast (the menu's own notice, with the log
-            // line vScreen wrote; the open menu keeps it as the Status page's hint). Gated on menu.toasts like every toast, and
-            // this is the world-toast placement: the flat profile never reaches it.
-            if (!s.vrSupersamplingToasted) {
-                uint32_t rw = 0, rh = 0, ew = 0, eh = 0;
-                if (vScreenRenderBelowEye(&rw, &rh, &ew, &eh)) {
-                    s.vrSupersamplingToasted = true;
-                    if (s.toasts) {
-                        char toast[96];
-                        vrss::formatToast(toast, sizeof(toast));
-                        s.toastQueue.push_back(toast);
-                        Log::get().note("vr supersampling: the headset notice is queued as a toast (\"%s\"); the Status page shows the "
-                                        "advice as its hint while the menu is open.", toast);
-                    } else {
-                        Log::get().note("vr supersampling: menu.toasts is off, so no toast; the Status page shows the advice as its "
-                                        "hint while the menu is open.");
-                    }
-                    s.contentDirty = true;
-                }
-            }
-
-            // Parallel projection left on for a canted Pimax (parallel_projection_notice.h, docs/canted-projection.md), VR only like the rest of
-            // this placement. Decided once a menu session (ppn::SessionLatch), from the first tick that holds the eye poses the native menu was given
-            // and the headset's names: ppn::decide, the same call the openxr half logs from. A close or a new session starts the decision again,
-            // so an earlier session's verdict is neither kept nor said twice. Only Notice (PimaxXR, which applies Pimax Play's toggle) reaches the
-            // user: a toast, gated on menu.toasts like every toast, and the Status page's hint while the menu is open. A runtime not known to
-            // apply the toggle gets the openxr log line alone. Nothing is said when the views are not a pair of orientations yet: the check waits.
-            {
-                // The identity is read before the poses. A close between the two reads leaves this tick's answer for the old session, which the
-                // next tick resets; it cannot put a new session's poses under the old identity for a whole session. Once this session is decided
-                // the tick does nothing more: the poses (a mutex and a copy) and the names are fetched only while a decision is still due.
-                const uint64_t parallelSession = nativeMenuSessionId();
-                if (parallelSession != s.parallelProjection.session || !s.parallelProjection.checked) {
-                    float eyes[2][12]{};
-                    NativeRenderLabels labels{};
-                    const bool named = nativeMenuEyePoses(eyes) && nativeRenderLabels(&labels) && labels.valid;
-                    if (ppn::latchTick(s.parallelProjection, parallelSession, named ? eyes : nullptr, labels.systemName, labels.runtimeName)) {
-                        char parallelToast[96];
-                        ppn::formatToast(parallelToast, sizeof(parallelToast));
-                        if (s.toasts) {
-                            s.toastQueue.push_back(parallelToast);
-                            Log::get().note("parallel projection: the headset notice is queued as a toast (\"%s\"); the Status page shows the "
-                                            "advice as its hint while the menu is open.", parallelToast);
-                        } else {
-                            Log::get().note("parallel projection: menu.toasts is off, so no toast; the Status page shows the advice as its "
-                                            "hint while the menu is open.");
-                        }
-                        s.contentDirty = true;
-                    }
-                }
-            }
-        }
-
-        // F177: the aiming choice at start, once a session.
-        if (pol.headAim) aimPromptTick(now);
-
-        // The summon key: EDVR's own, focus-gated. With Shift, recentre. While a hotkey row
-        // waits for its input the key is a candidate for the capture (the menu key can be
-        // rebound to itself, or taken for another row and refused), not a command: the
-        // edge is still consumed here so it cannot close the menu when the capture ends.
-        // A pad binding in an existing flat ini may overlap panel navigation. Its opening
-        // edge still works; once open, the panel owns that button (A selects, B backs out,
-        // and the others navigate).
         {
             const bool summonPressed = s.summon.pressed();
             const HotkeyBinding& summonBinding = s.summon.binding();
             const bool padNavSummon = pol.padNavigation && summonBinding.kind == HotkeyKind::Pad &&
                 menuPadOwnsButton(summonBinding.padButtons, summonBinding.padTrigger);
-            const bool shift = world && summonPressed && (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0;
-            switch (menuSummonAction(summonPressed, s.open, padNavSummon, s.padReady, hotkeysPage && s.captureEntry >= 0, shift, world)) {
+            switch (menuSummonAction(summonPressed, s.open, padNavSummon, s.padReady, hotkeysPage && s.captureEntry >= 0, false, false)) {
                 case MenuSummonAction::Open:
-                    if (pol.headAim) {
-                        if (!aimPromptOnFirstMenuOpen(now)) openMenu(now);   // F190: the first open of a session that has not shown the aiming page opens on it
-                    } else {
-                        openMenu(now);
-                    }
-                    break;
-                case MenuSummonAction::Recentre:
-                    latchAnchor(0.0f, 0.0f);
-                    s.lastInputMs = now;
-                    Log::get().note("menu: recentred where you are looking.");
+                    openMenu(now);
                     break;
                 case MenuSummonAction::Close:
                     closeMenu("the menu key");
                     break;
+                case MenuSummonAction::Recentre:
                 case MenuSummonAction::None:
                     break;
             }
         }
         if (s.summon.takeMissedWhileUnfocused()) {
-            if (world) {
-                Log::get().note("menu: %s was received but another application had focus. "
-                                "Focus Elite's desktop window and press it again.",
-                                s.summonName.c_str());
-            } else {
-                Log::get().note("menu: %s was pressed while Elite was unfocused.",
-                                s.summonName.c_str());
-            }
+            Log::get().note("menu: %s was pressed while Elite was unfocused.",
+                            s.summonName.c_str());
         }
-        // The flat monitor panel's key: up or down whatever the menu is doing. The panel takes no input, so the press is only watched (the game sees it too);
-        // a hotkey row waiting for its input takes the edge as a candidate instead. pressed() is read every tick so its edge latch stays current.
         if (pol.monitorPanel) {
-            // ed-metalfx: the key steps the readout level (off -> compact -> detailed -> full) and saves it through the F8 row's own write, so the row shows it.
             if (menuMonitorPanelToggle(s.monitorKey.pressed(), false, hotkeysPage && s.captureEntry >= 0)) {
                 const FpsOverlayMode next = nextFpsOverlay(s.overlayMode);
                 for (int i = 0; i < kRowDefCount; ++i) {
@@ -6036,40 +4723,7 @@ void menuTick(ID3D11Device* dev) {
         mfxAsFsrTick();
         if (pol.closesOnFocusLoss && s.open && !gameHasFocus()) closeMenu("Elite lost focus");
 
-        // Refresh the read-only OpenXR sizing snapshot while the menu is
-        // visible. Comparing the whole POD also notices a stop/restart that
-        // happened while the menu was hidden, without opening an XR session.
-        if (pol.sizing == MenuSizing::HeadsetPpd && s.open) {
-            EdvrNativeRenderSizing latest{};
-            const bool available = readNativeRenderSizing(&latest);
-            const bool changed = available != s.renderSizingAvailable ||
-                                 (available &&
-                                  std::memcmp(&latest, &s.renderSizing, sizeof(latest)) != 0);
-            if (changed) {
-                s.renderSizingAvailable = available;
-                s.renderSizing = available ? latest : EdvrNativeRenderSizing{};
-                s.contentDirty = true;
-                // A re-init that republished the sizing clears or raises
-                // the per-headset row's badge without a write.
-                if (s.snapshotTaken) {
-                    for (int i = 0; i < kRowDefCount; ++i) {
-                        const MenuRowDef& row = kMenuRows[i];
-                        if (row.applies == 2 && isOpenxrRenderScaleRow(row)) {
-                            g_rows[i].pending = rowPending(row, g_rows[i].value,
-                                                           g_rows[i].snapshot);
-                        }
-                    }
-                }
-            }
-        }
-
         if (s.open) {
-            // Escape, then the navigation keys, then the head. Escape ends
-            // a value being typed before it closes the menu, so a typed
-            // value can be abandoned without losing the panel. A hotkey row waiting for its input owns Escape
-            // (it cancels the capture, in handleCapture); the edge is still tracked, so the Esc that
-            // cancelled it cannot close the menu a tick later. Where the menu closes on focus loss
-            // (flat, above) the focus is already known to be Elite's.
             const bool esc = (pol.closesOnFocusLoss || gameHasFocus()) && (GetAsyncKeyState(VK_ESCAPE) & 0x8000) != 0;
             switch (menuEscapeAction(esc, s.escapeDown, hotkeysPage && s.captureEntry >= 0, s.editEntry >= 0)) {
                 case MenuEscapeAction::CancelEdit:
@@ -6083,137 +4737,22 @@ void menuTick(ID3D11Device* dev) {
                     break;
             }
         }
-        if (world && s.open) {
-            handleKeys(now);
-            handleAim(now);
-            if (s.idleSeconds > 0 && now - s.lastInputMs > static_cast<uint64_t>(s.idleSeconds) * 1000) {
-                closeMenu("idle");
-            }
-        }
 
-        // The tooltip's dwell has passed: nothing else changed, so ask for the one re-raster that brings it up. Both profiles: the flat card's highlight dwells
-        // on the keyboard or the pad the same way.
         if (s.open && !s.tooltipUp && tooltipsOn() && !s.pages[s.page].status &&
             now >= s.highlightSinceMs + static_cast<uint64_t>(s.tooltipDelayS * 1000.0f)) {
             s.contentDirty = true;
         }
 
-        // The draw the gate follows.
-        const uint32_t drawn = menuDrawnValue();
+        const uint32_t drawn = menuPanelDrawnValue();
         if (drawn != s.lastDrawn) {
             s.lastDrawn = drawn;
             s.lastDrawnMs = now;
         }
         if (menuNotDrawn(s.open, now, s.openedMs, s.lastDrawnMs, kNotDrawnCloseMs)) {
-            if (world) {
-                if (!s.notDrawnNoted) {
-                    s.notDrawnNoted = true;
-                    Log::get().note("menu: the panel is not being drawn -- the openvr half never "
-                                    "called the door export (a mismatched pair, or every submit "
-                                    "path refused). The menu closes and the keyboard stays the "
-                                    "game's; please report this log.");
-                }
-            } else {
-                Log::get().note("menu: flat panel was not drawn; closing and releasing keyboard.");
-            }
+            Log::get().note("menu: flat panel was not drawn; closing and releasing keyboard.");
             closeMenu("not drawn");
         }
 
-        // Fade toward the target.
-        if (pol.fade) {
-            const float target = s.open ? 1.0f : 0.0f;
-            const float rate = dt > 0 ? static_cast<float>(dt) / static_cast<float>(kFadeMs) : 1.0f;
-            if (s.alpha < target) s.alpha = s.alpha + rate > target ? target : s.alpha + rate;
-            else if (s.alpha > target) s.alpha = s.alpha - rate < target ? target : s.alpha - rate;
-            if (!s.open && s.alpha <= 0.0f) s.aimPromptWide = false;   // F177: the wide card is gone
-        }
-
-        // Toasts, when the menu is down; the overlay when nothing else is up.
-        if (pol.noticePlacement == MenuNoticePlacement::WorldToast) {
-            if (!s.open && s.alpha <= 0.0f) {
-                if (!s.toastUp && !s.toastQueue.empty()) {
-                    s.toastText = s.toastQueue.front();
-                    s.toastQueue.erase(s.toastQueue.begin());
-                    latchAnchor(0.0f, kToastPitchDeg);
-                    if (s.anchorValid) {
-                        s.toastUp = true;
-                        s.overlayUp = false;
-                        s.overlayAlpha = 0.0f;
-                        s.toastUntilMs = now + kToastMs;
-                        MenuContent c;
-                        buildToastContent(c, s.toastText, kToastWidthDeg, 1.0f);
-                        menuPanelSubmit(c);
-                    }
-                }
-                if (s.toastUp) {
-                    const bool alive = now < s.toastUntilMs;
-                    const float target = alive ? 1.0f : 0.0f;
-                    const float rate = dt > 0 ? static_cast<float>(dt) / static_cast<float>(kFadeMs) : 1.0f;
-                    if (s.toastAlpha < target) s.toastAlpha = s.toastAlpha + rate > target ? target : s.toastAlpha + rate;
-                    else if (s.toastAlpha > target) s.toastAlpha = s.toastAlpha - rate < target ? target : s.toastAlpha - rate;
-                    if (!alive && s.toastAlpha <= 0.0f) {
-                        s.toastUp = false;
-                        s.contentDirty = true;   // the menu's content must be re-sent after a toast
-                    }
-                }
-                // The head-locked readout: the door anchors it to each frame's
-                // own pose (setMenuHeadLock below), so it rides the look with no
-                // lag, the toolkit's way; its text is refreshed twice a second.
-                // Never while a toast has the panel.
-                if (s.overlay && !s.toastUp) {
-                    float pose[12];
-                    s.anchorValid = headPose(pose);
-                    if (s.anchorValid) {
-                        // compact: twice a second; detailed: about four times a second, and always re-rasterised (its strip moves).
-                        const bool detailed = s.overlayMode == FpsOverlayMode::Detailed || s.overlayMode == FpsOverlayMode::Full;
-                        if (!s.overlayUp || dueMs(s.overlayTextMs, detailed ? 250 : 500)) {
-                            s.overlayTextMs = stampMs();
-                            if (detailed) {
-                                MenuContent c;
-                                if (buildReadoutContent(c, FpsOverlayMode::Detailed, false, s.textDeg)) {
-                                    s.overlayText.clear();
-                                    s.overlayTextDeg = s.textDeg;
-                                    menuPanelSubmit(c);
-                                }
-                            } else {
-                                char line[120];
-                                perfMonitorOverlayLine(line, sizeof(line));
-                                if (!s.overlayUp || line != s.overlayText || s.overlayTextDeg != s.textDeg) {
-                                    s.overlayText = line;
-                                    MenuContent c;
-                                    if (menuPanelBuildOverlayContent(c, s.overlayText.c_str(), s.textDeg,
-                                                                      nullptr)) {
-                                        s.overlayTextDeg = s.textDeg;
-                                        menuPanelSubmit(c);
-                                    }
-                                }
-                            }
-                            s.overlayUp = true;
-                        }
-                    }
-                } else if (s.overlayUp && !s.overlay) {
-                    s.overlayUp = false;
-                    s.overlayAlpha = 0.0f;
-                }
-                if (s.overlayUp && !s.toastUp) {
-                    const float rate = dt > 0 ? static_cast<float>(dt) / static_cast<float>(kFadeMs) : 1.0f;
-                    const float target = 0.9f;
-                    if (s.overlayAlpha < target) s.overlayAlpha = s.overlayAlpha + rate > target ? target : s.overlayAlpha + rate;
-                } else {
-                    s.overlayAlpha = 0.0f;
-                }
-            } else {
-                s.toastUp = false;
-                s.toastAlpha = 0.0f;
-                s.overlayUp = false;
-                s.overlayAlpha = 0.0f;
-            }
-        }
-
-        // The flat frame-rate readout (menu.fps_overlay): it has the monitor slot (menuPanelSubmitMonitor), top right, so the menu card and the notices (the menu's
-        // slot, top left) never hold it back and it never holds them back. It shares the slot with the monitor panel, which is why the two are never wanted at once
-        // (flatReadoutWanted): each machine reads the slot's serial before its first submit and is composited only once the serial has moved, so the other's
-        // raster left in the slot is never shown as its own. The open menu's own line (menu.fps_overlay_lock) does not hold it back (ed-metalfx).
         if (pol.noticePlacement == MenuNoticePlacement::ScreenCorner) {
             const bool wanted = flatReadoutWanted(s.overlayMode != FpsOverlayMode::Off, s.monitorPanelOpen, s.open, s.overlayLock);
             const bool detailed = s.overlayMode == FpsOverlayMode::Detailed;
@@ -6221,7 +4760,7 @@ void menuTick(ID3D11Device* dev) {
                                      g_flatOutH.load(std::memory_order_relaxed) != s.readoutSized[1];
             const bool refreshDue = sizeChanged || dueMs(s.overlayTextMs, detailed ? 250 : 500);
             if (s.flatReadout.tick(wanted, refreshDue, menuPanelMonitorRasterSerial()) && (s.flatReadout.submitted || dueMs(s.overlayTextMs, 250))) {
-                s.overlayTextMs = stampMs();   // also paces a build that fails
+                s.overlayTextMs = stampMs();
                 const uint32_t before = menuPanelMonitorRasterSerial();
                 MenuContent rc;
                 if (buildReadoutContent(rc, s.overlayMode, true, 0.0f)) {
@@ -6232,9 +4771,6 @@ void menuTick(ID3D11Device* dev) {
             }
         }
 
-        // The flat monitor panel: its own raster (menu_panel.h, the monitor slot, shared with the frame-rate readout above), so it is on screen with the menu, a
-        // notice, or alone. Refreshed on the Monitor page's cadence and at once when the output's size changes; composited only once a raster built since it was
-        // raised is live (the readout's machine, on the monitor slot's serial).
         if (pol.monitorPanel) {
             const bool sizeChanged = g_flatOutW.load(std::memory_order_relaxed) != s.monitorSized[0] ||
                                      g_flatOutH.load(std::memory_order_relaxed) != s.monitorSized[1];
@@ -6250,32 +4786,10 @@ void menuTick(ID3D11Device* dev) {
             }
         }
 
-        // The gate, then content, geometry, visibility. The gate is decided
-        // BEFORE the content is built: the footer's fault line reads the
-        // gate, and built first it read the closed menu's 0 on the open
-        // tick and composed KEYS SHARED WITH THE GAME for a gate that went
-        // private a few lines later -- at HEAD that sat past the old
-        // single line's clip and was never seen; the two-line footer shows
-        // it. Nothing between here and the old spot read the gate.
-        const bool showingMenu = !world || (s.alpha > 0.0f && !s.toastUp);
         const bool drawnFresh = menuDrawnFresh(s.open, now, s.lastDrawnMs, kDrawnFreshMs);
-        // A status page releases the keyboard to the game in VR (menu.keyboard decides the rest); a profile whose panel always takes the keyboard (flat)
-        // keeps it private there too, so Tab and Esc on the Status page do not also reach the game (Engine Boost, the pause menu).
         const bool statusReleases = menuStatusPageReleasesKeyboard(s.pages[s.page].status, pol.keyboardAlwaysPrivate);
-        inputGateSetPrivate(s.open && showingMenu && drawnFresh && !statusReleases);
-        if (world) {
-            // The fault line follows the gate the way the legend follows the
-            // live predicate: a raster that said one thing while the gate now
-            // says another is re-sent, so the warning appears when the draw
-            // stalls and goes when it resumes, on a rig with nothing adopted
-            // too (the legend's own comparison fires only with aliases).
-            const bool sharedWarn = s.open && s.privateWanted && !s.pages[s.page].status && !inputGatePrivate();
-            if (sharedWarn != s.sharedWarnShown) {
-                s.sharedWarnShown = sharedWarn;
-                s.contentDirty = true;
-            }
-        } else {
-            // The flat panel's keys follow the gate too: they are handled only once it holds the keyboard.
+        inputGateSetPrivate(s.open && drawnFresh && !statusReleases);
+        {
             const bool keysReady = drawnFresh && inputGateHoldsGameKeyboard();
             if (keysReady != s.flatKeysReadyShown) {
                 s.flatKeysReadyShown = keysReady;
@@ -6294,26 +4808,22 @@ void menuTick(ID3D11Device* dev) {
             flatWarningTick(now);
             flatBorderlessNoteTick();
             flatWarningNoticeTick(now);
-            // The raster is sized from the output's pixels (sizeContent): a resize, or the first Present's size, builds it again.
             if (s.open && (g_flatOutW.load(std::memory_order_relaxed) != s.flatOutSized[0] ||
                            g_flatOutH.load(std::memory_order_relaxed) != s.flatOutSized[1])) {
                 s.contentDirty = true;
             }
             preparePadNavigation(now, drawnFresh && gameHasFocus());
-            // The flat panel keeps the keyboard private on every page, the Status page included, so its keys run once the gate holds it.
             if (keysReady) handleKeys(now);
             handlePadNavigation(now);
             if (s.open && dev && !menuPanelFlatRasterReady()) s.contentDirty = true;
         }
-        if (world ? (s.open || s.alpha > 0.0f) : s.open) {
+        if (s.open) {
             {
                 Page& p = s.pages[s.page];
                 if (p.status && dueMs(s.statusRefreshMs, p.monitor ? kMonitorRefreshMs : kStatusRefreshMs)) {
                     s.statusRefreshMs = stampMs();
                     s.contentDirty = true;
                 }
-                // The locked FPS readout refreshes at the same cadence as the
-                // head-locked overlay: twice a second, cheaply.
                 if (s.open && s.overlayLock && dueMs(s.menuOverlayTextMs, 500)) {
                     s.menuOverlayTextMs = stampMs();
                     s.contentDirty = true;
@@ -6327,8 +4837,6 @@ void menuTick(ID3D11Device* dev) {
             }
         }
         if (pol.noticePlacement == MenuNoticePlacement::ScreenCorner) {
-            // A notice from outside the menu (menuShowNotice): rasterised at a toast's size, composited once that raster is the live one.
-            // With the menu open the notice stays queued and starts when it closes (it was cleared here and lost).
             if (const std::string* notice = s.flatNotice.take(s.open)) {
                 s.screenNotice.start(now, s.flatNotice.ms() ? s.flatNotice.ms() : kToastMs, menuPanelRasterSerial());
                 MenuContent n;
@@ -6340,44 +4848,20 @@ void menuTick(ID3D11Device* dev) {
                 return menuPanelStats(nullptr, &rasterH, nullptr, nullptr) && rasterH > 0 &&
                        rasterH < flatNoticeMaxRasterPx(static_cast<int>(g_flatOutH.load(std::memory_order_relaxed)));
             });
-            if (resend) s.contentDirty = true;   // the menu's content must be re-sent after a notice
+            if (resend) s.contentDirty = true;
         }
         MenuGeometry g;
-        bool showingOverlay = false;
-        if (world) {
-            showingOverlay = !showingMenu && !s.toastUp && s.overlayUp && s.overlayAlpha > 0.0f;
-            g.dist = s.distance;
-            g.curve = (s.toastUp || showingOverlay) ? 0.0f : s.curve;
-            // The toast and the head-locked overlay are their own bitmaps with
-            // no strip, so they take no shift.
-            const bool menuBranch = !s.toastUp && !showingOverlay;
-            const float widthDeg =
-                s.toastUp ? kToastWidthDeg : showingOverlay ? kOverlayWidthDeg : cardWidthDeg();
-            g.halfW = panelHalfW(widthDeg, menuBranch && tooltipsOn());
-            g.shift = panelShift(g.halfW, menuBranch && tooltipsOn());
-            g.alpha = s.toastUp ? s.toastAlpha : showingOverlay ? s.overlayAlpha : s.alpha;
-            g.overlayRaster = showingOverlay;
-            if (!glitchConsumerPresent() && !nativeMenuAvailable()) {
-                g.alpha = 0.0f;
-                inputGateSetPrivate(false);
-            }
-        } else {
-            g.dist = 1.0f;
-            g.curve = 0.0f;
-            g.halfW = 0.62f;
-            // The menu, else a notice, in the upper left corner. (The readout and the monitor panel are the monitor slot's, below.)
-            g.alpha = s.screenNotice.panelVisible(s.open) ? 1.0f : 0.0f;
-            g.flatCorner = 0;
-        }
+        g.dist = 1.0f;
+        g.curve = 0.0f;
+        g.halfW = 0.62f;
+        g.alpha = s.screenNotice.panelVisible(s.open) ? 1.0f : 0.0f;
+        g.flatCorner = 0;
         menuPanelSetGeometry(g);
         if (pol.monitorPanel || pol.noticePlacement == MenuNoticePlacement::ScreenCorner) {
-            // The monitor slot, in the upper right corner, 1:1 like the menu (menu_flat_layout.h flatPlace): the monitor panel, else the frame-rate readout, each
-            // only once its own raster is the live one. Neither wanted: alpha 0, so nothing stale stays on screen.
             MenuGeometry mg;
             mg.dist = 1.0f;
             mg.curve = 0.0f;
             mg.halfW = 0.62f;
-            // A raster is drawn only for the owner it was built for: one still in flight for the other (the slot is shared) draws nothing this frame.
             const uint8_t slotOwner = menuPanelMonitorRasterOwner();
             const bool panelLive = s.monitorPanelOpen && s.monitorPanel.compositing() && slotOwner == kSlotOwnerMonitorPanel;
             const bool readoutLive = s.flatReadout.compositing() && slotOwner == kSlotOwnerReadout;
@@ -6385,22 +4869,12 @@ void menuTick(ID3D11Device* dev) {
             mg.flatCorner = static_cast<int>(FlatCorner::UpperRight);
             menuPanelSetMonitorGeometry(mg);
         }
-        if (world) {
-            setMenuHeadLock(showingOverlay, s.overlayYaw, s.overlayPitch);
-            setMenuVisible(g.alpha);
-        }
         inputGateTick();
         if (dev) menuPanelTick(dev);
     });
     if (!g_budget.shouldRun()) {
-        // A faulting tick must not leave the keyboard taken, or EDVR's hotkeys held still.
         inputGateSetPrivate(false);
-        if (world) {
-            hotkeysSuspend(false);
-            setMenuVisible(0.0f);
-        } else {
-            inputGateSetPadPrivate(false, -1);
-        }
+        inputGateSetPadPrivate(false, -1);
     }
 }
 
@@ -6474,8 +4948,6 @@ void menuShutdown() {
     inputGateSetPrivate(false);
     inputGateSetPadPrivate(false, -1);
     hotkeysSuspend(false);
-    setMenuVisible(0.0f);
-    setMenuHeadLock(false, 0.0f, 0.0f);
     inputGateShutdown();
     g_held.flush(EditFlush::Shutdown);   // before the writer stops, which writes what was queued before it quit
     stopWriter();
