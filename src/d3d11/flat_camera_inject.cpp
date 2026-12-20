@@ -17,11 +17,9 @@
 #include "flat_camera_signature.h"
 #include "flat_stationary_camera_capture.h"
 #include "flat_camera_stubs.h"
-#include "flat_camera_vr.h"
 #include "flat_cpu.h"
 #include "flat_local_reject.h"
 #include "flat_runtime.h"
-#include "scope_zoom_s0.h"
 
 extern "C" DWORD _tls_index; // CRT-provided once a __declspec(thread) exists
 
@@ -136,12 +134,6 @@ struct RefreshTls {
     uint32_t flags = 0;
     uint32_t haveFlags = 0;
     uint32_t armed = 0;
-    uint32_t observe = 0; // armed for the census: the post half reports, restores nothing (it wrote nothing)
-    // The VR world route's calls (flatCameraVrFrame): the post half is refreshPostVr's. Appended after the fields the flat
-    // path reads; a flat call never sets any of them.
-    uint32_t vr = 0;        // this call was classified by the VR path
-    uint32_t vrReport = 0;  // the census asked for its post half: it hears the derived projection BEFORE the restore
-    uint32_t vrRestore = 0; // the phase landed: the post half restores the bound pair and the flag word
 };
 __declspec(thread) RefreshTls g_refreshTls;
 static_assert(offsetof(RefreshTls, realRet) == 0, "stubB reads realRet at the struct base");
@@ -197,12 +189,6 @@ struct InjectState {
     std::atomic<uint64_t> closes{0};           // frames closed through flatCameraInjectClose
     std::atomic<uint64_t> cleanCloses{0};      // ... of which the phase machine called clean
     std::atomic<uint64_t> historyResets{0};    // owner switches that reset the runtime's history
-    // The observe-only mode (flatCameraInjectObserveFrame): set before the hook is installed and never cleared by the
-    // VR side, so the detour that exists in a VR process can only ever observe. The flat profile's frame step clears
-    // it when it takes the frame over after a live switch (takeOverFromVr). False for a flat process that never ran VR.
-    std::atomic<bool> observeOnly{false};
-    bool stayObserveLogged = false;            // the "stays observe-only" note was written since the last re-arm
-    std::atomic<uint64_t> observedCalls{0};   // owner-thread calls the observe-only detour reported
     uint64_t windowFrames = 0;                 // frames begun this window (census denominator)
     uint32_t ownerNotes = 0;                   // owner-transition notes written (capped)
     FlatCameraRoute lastRoute = FlatCameraRoute::Off;
@@ -221,16 +207,6 @@ struct InjectState {
     float lastRay[4] = {};
 };
 InjectState g_inject;
-// The census's observer (flatCameraInjectSetObserver). The struct it points to lives for the process.
-std::atomic<const FlatCameraObserver*> g_observer{nullptr};
-// THE VR WORLD ROUTE'S PER-FRAME MODE (flat_camera_vr.h: kFlatCameraVrBit*). Written on the thread that runs Present by
-// flatCameraVrFrame and flatCameraInjectObserveFrame, read on every call. Zero for the flat profile's whole life and for a VR
-// process the route never drives: the detour then runs the flat/observe-only code below it, unchanged.
-std::atomic<uint32_t> g_vrBits{0};
-// The route's frame state, the planner, the counters, the excluded signatures. Owner thread, except what FlatCameraVrTally and
-// FlatCameraVrExcludedTable say is lock-free.
-FlatCameraVrCore g_vr;
-FlatCameraVrFailureWindow g_vrFailures;   // the frame step's stand-down accounting (the Present thread only)
 std::atomic<uintptr_t> g_gate{0};
 std::atomic<uintptr_t> g_refreshForward{0};
 // The incoming r11 of the most recent refresh call, captured by stubA's
@@ -379,207 +355,21 @@ bool flushCamera(uintptr_t camera) noexcept {
     return false;
 }
 
-// The census's two reports (observe-only mode). Neither writes a camera: observeCall's ONLY store is the body's
-// return slot, so the post half runs and can read what the body derived -- the store every injected call makes too,
-// undone by stubB's jump to the real return address. tools\vr_camera_census_test pins that these two functions
-// contain no other write (the source scan walks this text).
-void observeCall(uintptr_t r0, uintptr_t ctx, uintptr_t p2, uintptr_t camera, uint64_t callNo, bool kindReadable,
-                 uint32_t kind, uint64_t callerRva, FlatCameraGateVerdict gate) noexcept {
-    g_inject.observedCalls.fetch_add(1, std::memory_order_relaxed);
-    const FlatCameraObserver* observer = g_observer.load(std::memory_order_acquire);
-    if (!observer || !observer->pre || !camera) return;
-    FlatCameraObserveCall call;
-    call.camera = camera;
-    call.ctx = ctx;
-    call.p2 = p2;
-    call.callerRva = callerRva;
-    call.callNo = callNo;
-    call.kind = kind;
-    call.kindReadable = kindReadable;
-    call.window = gate == FlatCameraGateVerdict::Admit ? 0 : gate == FlatCameraGateVerdict::Expired ? 2 : 1;
-    if (!observer->pre(call) || !observer->post) return;
-    uint64_t realRet = 0;
-    if (!sehReadU64(r0, &realRet) || !sehWriteU64(r0, static_cast<uint64_t>(g_stubB))) return; // not redirected: no post half
-    g_refreshTls.realRet = realRet;
-    g_refreshTls.ctx = ctx;
-    g_refreshTls.camera = camera;
-    g_refreshTls.callNo = callNo;
-    g_refreshTls.armed = 1u;
-    g_refreshTls.observe = 1u;
-}
+struct CameraFrustum {
+    float aspect = std::numeric_limits<float>::quiet_NaN();
+    float fov = std::numeric_limits<float>::quiet_NaN();
+    float nearZ = std::numeric_limits<float>::quiet_NaN();
+    float farZ = std::numeric_limits<float>::quiet_NaN();
+};
 
-void observeOffThread(uintptr_t r0, uintptr_t camera) noexcept {
-    const FlatCameraObserver* observer = g_observer.load(std::memory_order_acquire);
-    if (!observer || !observer->offThread) return;
-    uint32_t kind = 0;
-    const bool readable = camera && sehReadU32(camera + kCamKind, &kind);
-    uint64_t ret = 0, rva = 0;
-    if (g_inject.gameBase && sehReadU64(r0, &ret) && ret > g_inject.gameBase) rva = ret - g_inject.gameBase;
-    observer->offThread(camera, rva, kind, readable, GetCurrentThreadId());
-}
-
-// S0 (scope zoom, measure only; scope_zoom_s0.h): the camera's kind, vertical FOV and aspect into the table the frame thread's ADS press lines read. Three loads in one guarded
-// block and a lock-free store, on whichever thread the game refreshed the camera; it reads, never writes the camera, and does no I/O (the 2026-09-28 lesson above).
-void noteCameraFov(uintptr_t camera) noexcept {
-    if (!camera) return;
-    uint32_t kind = 0;
-    float fov = 0.0f, aspect = 0.0f;
-    __try {
-        kind = *reinterpret_cast<const uint32_t*>(camera + kCamKind);
-        fov = *reinterpret_cast<const float*>(camera + kCamFov);
-        aspect = *reinterpret_cast<const float*>(camera + kCamAspect);
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return;
-    }
-    scopezoom::g_cameraTable.note(camera, kind, fov, aspect, GetTickCount64());
-}
-
-// ---- THE VR WORLD ROUTE'S CALL (flat_camera_inject.h, "THE VR WORLD ROUTE'S INJECTION MODE") -------------------------------
-// refreshPre hands a call here when the route's frame step has set the mode word (g_vrBits != 0). flat_camera_vr.h decides
-// (kind, role, admission, the flush, the counters); what is here is the memory: the reads the decision needs, the census's
-// report, the flush, the phase and the return redirect -- in that order, with nothing on the path that does I/O, allocates or
-// asks the flat runtime anything (the 2026-09-28 crash lesson: no call-path I/O, ever). A pass-through or observe-only call
-// reaches no write but the one-time flush of a camera this session injected (the injected set is filled only by an injection).
-
-// The four fields the role test needs, one SEH-guarded read each. The whole frustum stays NaN ("not read") when any of them
-// faults: an unreadable camera has no role and is excluded, never guessed.
-FlatCameraVrFrustum readFrustum(uintptr_t camera) noexcept {
-    FlatCameraVrFrustum out;
+CameraFrustum readFrustum(uintptr_t camera) noexcept {
+    CameraFrustum out;
     float aspect = 0, fov = 0, nearZ = 0, farZ = 0;
     if (sehReadF32(camera + kCamAspect, &aspect) && sehReadF32(camera + kCamFov, &fov) &&
         sehReadF32(camera + kCamNear, &nearZ) && sehReadF32(camera + kCamFar, &farZ)) {
         out.aspect = aspect; out.fov = fov; out.nearZ = nearZ; out.farZ = farZ;
     }
     return out;
-}
-
-// The writes of one VR call. `inject`: write the frame's phase (the same writes the flat injector makes: the bound pair, then
-// the flag word with bits 4 and 8, rolled back if any fails). The return is redirected to stubB when the phase landed or the
-// census asked for its post half; that store is the LAST step, so a failure undoes the mutation and the body returns to its
-// caller. True when the phase landed. A call with nothing to write ends at the first line: no write is reachable below it.
-bool vrCommit(uintptr_t r0, uintptr_t ctx, uintptr_t camera, uint64_t callNo, bool inject, bool wantPost) noexcept {
-    if (!inject && !wantPost) return false;
-    float entryX = 0, entryY = 0;
-    uint32_t flags = 0;
-    bool haveFlags = false;
-    if (inject) {
-        if (!sehReadF32(camera + kCamBoundX, &entryX) || !sehReadF32(camera + kCamBoundY, &entryY)) {
-            g_vr.tally().noteWriteFailure();
-            inject = false;
-        } else {
-            float jitX = 0, jitY = 0;
-            g_vr.bound(entryX, entryY, &jitX, &jitY);
-            haveFlags = sehReadU32(camera + kCamFlags, &flags);
-            const bool wroteX = sehWriteF32(camera + kCamBoundX, jitX);
-            const bool wroteY = wroteX && sehWriteF32(camera + kCamBoundY, jitY);
-            const bool wroteAll = wroteY && (!haveFlags || sehWriteU32(camera + kCamFlags, flags | kFlagProj | kFlagVP));
-            if (!wroteAll) { // roll back whatever landed; the body runs pristine
-                if (wroteX) sehWriteF32(camera + kCamBoundX, entryX);
-                if (wroteY) sehWriteF32(camera + kCamBoundY, entryY);
-                g_vr.tally().noteWriteFailure();
-                inject = false;
-            }
-        }
-    }
-    if (!inject && !wantPost) return false;
-    uint64_t realRet = 0;
-    if (!sehReadU64(r0, &realRet) || !sehWriteU64(r0, static_cast<uint64_t>(g_stubB))) {
-        if (inject) {
-            sehWriteF32(camera + kCamBoundX, entryX);
-            sehWriteF32(camera + kCamBoundY, entryY);
-            if (haveFlags) sehWriteU32(camera + kCamFlags, flags);
-        }
-        g_vr.tally().noteWriteFailure();
-        return false;
-    }
-    g_refreshTls.realRet = realRet;
-    g_refreshTls.ctx = ctx;
-    g_refreshTls.camera = camera;
-    g_refreshTls.callNo = callNo;
-    g_refreshTls.entryX = entryX;
-    g_refreshTls.entryY = entryY;
-    g_refreshTls.flags = flags;
-    g_refreshTls.haveFlags = haveFlags ? 1u : 0u;
-    g_refreshTls.armed = 1u;
-    g_refreshTls.vr = 1u;
-    g_refreshTls.vrReport = wantPost ? 1u : 0u;
-    g_refreshTls.vrRestore = inject ? 1u : 0u;
-    // Committed: this camera now carries a phase the game will keep after the bound pair is restored, so it is a flush
-    // candidate from here on.
-    if (inject) g_inject.injected.noteInjected(camera);
-    return inject;
-}
-
-void refreshPreVr(uintptr_t r0, uintptr_t ctx, uintptr_t p2, uintptr_t camera, uint64_t callNo,
-                  FlatCameraGateVerdict gate, uint32_t bits) noexcept {
-    const bool report = flatCameraVrObserves(bits);
-    if (gate == FlatCameraGateVerdict::OffThread) {
-        g_vr.tally().noteOffThread();
-        if (report) observeOffThread(r0, camera); // reads, counts, never writes; lock-free
-        return;
-    }
-    // What the call is: the kind, the call site, and the frame window as the route's own step left it.
-    uint32_t kind = 0;
-    const bool readable = camera && sehReadU32(camera + kCamKind, &kind);
-    uint64_t callerRva = 0;
-    {
-        uint64_t ret = 0;
-        if (g_inject.gameBase && sehReadU64(r0, &ret) && ret > g_inject.gameBase) callerRva = ret - g_inject.gameBase;
-    }
-    FlatCameraVrCallIn in;
-    in.camera = camera;
-    in.readable = readable;
-    in.kind = kind;
-    in.mode = flatCameraVrModeOfBits(bits);
-    in.gate = flatCameraVrEffectiveGate(in.mode, gate, g_vr.stepAtMs(), GetTickCount64());
-    in.callerRva = callerRva;
-    // The role needs the camera's aspect and near plane: read only for a kind-3 call the frame could inject.
-    FlatCameraVrFrustum frustum;
-    if (g_vr.wantsFrustum(in)) frustum = readFrustum(camera);
-    const FlatCameraVrPlan plan = g_vr.plan(in, frustum, g_inject.injected);
-    // The census hears the call BEFORE any write (what it reads of the camera is the game's own state), told whether the call
-    // will be injected and in what role; it may ask for the post half, which reads what the body derived.
-    bool wantPost = false;
-    if (report && camera) {
-        const FlatCameraObserver* observer = g_observer.load(std::memory_order_acquire);
-        if (observer && observer->pre) {
-            FlatCameraObserveCall call;
-            call.camera = camera;
-            call.ctx = ctx;
-            call.p2 = p2;
-            call.callerRva = callerRva;
-            call.callNo = callNo;
-            call.kind = kind;
-            call.kindReadable = readable;
-            call.window = in.gate == FlatCameraGateVerdict::Admit ? 0 : in.gate == FlatCameraGateVerdict::Expired ? 2 : 1;
-            call.willInject = plan.inject;
-            call.role = plan.roleKnown ? static_cast<uint8_t>(plan.role) : 255;
-            wantPost = observer->pre(call) && observer->post != nullptr;
-        }
-    }
-    // A camera this session injected, now not: its derived blocks still hold the last phase. One write, once per such edge.
-    if (plan.flush) {
-        if (flushCamera(camera)) g_vr.tally().noteFlushed(); else g_vr.tally().noteWriteFailure();
-    }
-    const bool landed = vrCommit(r0, ctx, camera, callNo, plan.inject, wantPost);
-    g_vr.finish(plan, in, landed);   // the call's ONE outcome
-}
-
-// The post half of a VR call: the census first, while the camera still carries the injected phase in its derived blocks, then the
-// restore (restore-after-call: the entry values are the authoritative originals; the sources return pristine).
-void refreshPostVr(uintptr_t camera) noexcept {
-    if (g_refreshTls.vrReport) {
-        g_refreshTls.vrReport = 0;
-        const FlatCameraObserver* observer = g_observer.load(std::memory_order_acquire);
-        if (observer && observer->post) observer->post(camera, g_refreshTls.ctx);
-    }
-    if (g_refreshTls.vrRestore) {
-        g_refreshTls.vrRestore = 0;
-        const bool restoredX = sehWriteF32(camera + kCamBoundX, g_refreshTls.entryX);
-        const bool restoredY = sehWriteF32(camera + kCamBoundY, g_refreshTls.entryY);
-        const bool restoredFlags = !g_refreshTls.haveFlags || sehWriteU32(camera + kCamFlags, g_refreshTls.flags);
-        if (!(restoredX && restoredY && restoredFlags)) g_vr.tally().noteWriteFailure();
-    }
 }
 
 // The pre-forward half, called by stubA with R0 (the game's return-
@@ -591,15 +381,12 @@ void refreshPostVr(uintptr_t camera) noexcept {
 void refreshPre(uintptr_t r0, uintptr_t ctx, uintptr_t p2, uintptr_t camera) noexcept {
     flatcpu::Scope timed(flatcpu::kInject);   // the census (flat_cpu.h): this callback's own time, the game's body excluded
     g_refreshTls.armed = 0; // a previous body that unwound never disarmed
-    g_refreshTls.observe = 0;
-    g_refreshTls.vr = 0;
     const uint64_t callNo = g_inject.refreshCalls.fetch_add(1, std::memory_order_relaxed) + 1;
     // The triage fields ride out on the 5s tick (the lastcall line); no I/O here.
     g_inject.lastCallNo.store(callNo, std::memory_order_relaxed);
     g_inject.lastCtx.store(ctx, std::memory_order_relaxed);
     g_inject.lastP2.store(p2, std::memory_order_relaxed);
     g_inject.lastCamera.store(camera, std::memory_order_relaxed);
-    noteCameraFov(camera);   // S0: both profiles, every thread, before the gate and the VR branch
     mapCameraNoteEye(camera);   // the Galaxy Map's eye offsets: one atomic load while no map is open
 
     // The thread first. The phase machine, the decision, the census and the
@@ -607,19 +394,8 @@ void refreshPre(uintptr_t r0, uintptr_t ctx, uintptr_t p2, uintptr_t camera) noe
     // on any other thread touches none of them (counted, passed through).
     const FlatCameraGateVerdict gate = g_inject.gate.check(GetCurrentThreadId(), GetTickCount64());
     flatStationaryCameraEyeRefreshPre(r0,camera,ctx,p2,callNo,gate==FlatCameraGateVerdict::OffThread);
-    // THE VR WORLD ROUTE (flatCameraVrFrame): once it has stepped a frame, its per-frame mode classifies the call and everything
-    // below is skipped. The word is zero for the flat profile's whole life and for a VR process the route never drives, and
-    // those keep the code below exactly as it was.
-    const uint32_t vrBits = g_vrBits.load(std::memory_order_acquire);
-    if (vrBits != 0) {
-        refreshPreVr(r0, ctx, p2, camera, callNo, gate, vrBits);
-        return;
-    }
-    // The VR camera census's switch: a process that observes only stays observe-only until the flat step re-arms it (takeOverFromVr).
-    const bool observe = g_inject.observeOnly.load(std::memory_order_acquire);
     if (gate == FlatCameraGateVerdict::OffThread) {
         g_inject.offThreadCalls.fetch_add(1, std::memory_order_relaxed);
-        if (observe) observeOffThread(r0, camera); // reads, counts, never writes; lock-free
         return;
     }
 
@@ -648,13 +424,11 @@ void refreshPre(uintptr_t r0, uintptr_t ctx, uintptr_t p2, uintptr_t camera) noe
     admission.readable = readable;
     admission.kind = kind;
     admission.gate = gate;
-    admission.observeOnly = observe;
+    admission.observeOnly = false;
     if (readable && kind == 3) {
-        if (!observe) { // observe mode asks the flat runtime nothing: there is no phase to read
-            flatRuntimePhaseState(&jx, &jy, &rw, &rh, &applied);
-            admission.upstreamOwns = g_inject.core.valid() && g_inject.core.route() == FlatCameraRoute::Upstream;
-            admission.phaseNonzero = rw && rh && (jx != 0.0f || jy != 0.0f);
-        }
+        flatRuntimePhaseState(&jx, &jy, &rw, &rh, &applied);
+        admission.upstreamOwns = g_inject.core.valid() && g_inject.core.route() == FlatCameraRoute::Upstream;
+        admission.phaseNonzero = rw && rh && (jx != 0.0f || jy != 0.0f);
     }
     const FlatCameraAdmit admit = flatCameraAdmit(admission);
     // The fallback's release run counts kind-3 calls the injector could have injected on. An Observed call (a hook left observe-only)
@@ -685,20 +459,12 @@ void refreshPre(uintptr_t r0, uintptr_t ctx, uintptr_t p2, uintptr_t camera) noe
     FlatCameraSignature signature;
     const bool signatureSampled = readable && kind == 3 && g_inject.signatures.noteKind3Call();
     if (signatureSampled) {
-        const FlatCameraVrFrustum f = readFrustum(camera);
+        const CameraFrustum f = readFrustum(camera);
         signature = flatCameraSignatureOf(f.aspect, f.fov, f.nearZ, f.farZ, callerRva);
     }
     const auto noteSignature = [&](bool injected) noexcept {
         if (signatureSampled) g_inject.signatures.note(signature, injected);
     };
-    if (observe) noteSignature(false);  // the observe-only exit below: seen, never injected
-    // THE OBSERVE-ONLY RETURN. Whatever the admission said (it cannot say Inject here), the census's call ends at
-    // this block: no flush, no bound pair, no flag, no restore is reached below it. The pin in
-    // tools\vr_camera_census_test holds this block ahead of every write in this function.
-    if (observe) {
-        observeCall(r0, ctx, p2, camera, callNo, readable, kind, callerRva, gate);
-        return;
-    }
     // A camera this session injected, now not: its derived blocks still hold
     // the last phase, and the game re-derives only what its dirty bits name.
     // One write, once per such edge, never on a camera never injected.
@@ -772,20 +538,7 @@ void refreshPost() noexcept {
     if (!g_refreshTls.armed) return; // defensive: stubB only fires after a redirect
     g_refreshTls.armed = 0;
     const uintptr_t camera = g_refreshTls.camera;
-    flatStationaryCameraEyeRefreshPost(camera,g_refreshTls.callNo,
-        g_refreshTls.vr ? g_refreshTls.vrRestore!=0 : g_refreshTls.observe==0);
-    if (g_refreshTls.vr) { // the VR world route's call: its own post half (the census, then the restore)
-        g_refreshTls.vr = 0;
-        refreshPostVr(camera);
-        return;
-    }
-    if (g_refreshTls.observe) {
-        // The census's call: nothing was written to the camera, so there is nothing to restore and nothing applied.
-        g_refreshTls.observe = 0;
-        const FlatCameraObserver* observer = g_observer.load(std::memory_order_acquire);
-        if (observer && observer->post) observer->post(camera, g_refreshTls.ctx);
-        return;
-    }
+    flatStationaryCameraEyeRefreshPost(camera,g_refreshTls.callNo,true);
     sehWriteF32(camera + kCamBoundX, g_refreshTls.entryX);
     sehWriteF32(camera + kCamBoundY, g_refreshTls.entryY);
     if (g_refreshTls.haveFlags) sehWriteU32(camera + kCamFlags, g_refreshTls.flags);
@@ -807,7 +560,7 @@ void standDown(const char* why) {
 // which is asking, and only the success note reads them: vrAsked names what the route's frame asked for). A failed install
 // is final for the session except a missing module or relay page, which the next frame retries -- exactly as it was inline.
 // Render thread.
-void installRefreshHook(bool observe, const char* vrAsked = nullptr) {
+void installRefreshHook() {
     const HMODULE game = GetModuleHandleW(L"EliteDangerous64.exe");
     if (!game) {
         if (!g_inject.failReason[0] || std::strcmp(g_inject.failReason, "not attempted") == 0) {
@@ -903,20 +656,9 @@ void installRefreshHook(bool observe, const char* vrAsked = nullptr) {
     if (!knownBuild)
         Log::get().note("flat camera inject: the view-constant refresh's hook site (0x594B80 in build 337764) was found by signature "
                         "on %s at 0x%llX", gameBuildText(), static_cast<unsigned long long>(refreshRva));
-    if (vrAsked) {
-        Log::get().note("flat camera inject: refresh hook installed at EliteDangerous64.exe+0x%llX for the VR world route "
-                        "(asked for by %s): kind-3 screen-view cameras get the world's sub-pixel phase applied transiently at "
-                        "the source while the route injects; kinds 4 and 5 (the eyes) are never injected",
-                        static_cast<unsigned long long>(refreshRva), vrAsked);
-    } else if (observe) {
-        Log::get().note("flat camera inject: refresh hook installed at EliteDangerous64.exe+0x%llX in OBSERVE-ONLY mode "
-                        "(the VR camera census): no camera is ever written",
-                        static_cast<unsigned long long>(refreshRva));
-    } else {
-        Log::get().note("flat camera inject: refresh hook installed at EliteDangerous64.exe+0x%llX; "
-                        "kind-3 cameras now get the temporal phase applied transiently at the source",
-                        static_cast<unsigned long long>(refreshRva));
-    }
+    Log::get().note("flat camera inject: refresh hook installed at EliteDangerous64.exe+0x%llX; "
+                    "kind-3 cameras now get the temporal phase applied transiently at the source",
+                    static_cast<unsigned long long>(refreshRva));
     // Readback verification: the relay stub, its callback literal, the
     // trampoline's and stubA's first bytes, so a later crash can be
     // compared against what was actually built.
@@ -936,43 +678,6 @@ void installRefreshHook(bool observe, const char* vrAsked = nullptr) {
     for (int i = 0; i < 16; ++i) std::snprintf(hex3 + i * 3, sizeof(hex3) - i * 3, "%02X ", stubABytes[i]);
     Log::get().note("flat camera inject: relay[0..45]=%s| stubA=%p trampoline=%p tramp[0..15]=%s stubA[0..15]=%s",
                     hex1, reinterpret_cast<void*>(callbackLiteral), reinterpret_cast<void*>(fwd), hex2, hex3);
-}
-
-// The flat frame step runs, so the flat profile has the frame. A process that started VR left the detour observe-only (the census's
-// switch is never cleared by the census) and possibly left the route's per-frame word at "driven"; a live switch to flat would
-// otherwise keep every kind-3 call "Observed", never injected. Re-arm the hook for injection once the VR side is out of the way
-// (flatCameraFlatTakeover); until then it stays observe-only and begin() hands the frame to Legacy. Once per flat frame, render thread.
-void takeOverFromVr() {
-    const uint32_t bits = g_vrBits.load(std::memory_order_acquire);
-    const bool observeOnly = g_inject.observeOnly.load(std::memory_order_acquire);
-    if (!observeOnly && bits == 0) return;  // a flat process that never ran VR: nothing to undo
-    const FlatCameraFlatTakeover t = flatCameraFlatTakeover(observeOnly, g_observer.load(std::memory_order_acquire) != nullptr, bits,
-                                                            g_inject.injected.empty());
-    if (t.clearVrBits) g_vrBits.store(0u, std::memory_order_release);
-    // The relay gate is the flat runtime's from here on. The VR route's wind-down after the switch may already have closed it (quiet, nothing
-    // injected) and flat's own tier edges would never reopen it from Full to Full: set it from the current tier, open at Full.
-    const unsigned gateBefore = g_gate.load(std::memory_order_acquire) != 0 ? 1u : 0u;
-    if (t.clearVrBits || t.clearObserveOnly) flatCameraInjectPauseFlat(!flatCameraGateOpenForWork(flatRuntimeWorkFull()));
-    const unsigned gateAfter = g_gate.load(std::memory_order_acquire) != 0 ? 1u : 0u;
-    if (t.clearObserveOnly) {
-        g_inject.observeOnly.store(false, std::memory_order_release);
-        // A new contract: the decision, the history and the fallback's verdict were made under observation, and the VR census's window
-        // counts (calls, signatures) describe the other profile.
-        g_inject.core.reset();
-        g_inject.census.reset();
-        g_inject.signatures.reset();
-        g_inject.windowFrames = 0;
-        g_inject.stayObserveLogged = false;
-        Log::get().note("flat camera inject: switched from observe-only (VR census) to injection after a profile switch (gate=%u->%u)",
-                        gateBefore, gateAfter);
-    } else if (t.clearVrBits) {
-        Log::get().note("flat camera inject: took the detour over from the VR route after a profile switch (route word %u cleared, gate=%u->%u)",
-                        bits, gateBefore, gateAfter);
-    } else if (observeOnly && !g_inject.stayObserveLogged) {
-        g_inject.stayObserveLogged = true;
-        Log::get().note("flat camera inject: stays observe-only; legacy owns (a VR census observer or the VR world route still holds the "
-                        "detour: route word %u); injection resumes when they are gone", bits);
-    }
 }
 
 } // namespace
@@ -1017,13 +722,6 @@ void flatCameraInjectPauseFlat(bool paused) {
     g_gate.store(paused ? 0 : 1, std::memory_order_release);
 }
 
-// The VR side's gate write (the world route's frame step, the census's key edges): a no-op while the flat profile is active, whose runtime
-// owns the gate (flatCameraGateWritableByVr).
-void flatCameraInjectPause(bool paused) {
-    if (!flatCameraGateWritableByVr(runtimeFlatProfile())) return;
-    flatCameraInjectPauseFlat(paused);
-}
-
 void flatCameraInjectClose(bool phaseNonzero, bool applied, bool clean, bool sceneNamed) {
     if (!g_inject.wanted) return;
     const bool kind3 = g_inject.kind3Seen.exchange(false, std::memory_order_relaxed);
@@ -1050,20 +748,15 @@ void flatCameraInjectFrame(uint64_t frame, bool temporalModeEnabled) {
     // says so a second time. It does NOT stand the hook down: an installed hook keeps its gate (the
     // frame window lapses by itself with no Present arming it), so selecting a mode again needs
     // no re-arming. The stand-downs below are for the four things that cannot recover.
-    g_inject.wanted = flatCameraPathWanted(runtimeFlatProfile(), temporalModeEnabled);
+    g_inject.wanted = flatCameraPathWanted(runtimeFeaturesAllowed(), temporalModeEnabled);
     if (!g_inject.wanted) {
         g_inject.core.invalidate();
         return;
     }
     if (frame != g_inject.frame) {
         g_inject.frame = frame;
-        takeOverFromVr();
-        // The upstream route is certified per call (the detour re-verifies kind
-        // 3), unless the hook is still observe-only (it cannot inject, and
-        // Legacy owns from this frame); the fallback hysteresis feeds the
-        // policy's unsupported input.
         const FlatCameraOwnershipDecision& decision = g_inject.core.begin(
-            flatRuntimeLegacyPlanExists(), g_inject.observeOnly.load(std::memory_order_acquire));
+            flatRuntimeLegacyPlanExists(), false);
         ++g_inject.windowFrames;
         if (decision.historyReset) g_inject.historyResets.fetch_add(1, std::memory_order_relaxed);
         const FlatCameraRoute route = g_inject.core.route();
@@ -1080,7 +773,7 @@ void flatCameraInjectFrame(uint64_t frame, bool temporalModeEnabled) {
     }
     if (!g_inject.installed.load(std::memory_order_acquire)) {
         if (g_inject.relay) return; // a failed install is final for the session
-        installRefreshHook(false);
+        installRefreshHook();
         if (!g_inject.installed.load(std::memory_order_acquire)) return;
     }
     const uint64_t now = GetTickCount64();
@@ -1159,87 +852,5 @@ void flatCameraInjectFrame(uint64_t frame, bool temporalModeEnabled) {
         }
     }
 }
-
-// ---- the observe-only mode (flat_camera_inject.h; the VR camera census drives it) ------------------------------
-void flatCameraInjectSetObserver(const FlatCameraObserver* observer) {
-    g_observer.store(observer, std::memory_order_release);
-}
-
-bool flatCameraInjectObserveFrame() {
-    // Before any install: the first call the new hook ever sees already observes, and the VR side never leaves the mode (only the
-    // flat profile's frame step re-arms it, after a live switch: takeOverFromVr). The flat profile never reaches this function
-    // (its frame step is flatCameraInjectFrame).
-    g_inject.observeOnly.store(true, std::memory_order_release);
-    // A detour the VR world route drives (flatCameraVrFrame ran first this frame): its injection frame keeps its mode -- the
-    // census never switches an injection frame to observe-only -- and any other frame of it is the census's. The word is zero
-    // for a detour the route never stepped, and the store above is then the whole story (flat_camera_vr.h).
-    g_vrBits.store(flatCameraVrBitsAfterCensusFrame(g_vrBits.load(std::memory_order_acquire)), std::memory_order_release);
-    if (!g_inject.installed.load(std::memory_order_acquire)) {
-        if (g_inject.relay) return false; // a failed install is final for the session
-        installRefreshHook(true);
-        if (!g_inject.installed.load(std::memory_order_acquire)) return false;
-    }
-    if (g_inject.permanentlyDown.load(std::memory_order_acquire)) return false;
-    g_inject.gate.arm(GetTickCount64()); // the window: owner-thread calls inside it are "open", a lapsed one is counted stale
-    return true;
-}
-
-const char* flatCameraInjectObserveStatus() {
-    if (g_inject.permanentlyDown.load(std::memory_order_acquire)) return "down";
-    if (g_inject.installed.load(std::memory_order_acquire)) return "installed";
-    if (g_inject.relay) return "failed";
-    return "pending";
-}
-
-// ---- the VR world route's injection mode (flat_camera_inject.h, stage 2) --------------------------------------------
-// The route's frame step, on the thread that runs Present (vrWorldRouteFrameBoundary, which runs ahead of the census's
-// boundary). flat_camera_vr.h holds every decision; refreshPreVr, vrCommit and refreshPostVr above are the detour's half.
-bool flatCameraVrFrame(const FlatCameraVrFrame& frame) {
-    const uint64_t now = GetTickCount64();
-    // The frame that ended: its failed writes feed the flat path's stand-down rule (kFlatCameraWriteFailureLimit in one 5 s
-    // window). Named here, on the frame step -- never on the call path.
-    if (g_vrFailures.note(now, g_vr.tally().snapshot().writeFailures)) {
-        char why[112];
-        std::snprintf(why, sizeof(why), "%llu or more camera writes failed in one 5s window (the VR world route)",
-                      static_cast<unsigned long long>(kFlatCameraWriteFailureLimit));
-        standDown(why);
-    }
-    // This step is the detour's Present edge: the frame window closes and this thread is the owner; then the frame's phase, the
-    // role anchor, the reset counters and the open injection window, and only then the mode word the detour reads.
-    g_inject.gate.disarm(GetCurrentThreadId());
-    g_vr.beginFrame(frame, now);
-    // The census drives the same detour while its observer is registered (flatCameraInjectSetObserver), and that counts as
-    // observing whatever the frame says: a route that did not say so must not close the relay gate on a census that is running.
-    const bool observe = frame.observe || g_observer.load(std::memory_order_acquire) != nullptr;
-    const bool wanted = frame.inject || observe;
-    // Published BEFORE any install, so the first call a new hook ever sees already runs under this frame's mode.
-    g_vrBits.store(flatCameraVrBitsForFrame(frame.inject, observe, true), std::memory_order_release);
-    if (wanted && !g_inject.installed.load(std::memory_order_acquire)) {
-        if (g_inject.relay) { // a failed install is final for the session
-            g_vrBits.store(flatCameraVrBitsForFrame(frame.inject, observe, false), std::memory_order_release);
-            return false;
-        }
-        installRefreshHook(observe, frame.inject ? (observe ? "injection, observed by the census" : "injection") : "observation");
-    }
-    // A hook that is not live (never installed, failed, stood down) honours neither mode: inject is not honoured.
-    const bool live = g_inject.installed.load(std::memory_order_acquire) && !g_inject.permanentlyDown.load(std::memory_order_acquire);
-    g_vrBits.store(flatCameraVrBitsForFrame(frame.inject, observe, live), std::memory_order_release);
-    if (!live) return false;
-    g_inject.gate.arm(GetTickCount64());
-    // The relay gate: open while the frame injects or observes or a camera this session injected still waits for its flush;
-    // closed only once the detour is quiet (flatCameraInjectPause's own rule, which holds it open until the set is empty).
-    flatCameraInjectPause(flatCameraVrQuiet());
-    return true;
-}
-
-void flatCameraVrCloseWindow() { g_vr.closeWindow(); }
-
-FlatCameraVrCounters flatCameraVrCounters() { return g_vr.tally().snapshot(); }
-
-size_t flatCameraVrExcluded(FlatCameraVrExcluded* out, size_t max) { return g_vr.excluded().copy(out, max); }
-
-const char* flatCameraVrStatus() { return flatCameraInjectObserveStatus(); }
-
-bool flatCameraVrQuiet() { return flatCameraVrQuietFor(g_vrBits.load(std::memory_order_acquire), g_inject.injected.empty()); }
 
 } // namespace edvr

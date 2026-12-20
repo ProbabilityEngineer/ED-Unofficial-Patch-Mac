@@ -122,7 +122,7 @@ bool earlySettingOn(const std::wstring& dir) {
 struct EarlyDpiResult {
     const char* firstQuery = nullptr;   // null: nativeResolutionStartup ran before any hooked screen query
     bool settingOn = false;             // advanced.native_resolution as read here
-    RuntimeProfile profile = RuntimeProfile::LegacyVr;
+    RuntimeProfile profile = RuntimeProfile::Passthrough;
     nativeres::Awareness before = nativeres::Awareness::Unknown;
     nativeres::Awareness after = nativeres::Awareness::Unknown;
     nativeres::Action action = nativeres::Action::NotFlat;

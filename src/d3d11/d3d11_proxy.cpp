@@ -22,7 +22,6 @@
 #include "../common/config.h"
 #include "../common/runtime_profile.h"
 #include "../common/d3d11_device_identity.h"
-#include "../common/frame_flag.h"
 #include "../common/game_build.h"
 #include "../common/guard.h"
 #include "../common/iniedit.h"
@@ -203,6 +202,7 @@ void attachToDevice(ID3D11Device* device, IDXGISwapChain* swapChain,
     edvr::guardedBudget(g_createBudget, [&] {
         logDeviceCreation(device, driverType, flags, hr);
         if (!device) return;
+        if (!edvr::runtimeFeaturesAllowed()) return;
         // Which adapter this device is on, and what it says about the formats the
         // world target is chosen from: read-only questions, asked before any hook goes
         // on, on both profiles, every session (format_support_log.h). The "created"
@@ -222,24 +222,6 @@ void attachToDevice(ID3D11Device* device, IDXGISwapChain* swapChain,
         // device (device_hook.cpp says so in as many words), and the one the
         // game actually renders with is, on every rig measured, the first.
         // AddRef, and never release.
-        //
-        // This pointer is read by openvr_api.dll from a different call
-        // stack entirely, so nothing on that path holds the device alive.
-        // Every other consumer of a device pointer in this DLL runs inside a
-        // hook body where the caller provably does.
-        //
-        // Without the reference this is a use-after-free waiting for a game
-        // that drops its first device, and the smoke logs show the two
-        // devices reported at the SAME ADDRESS on occasion -- the allocator
-        // handing the block straight back, which makes staleness
-        // undetectable by comparing pointers.
-        //
-        // One reference held for the process lifetime. The device outlives
-        // the game either way.
-        if (!edvr::gameDevice()) {
-            device->AddRef();
-            edvr::publishGameDevice(device);
-        }
         edvr::hookDevice(device);
         if (swapChain) {
             edvr::hookSwapChain(swapChain);
@@ -472,52 +454,52 @@ BOOL CALLBACK initOnceCallback(PINIT_ONCE, PVOID, PVOID*) {
     // this.
     edvr::pinGraphicsModuleOnce(reinterpret_cast<const void*>(&initOnceCallback));
     edvr::Log::get().note("%s", edvr::runtimeProfileLogLine().c_str());
-    // As early as the profile and the settings allow: Windows fixes a window's DPI awareness when the window is made.
-    edvr::nativeResolutionStartup();
-    // The launch's profile, for the runtime's headset-while-flat frames (frame_flag.h).
-    edvr::setVrProfileActive(false);
-    // The seat memory's setting, before any frame: the runtime's start-up reads it to choose between the stored seat and its own centre.
-    edvr::seatContextPublish();
     edvr::Log::get().note("game command line: %s", edvr::runtimeGameCommandLine().c_str());
-    edvr::modeWatchStart();  // after the profile lines: the watch's first line follows them (mode_watch.h)
+    if (edvr::runtimeFeaturesAllowed()) {
+        // As early as the profile and the settings allow: Windows fixes a window's DPI awareness when the window is made.
+        edvr::nativeResolutionStartup();
+        edvr::modeWatchStart();  // after the profile lines: the watch's first line follows them (mode_watch.h)
 
-    const std::string build = edvr::gameBuildVersion();
-    // The builds named here come from the list itself, never a literal. A
-    // hard-coded number in this line survived one game update reading as
-    // current when it no longer was, which is exactly the confusion the line
-    // exists to prevent.
-    const std::string verified = edvr::verifiedBuildList();
-    if (edvr::gameBuildIsVerified()) {
-        edvr::Log::get().note("game build %s -- one of the builds this was checked "
-                              "against (%s)",
-                              build.c_str(), verified.c_str());
+        const std::string build = edvr::gameBuildVersion();
+        // The builds named here come from the list itself, never a literal. A
+        // hard-coded number in this line survived one game update reading as
+        // current when it no longer was, which is exactly the confusion the line
+        // exists to prevent.
+        const std::string verified = edvr::verifiedBuildList();
+        if (edvr::gameBuildIsVerified()) {
+            edvr::Log::get().note("game build %s -- one of the builds this was checked "
+                                  "against (%s)",
+                                  build.c_str(), verified.c_str());
+        } else {
+            // Not a warning, but not a promise either. The fixes that hook the
+            // game's code bind addresses of one build; on another, the signature
+            // resolver (src\common\game_build.h, issue 124) finds each by matching
+            // the known build's whole function, and a fix comes up only where it
+            // found every address it needs. Explorer Cam
+            // stays off on any build but the known one. Until 2026-10-25 this
+            // line said every fix found its target by shape, which was never true
+            // of the hooks.
+            edvr::Log::get().note(
+                "game build %s -- not one of the builds this was checked against (%s). The "
+                "fixes that hook the game look for the code they edit by matching the known "
+                "build's functions (the \"game build:\" line says how many addresses were "
+                "found), and each comes up only where it found everything it needs; the "
+                "Explorer Cam stays off. The lines below say what each "
+                "found, and nothing it did not find is touched.",
+                build.empty() ? "(unreadable)" : build.c_str(), verified.c_str());
+        }
+        // An unknown build: the signature resolver starts here on a thread of its own (issue 124), so no hook pays it on the render thread
+        // or in DllMain, and the Supersampling setter and getter hooks, which waited for it, install on that thread when it is done.
+        // The TEMPORARY instrument (advanced.game_update_check): off, nothing; on, on the known build, the resolver runs once on a background
+        // thread and logs whether it finds every address where the hooks' constants put it.
+        edvr::gameBuildStartup(&edvr::uiPanelScaleInstallAfterResolve);
+        // Before the menu's Continue: the HTTP pumps pay a TLS handshake per file unless each one keeps its
+        // first libcurl multi handle. Build 334925 by its constants; another build by the calls' own bytes, found on a thread of its own;
+        // anything not found exactly once and it leaves the game's calls alone.
+        edvr::netKeepaliveInstall();
     } else {
-        // Not a warning, but not a promise either. The fixes that hook the
-        // game's code bind addresses of one build; on another, the signature
-        // resolver (src\common\game_build.h, issue 124) finds each by matching
-        // the known build's whole function, and a fix comes up only where it
-        // found every address it needs. Explorer Cam
-        // stays off on any build but the known one. Until 2026-10-25 this
-        // line said every fix found its target by shape, which was never true
-        // of the hooks.
-        edvr::Log::get().note(
-            "game build %s -- not one of the builds this was checked against (%s). The "
-            "fixes that hook the game look for the code they edit by matching the known "
-            "build's functions (the \"game build:\" line says how many addresses were "
-            "found), and each comes up only where it found everything it needs; the "
-            "Explorer Cam stays off. The lines below say what each "
-            "found, and nothing it did not find is touched.",
-            build.empty() ? "(unreadable)" : build.c_str(), verified.c_str());
+        edvr::Log::get().note("passthrough: VR or invalid launch -- installing no hooks; forwarding D3D11 calls only.");
     }
-    // An unknown build: the signature resolver starts here on a thread of its own (issue 124), so no hook pays it on the render thread
-    // or in DllMain, and the Supersampling setter and getter hooks, which waited for it, install on that thread when it is done.
-    // The TEMPORARY instrument (advanced.game_update_check): off, nothing; on, on the known build, the resolver runs once on a background
-    // thread and logs whether it finds every address where the hooks' constants put it.
-    edvr::gameBuildStartup(&edvr::uiPanelScaleInstallAfterResolve);
-    // Before the menu's Continue: the HTTP pumps pay a TLS handshake per file unless each one keeps its
-    // first libcurl multi handle. Build 334925 by its constants; another build by the calls' own bytes, found on a thread of its own;
-    // anything not found exactly once and it leaves the game's calls alone.
-    edvr::netKeepaliveInstall();
 
     if (g_missingExports) {
         // Under DXMT this is expected: its d3d11.dll exports the device-creation entry points Elite calls and little else, so most of

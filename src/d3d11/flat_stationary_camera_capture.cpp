@@ -20,8 +20,6 @@
 #include "map_camera_core.h"
 #include "flat_camera_inject.h"
 #include "eye_camera_capture_core.h"
-#include "vr_camera_census_core.h"
-#include "native_on_foot.h"
 #include "ui_layer.h"
 #include "../common/native_frame.h"
 #include "journal_watch.h"
@@ -74,8 +72,7 @@ struct EyeRefresh {
     uintptr_t camera=0, ctx=0, view=0;
     uint64_t call=0, observedCallerOffset=0, preQpc=0, postQpc=0, sourceEpoch=0;
     uint32_t thread=0, sourceOrdinal=UINT32_MAX, nativeFrame=0, postNativeFrame=0;
-    bool preRead=false, postRead=false, postSeen=false, injected=false;
-    VrCensusSnap pre{}, post{};
+    bool postSeen=false, injected=false;
 };
 struct EyeCapture {
     eyecamera::Window window;
@@ -270,7 +267,7 @@ void rendererDetour(uintptr_t owner, uintptr_t source, uintptr_t helper) {
             g_eyeSourceEpoch=manual; g_eyeSourceOrdinal=ordinal;
             if (ordinal<eyecamera::kSources) {
                 row=&e.source[ordinal]; row->epoch=manual; row->ledgerFrame=e.ledgerFrame;
-                row->nativeFrame=nativeOnFootRenderFrame(); row->thread=GetCurrentThreadId();
+                row->nativeFrame=0; row->thread=GetCurrentThreadId();
                 LARGE_INTEGER q; QueryPerformanceCounter(&q); row->beginQpc=q.QuadPart;
             }
         }
@@ -278,7 +275,7 @@ void rendererDetour(uintptr_t owner, uintptr_t source, uintptr_t helper) {
     original(owner, source, helper);
     if (row) {
         fillSource(s,row->snapshot,owner,source,helper,caller,before,beforeRead);
-        row->endNativeFrame=nativeOnFootRenderFrame();
+        row->endNativeFrame=0;
         if(row->nativeFrame!=row->endNativeFrame || e.live.load(std::memory_order_acquire)!=manual) {
             row->snapshot.consistent=false;stationcam::fail(row->snapshot,"manual-frame-overlap");
         }
@@ -288,7 +285,7 @@ void rendererDetour(uintptr_t owner, uintptr_t source, uintptr_t helper) {
     g_eyeSourceEpoch=previousEpoch; g_eyeSourceOrdinal=previousOrdinal;
     if (manual) e.inflight.fetch_sub(1,std::memory_order_acq_rel);
     if (watch) mapObserve(s, source);
-    if (automatic && runtimeFlatProfile()) observeSource(owner, source, helper, caller, before, beforeRead, epoch);
+    if (automatic && runtimeFeaturesAllowed()) observeSource(owner, source, helper, caller, before, beforeRead, epoch);
     else if (automatic) {
         s.profileDropped.store(true, std::memory_order_release);
         if (!watch) s.gate.store(0, std::memory_order_release);
@@ -527,7 +524,7 @@ void report(State& s, uint64_t frame) noexcept {
 
 void flatStationaryCameraFrame(uint64_t completedFrame) noexcept {
     if (!flatOriginCaptureEnabled()) return;
-    if (!runtimeFlatProfile()) return;
+    if (!runtimeFeaturesAllowed()) return;
     State* state = ensureState();
     if (!state) {
         static bool noted = false;
@@ -600,7 +597,6 @@ void flatStationaryCameraFrame(uint64_t completedFrame) noexcept {
 void flatStationaryCameraSceneCandidate(uint64_t frame, const float camera[6][4],
                                         const void* depth) noexcept {
     if (!flatOriginCaptureEnabled()) return;
-    if (!runtimeFlatProfile()) return;
     State* state = stateOrNull();
     if (!state) return;
     State& s = *state;
@@ -612,7 +608,6 @@ void flatStationaryCameraSceneCandidate(uint64_t frame, const float camera[6][4]
 
 void flatStationaryCameraSceneRejected(uint64_t frame, const char* reason) noexcept {
     if (!flatOriginCaptureEnabled()) return;
-    if (!runtimeFlatProfile()) return;
     State* state = stateOrNull();
     if (!state) return;
     State& s = *state;
@@ -624,7 +619,7 @@ void flatStationaryCameraSceneRejected(uint64_t frame, const char* reason) noexc
 void flatStationaryCameraSelected(uint64_t frame, const float camera[6][4], bool reset,
                                    bool menuContract, const void* depth) noexcept {
     if (!flatOriginCaptureEnabled()) return;
-    if (!runtimeFlatProfile() || !camera || !depth || menuContract) return;
+    if (!camera || !depth || menuContract) return;
     State* state = stateOrNull();
     if (!state) return;
     State& s = *state;
@@ -643,8 +638,7 @@ void flatStationaryCameraRefresh(uintptr_t camera, uintptr_t ctx, uint64_t callN
     State* state = stateOrNull();
     if (!state) return; // existing refresh hook can precede this instrument's first Present
     State& s = *state;
-    if (!runtimeFlatProfile()) {
-        // The map watch holds the gate open in the VR profile: not a capture's profile drop.
+    if (!runtimeFeaturesAllowed()) {
         if (s.gate.load(std::memory_order_acquire) && !s.mapWatch.load(std::memory_order_acquire)) {
             s.profileDropped.store(true, std::memory_order_release);
             s.gate.store(0, std::memory_order_release);
@@ -743,19 +737,6 @@ void eyeSnapshotJson(EyeJson& j,const stationcam::Snapshot& s,unsigned& stages,u
     }
     j.put("],\"placed_written\":%u",emitted);
 }
-void eyeCameraJson(EyeJson& j,const VrCensusSnap& s,bool read) noexcept {
-    if(!read) { j.put("null"); return; }
-    float origin[4]{},axes[12]{},rows[16]{},view[16]{},projection[16]{},vp[16]{};
-    memcpy(origin,s.bytes+(0x50-kVrCensusSnapFrom),sizeof(origin));
-    memcpy(axes,s.bytes+(0x20-kVrCensusSnapFrom),sizeof(axes));
-    memcpy(view,s.bytes+(0x190-kVrCensusSnapFrom),sizeof(view));
-    memcpy(projection,s.bytes+(0x1D0-kVrCensusSnapFrom),sizeof(projection));
-    memcpy(vp,s.bytes+(0x210-kVrCensusSnapFrom),sizeof(vp));
-    const bool composed=vrCensusComposeRows(s,rows);
-    j.put("{\"kind\":%u,\"flags\":%u,\"stored_negative_origin\":",s.u(0x264),s.u(0x250));
-    j.floats(origin,4); j.put(",\"axes\":");j.floats(axes,12);
-    j.pose("cached_view",view,true);j.pose("cached_projection",projection,true);j.pose("cached_vp",vp,true);j.pose("composed_orientation_projection",rows,composed);j.put("}");
-}
 }
 
 void flatStationaryCameraEyeArm(uint32_t selectedLedgerFrame,const wchar_t* stamp) noexcept {
@@ -783,8 +764,9 @@ void flatStationaryCameraEyeBoundary(uint32_t ledgerFrame,uint32_t nativeRenderF
     if(!e.window.boundary(ledgerFrame))return;
     if(!install(*s)) {e.status=s->waitReason;return;}
     e.ledgerFrame=ledgerFrame;e.nativeFrame=nativeRenderFrame;e.ownerThread=GetCurrentThreadId();e.beginQpc=eyeQpc();
-    e.guiKnown=journalGuiFocus(&e.gui);e.onFoot=nativeOnFootActive();
-    e.suite=g_nativeOnFootCamMode.load(std::memory_order_relaxed);e.effective=g_nativeLastEffective.load(std::memory_order_relaxed);
+    e.guiKnown=journalGuiFocus(&e.gui);e.onFoot=false;
+    e.suite=0;e.effective=0;   // the VR on-foot camera mode and render mode: none in flat
+    
     e.screenHeld=uiLayerWorldScreenHeld();e.screenNamed=uiLayerLastFrameNamed();e.poseAvailable=nativeFrameNowPose(e.pose);
     e.status="sampling";e.live.store(e.epoch,std::memory_order_release);s->gate.store(1,std::memory_order_release);
 }
@@ -793,18 +775,17 @@ void flatStationaryCameraEyeRefreshPre(uintptr_t returnSlot,uintptr_t camera,uin
     if(!e.live.load(std::memory_order_acquire))return;
     if(offThread || GetCurrentThreadId()!=e.ownerThread) {e.foreignRefresh.fetch_add(1,std::memory_order_relaxed);return;}
     const uint32_t index=e.refreshes++;if(index>=eyecamera::kRefresh)return;
-    auto& r=e.refresh[index];r.camera=camera;r.ctx=ctx;r.view=view;r.call=callNo;r.thread=GetCurrentThreadId();r.preQpc=eyeQpc();r.nativeFrame=nativeOnFootRenderFrame();
+    auto& r=e.refresh[index];r.camera=camera;r.ctx=ctx;r.view=view;r.call=callNo;r.thread=GetCurrentThreadId();r.preQpc=eyeQpc();r.nativeFrame=0;
     r.sourceEpoch=g_eyeSourceEpoch;r.sourceOrdinal=g_eyeSourceOrdinal;
     uintptr_t ret=0;const uintptr_t base=s->gameBase.load(std::memory_order_acquire);
     if(sehCopy(nullptr,returnSlot,&ret,sizeof(ret)))r.observedCallerOffset=stationcam::rva(ret,base,s->imageSize);
-    r.preRead=camera && sehCopy(nullptr,camera+kVrCensusSnapFrom,r.pre.bytes,sizeof(r.pre.bytes));
 }
 void flatStationaryCameraEyeRefreshPost(uintptr_t camera,uint64_t callNo,bool injected) noexcept {
     State* s=stateOrNull();if(!s)return;EyeCapture& e=s->eye;
     if(!e.live.load(std::memory_order_acquire) || GetCurrentThreadId()!=e.ownerThread)return;
     const unsigned count=(e.refreshes<eyecamera::kRefresh)?e.refreshes:eyecamera::kRefresh;
     for(unsigned i=count;i>0;--i) {auto& r=e.refresh[i-1];if(r.call!=callNo || r.camera!=camera)continue;
-        r.postSeen=true;r.injected=injected;r.postQpc=eyeQpc();r.postNativeFrame=nativeOnFootRenderFrame();r.postRead=sehCopy(nullptr,camera+kVrCensusSnapFrom,r.post.bytes,sizeof(r.post.bytes));return;}
+        r.postSeen=true;r.injected=injected;r.postQpc=eyeQpc();r.postNativeFrame=0;return;}
 }
 void flatStationaryCameraEyeEnd() noexcept {
     State* s=stateOrNull();if(!s)return;
@@ -820,7 +801,7 @@ bool flatStationaryCameraEyeWrite(const wchar_t* path) noexcept {
     const unsigned sourceCount=calls<eyecamera::kSources?calls:eyecamera::kSources;
     const unsigned refreshCount=e.refreshes<eyecamera::kRefresh?e.refreshes:eyecamera::kRefresh;
     j.put("{\"version\":1,\"capture_id\":\"%s\",\"status\":\"%s\",\"sampled\":%u,\"selected_ledger_frame\":%u,\"ledger_frame\":%u,\"native_render_frame\":%u,\"epoch\":%llu,\"qpc_frequency\":%llu,\"begin_qpc\":%llu,\"end_qpc\":%llu,\"refresh_hook\":\"%s\",\"inflight\":%u,\"source_calls\":%u,\"source_overflow\":%u,\"refresh_calls\":%u,\"refresh_overflow\":%u,\"foreign_refresh_unavailable\":%u,",
-        stamp,e.status,unsigned(e.window.sampled),e.window.selected,e.ledgerFrame,e.nativeFrame,e.epoch,e.frequency,e.beginQpc,e.endQpc,flatCameraInjectObserveStatus(),inflight,calls,calls-sourceCount,e.refreshes,e.refreshes-refreshCount,e.foreignRefresh.load());
+        stamp,e.status,unsigned(e.window.sampled),e.window.selected,e.ledgerFrame,e.nativeFrame,e.epoch,e.frequency,e.beginQpc,e.endQpc,"none",inflight,calls,calls-sourceCount,e.refreshes,e.refreshes-refreshCount,e.foreignRefresh.load());
     j.put("\"source_hook_installed\":%u,\"resolved_mainview_caller_rva\":%llu,",unsigned(s->hook.installed()),stationcam::rva(s->mainViewCaller,s->gameBase.load(std::memory_order_acquire),s->imageSize));
     j.put("\"pose_encoding\":\"Readable lanes retained; nonfinite numeric lanes are null with exact uint32 bits alongside. CameraState XYZ validity is separate from fourth-lane validity; fourth lanes are not assumed homogeneous.\",\"hmd_entity_base\":\"unavailable: entity override identity and execution were not observed\",");
     j.put("\"limits\":{\"sources\":16,\"refreshes\":640,\"stages_written\":192,\"activities_written\":1024,\"placed_written\":64,\"file_bytes\":16777216},\"notes\":\"Original game camera pre-copy precedes EDVR injection/flush. Cached derived pre matrices can be stale. Post is collected only when the existing hook already redirected the return; absent post is unavailable. Source topology is post-original guarded memory, not proof of which activity executed. Same-thread source span is an actual nesting witness; absent span has no direct source join. Parent getter/override execution and HMD activity internals remain unavailable. EDVR pose is separate cached runtime evidence; applied alignment vector is unavailable here. Base/output poses carry raw origin; the legacy stored_negative_origin field is raw camera+0x50, with no sign conversion. Serialization quotas are independent of capture quotas.\",\"context\":{\"gui_known\":%u,\"gui\":%u,\"on_foot\":%u,\"suite_raw_known_bit_256\":%u,\"effective_render_mode\":%u,\"screen_held\":%u,\"previous_frame_screen_named\":%u},\"runtime_pose\":{\"available\":%u,\"frame_sequence\":%llu,\"now_sequence\":%u,\"reference_generation\":%u,\"eye_align_applied_serial\":%u,\"render\":",
@@ -832,8 +813,7 @@ bool flatStationaryCameraEyeWrite(const wchar_t* path) noexcept {
         if(ready) {j.put(",\"epoch\":%llu,\"ledger_frame\":%u,\"native_render_frame\":%u,\"end_native_render_frame\":%u,\"thread\":%u,\"begin_qpc\":%llu,\"end_qpc\":%llu,",r.epoch,r.ledgerFrame,r.nativeFrame,r.endNativeFrame,r.thread,r.beginQpc,r.endQpc);eyeSnapshotJson(j,r.snapshot,stages,activities,placed);}j.put("}");}
     j.put("],\"refreshes\":[");
     for(unsigned i=0;i<refreshCount;++i) {if(i)j.put(",");const auto& r=e.refresh[i];
-        j.put("{\"ordinal\":%u,\"call\":%llu,\"camera\":\"%p\",\"ctx\":\"%p\",\"view\":\"%p\",\"caller_rva\":%llu,\"thread\":%u,\"source_epoch\":%llu,\"source_ordinal\":%u,\"pre_qpc\":%llu,\"post_qpc\":%llu,\"post_seen\":%u,\"post_injected\":%u,\"pre\":",i,r.call,reinterpret_cast<void*>(r.camera),reinterpret_cast<void*>(r.ctx),reinterpret_cast<void*>(r.view),r.observedCallerOffset,r.thread,r.sourceEpoch,r.sourceOrdinal,r.preQpc,r.postQpc,unsigned(r.postSeen),unsigned(r.injected));
-        eyeCameraJson(j,r.pre,r.preRead);j.put(",\"post\":");eyeCameraJson(j,r.post,r.postRead);j.put(",\"native_render_frame\":%u,\"post_native_render_frame\":%u}",r.nativeFrame,r.postNativeFrame);}
+        j.put("{\"ordinal\":%u,\"call\":%llu,\"camera\":\"%p\",\"ctx\":\"%p\",\"view\":\"%p\",\"caller_rva\":%llu,\"thread\":%u,\"source_epoch\":%llu,\"source_ordinal\":%u,\"pre_qpc\":%llu,\"post_qpc\":%llu,\"post_seen\":%u,\"post_injected\":%u,\"pre\":null,\"post\":null,\"native_render_frame\":%u,\"post_native_render_frame\":%u}",i,r.call,reinterpret_cast<void*>(r.camera),reinterpret_cast<void*>(r.ctx),reinterpret_cast<void*>(r.view),r.observedCallerOffset,r.thread,r.sourceEpoch,r.sourceOrdinal,r.preQpc,r.postQpc,unsigned(r.postSeen),unsigned(r.injected),r.nativeFrame,r.postNativeFrame);}
     j.put("],\"serialization\":{\"stages_written\":%u,\"activities_written\":%u,\"placed_written\":%u},\"empty\":%u}",stages,activities,placed,unsigned(!calls&&!e.refreshes));
     const bool flushed=fflush(file)==0;const bool closed=fclose(file)==0;
     const bool ok=j.ok&&flushed&&closed;
@@ -844,85 +824,7 @@ bool flatStationaryCameraEyeWrite(const wchar_t* path) noexcept {
 // ---- The VR map camera (docs/galaxy-map-vr-2026-11-03.md, Fix 2) ----------------------------------------------------------------------------------------
 // The watch on the renderer hook: stage 0 of each camera source, read after the game's renderer returns, published for the frame thread and the draw
 // threads (map_camera_core.h). VR profile only; the flat profile's capture above is as it was.
-void mapCameraFrame() noexcept {
-    State* existing = stateOrNull();
-    if (runtimeFlatProfile()) {
-        // A live switch to flat: the watch stands down and the gate stays open only for a capture that wants it. Switching back restores it.
-        if (!existing || !existing->mapWatch.load(std::memory_order_acquire)) return;
-        State& f = *existing;
-        f.mapWatch.store(false, std::memory_order_release);
-        if (!f.automaticLive.load(std::memory_order_acquire) && !f.eye.live.load(std::memory_order_acquire)) f.gate.store(0, std::memory_order_release);
-        f.mapGalaxyOpen.store(false, std::memory_order_release);
-        f.mapAnyOpen.store(false, std::memory_order_release);
-        f.mapGalaxyHold = mapcam::Hold::closedAt(f.map.galaxyPublishes());   // the counters keep their values: seeded, so the first VR frame after the switch back is no map opening
-        f.mapSystemHold = mapcam::Hold::closedAt(f.map.systemPublishes());
-        f.mapWasOpen = false;
-        return;
-    }
-    State* sp = allocateState();
-    if (!sp) {
-        static bool noted = false;
-        if (!noted) { noted = true; Log::get().note("map camera: the watch is off: its storage could not be allocated"); }
-        return;
-    }
-    State& s = *sp;
-    ++s.mapFrame;
-    if (!s.mapWatch.load(std::memory_order_acquire)) {
-        if (s.mapStood) return;
-        if (!s.hook.installed()) {
-            const uint64_t now = GetTickCount64();
-            if (s.mapTries && now - s.mapLastTryMs < 1000) return;
-            s.mapLastTryMs = now;
-            ++s.mapTries;
-            uint32_t missing = 0;
-            // Quiet while an unknown build's signatures are still resolving in the background (install() says it each time it fails).
-            const bool found = gameRvasFound(kHookRvas, std::size(kHookRvas), &missing) &&
-                gameRvasFound(stationcam::kGameRvas, stationcam::kGameAddresses, &missing);
-            if (!found || !install(s)) {
-                const char* why = !found ? "not-found-by-signature" : s.waitReason;
-                const bool transient = !found || std::strcmp(why, "game-module-unavailable") == 0;
-                if (!transient || s.mapTries >= 30) {
-                    s.mapStood = true;
-                    Log::get().note("map camera: the watch stands down after %u tries (%s): no map pose, so a map frame takes no history and the map's draws stay in the scene",
-                                    s.mapTries, why);
-                }
-                return;
-            }
-        }
-        s.mapWatch.store(true, std::memory_order_release);
-        s.mapWatchEver.store(true, std::memory_order_release);
-        s.gate.store(1, std::memory_order_release);
-        if (!s.mapOnSaid) {
-            s.mapOnSaid = true;
-            Log::get().note("map camera: the watch is on (VR profile): the renderer hook reads stage 0 of each camera source after the game's renderer returns; "
-                            "\"GalaxyMapView\" and \"SystemMapView\" publish a pose; no game getter called, nothing written");
-        }
-    }
-    const bool galaxy = s.mapGalaxyHold.step(s.mapFrame, s.map.galaxyPublishes());
-    const bool systemOpen = s.mapSystemHold.step(s.mapFrame, s.map.systemPublishes());
-    s.mapGalaxyOpen.store(galaxy, std::memory_order_release);
-    s.mapAnyOpen.store(galaxy || systemOpen, std::memory_order_release);
-    if ((galaxy || systemOpen) != s.mapWasOpen && s.mapEdgeNotes < 32) {
-        ++s.mapEdgeNotes;
-        Log::get().note("map camera: %s (%s); %llu map publishes, %llu of them moved the map so far",
-                        (galaxy || systemOpen) ? "a map is open" : "the map closed", galaxy ? "Galaxy Map" : systemOpen ? "System Map" : "last view",
-                        static_cast<unsigned long long>(s.map.galaxyPublishes() + s.map.systemPublishes()),
-                        static_cast<unsigned long long>(s.map.changes()));
-    }
-    s.mapWasOpen = galaxy || systemOpen;
-    // Each distinct stage 0 name once (at most mapcam::kMaxNames in a session): the flight names the screens' stages.
-    for (unsigned n = s.map.nameCount(); s.mapNamesSaid < n; ++s.mapNamesSaid) {
-        const float* at = s.map.namePosition(s.mapNamesSaid);
-        const char* name = s.map.nameAt(s.mapNamesSaid);
-        const mapcam::View v = mapcam::viewOfName(name);
-        Log::get().note("map camera: camera source stage 0 is named \"%s\" at (%.1f %.1f %.1f)%s", name, at ? at[0] : 0.0f, at ? at[1] : 0.0f, at ? at[2] : 0.0f,
-                        v == mapcam::View::kGalaxy ? ": the Galaxy Map's view" : v == mapcam::View::kSystem ? ": the System Map's view (unproven)" : "");
-    }
-    if (s.mapNamesSaid >= mapcam::kMaxNames && !s.mapNamesFullSaid) {
-        s.mapNamesFullSaid = true;
-        Log::get().note("map camera: %u stage 0 names said; later new names are not", mapcam::kMaxNames);
-    }
-}
+void mapCameraFrame() noexcept {}
 bool mapCameraGalaxyOpen() noexcept {
     const State* s = stateOrNull();
     return s && s->mapGalaxyOpen.load(std::memory_order_acquire);

@@ -753,8 +753,6 @@ enum class UiLayerFamily : uint8_t {
                  // into the UI layer. Without mapOpen no VR classifier names it.
     kMapSprite,  // the same gate: a map's icon sprite (vs 9B1195D037242B7A with ps BD0FEB3276C8B2D7, with
                  // ps 539A4858CE3A3477 on the System Map, or with ps 964221955A9E77E7 on the Galaxy Map since game build 334473)
-    kOnFootHud,  // F26 (sharp on-foot HUD): the on-foot HUD's panels and flight HUD, VS 8B44D9063A1E8A39 and C0A4BB02264120C5 with their
-                 // pixel shaders (uiOnFootHudMatch), named only while the facts say native stereo is on foot (UiFamilyFacts.nativeOnFoot)
     kWeaponsFire,  // the weapons fire (weapons_fire.h: beams and bolts, multicannon rounds and the shield strike's additive part, by
                    // their exact vertex/pixel PAIRS): additive world light taken into the eye's OWN additive HDR layer, separate from
                    // the HUD's over-blend one, and added onto the upscaled picture after the tonemap. Governed by the weapons fire's own
@@ -771,12 +769,6 @@ enum class UiLayerFamily : uint8_t {
                        // quads (a 3072-vertex Draw) into the lit HDR scene target, taken into the HDR layer as they are, the way the supercruise space dust is (the
                        // vertex shader builds each speck's size itself, so nothing about the draw changes but where it lands). Not a scene LINE: exempt from the density
                        // rule. Governed by fix.ui_quality, like the rest of the layer's scene draws. Appended after kScopeMark (2026-11-03) so no older family's number moves.
-    kMapMarks,         // the Galaxy Map's rings (vs 1C3DBDA36EC6E5C0 with ps 65DAC561B5613454) and stems (vs AB0532E54BDDCBED with ps 6C28D59784CC493D), additive
-                       // (SRC_ALPHA, ONE) with no depth and no stencil into the R11G11B10F scene, named only while a map is open (UiFamilyFacts.mapOpen) and only
-                       // in VR: flat leaves them in its scene (flatUiLayerTakesFamily does not name it). Appended after kNormalSpaceDust (2026-11-04) so no older
-                       // family's number moves (docs\galaxy-map-vr-2026-11-03.md, Fix 2).
-    kMapPlane,         // the System Map's flat icons (vs 69791899DF4B9F7E with ps FEDE6C9825C3828E, n=6), drawn after the bodies with the depth test the game gave them, named only while the System Map's camera is up (UiFamilyFacts.mapSystem): the vertex shader is a general one, also drawn on the Galaxy Map and in the world.
-    kMapGrid,          // the System Map's grid: the same pair at n=1014, drawn before most bodies at viewport depth 0. In the layer it takes no depth test; the bodies are cut out of the layer after it (galaxy_map_vs.h, THE CUT-OUT BEHIND THE BODIES). Both appended after kMapMarks (2026-11-05).
     kLegacyGlass,      // the canopy under visual.cockpit_glass = legacy (vs 9B5E70DC18A70C28 with ps 17D38FAC3280DC85; cockpit_glass.cpp swaps the pixel shader for EDVR's own at bind time): the whole draw is taken into the eye's additive weapons layer W, so the dirt leaves the upscaler. Named only while UiFamilyFacts.legacyGlass is set, which flat's rule and VR's set only while the legacy look is live (docs\cockpit-glass-legacy-port.md, "The dirt layer"). Appended after kMapGrid (2026-11-05).
     kCount
 };
@@ -798,14 +790,10 @@ inline const char* uiLayerFamilyName(UiLayerFamily f) {
         case UiLayerFamily::kAfterUi: return "after the UI";
         case UiLayerFamily::kMapCanvas: return "map canvas";
         case UiLayerFamily::kMapSprite: return "map sprite";
-        case UiLayerFamily::kOnFootHud: return "on-foot HUD";
         case UiLayerFamily::kWeaponsFire: return "weapons fire";
         case UiLayerFamily::kShieldRipple: return "shield ripple";
         case UiLayerFamily::kScopeMark: return "scope mark";
         case UiLayerFamily::kNormalSpaceDust: return "normal-space dust";
-        case UiLayerFamily::kMapMarks: return "map rings and stems";
-        case UiLayerFamily::kMapPlane: return "map plane icons";
-        case UiLayerFamily::kMapGrid: return "map grid";
         case UiLayerFamily::kLegacyGlass: return "legacy glass";
         default: return "none";
     }
@@ -814,15 +802,14 @@ inline const char* uiLayerFamilyName(UiLayerFamily f) {
 // The families the crisp take draws into the eye's HDR layer when they are drawn into the lit HDR scene target (the
 // cockpit's holo panels, the flight HUD, the target sprite, the eight holograms, the three supercruise draws: the
 // orbit lines, the bars and the space dust, and the normal-space dust). The ONE list: ui_layer.cpp's decision and the rigs' routing model both ask it.
-// The three map families (kMapCanvas, kMapSprite, kMapMarks) are in it too: both layers ask for the first two only while a map is open
-// (flat_ui_layer_math.h; VR through UiFamilyFacts.mapOpen), and the third is VR's alone.
+// The two map families (kMapCanvas, kMapSprite) are in it too: the layer asks for them only while a map is open (flat_ui_layer_math.h).
 inline bool uiLayerFamilyTakesHdr(UiLayerFamily f) {
     return f == UiLayerFamily::kHolo || f == UiLayerFamily::kFlightHud || f == UiLayerFamily::kSprite ||
            f == UiLayerFamily::kHoloGeneric || f == UiLayerFamily::kOrbitLines ||
            f == UiLayerFamily::kSupercruiseBars || f == UiLayerFamily::kSpaceDust ||
-           f == UiLayerFamily::kMapCanvas || f == UiLayerFamily::kMapSprite || f == UiLayerFamily::kOnFootHud ||
+           f == UiLayerFamily::kMapCanvas || f == UiLayerFamily::kMapSprite ||
            f == UiLayerFamily::kWeaponsFire || f == UiLayerFamily::kShieldRipple || f == UiLayerFamily::kScopeMark ||
-           f == UiLayerFamily::kNormalSpaceDust || f == UiLayerFamily::kMapMarks || f == UiLayerFamily::kMapPlane || f == UiLayerFamily::kMapGrid ||
+           f == UiLayerFamily::kNormalSpaceDust ||
            f == UiLayerFamily::kLegacyGlass;
 }
 
@@ -1017,17 +1004,6 @@ inline bool uiKnownPs(const uint64_t* list, size_t n, uint64_t ps) {
 // branches ask it, so a panel the HDR take names is named on the post-tonemap target too.
 constexpr bool uiVsIsHoloPanel(uint64_t vs) { return vs == kUiVsHolo || vs == kUiVsHoloGuiFxOff || vs == kUiVsHoloNoShadow; }
 
-// F26 (sharp on-foot HUD): the on-foot HUD's draws, by their full 64-bit shader hashes as the flight logs print them (2026-10-14: VS 8B44D9063A1E8A39
-// with PS B71DF948F4B82D89, C502C634EE9AFDFD or 5302E343D5A66EAD; VS C0A4BB02264120C5 with PS EC45FFADDCCA40E1 or ADF1E5599CBFA24E). 680412EBDED19709
-// (the text) is NOT taken yet. The family is named only with UiFamilyFacts.nativeOnFoot, so the same VS on a menu or in flat is never named.
-constexpr uint64_t kUiVsOnFootHudA = 0x8B44D9063A1E8A39ull, kUiVsOnFootHudB = 0xC0A4BB02264120C5ull;
-inline bool uiOnFootHudVs(uint64_t vs) { return vs == kUiVsOnFootHudA || vs == kUiVsOnFootHudB; }
-inline bool uiOnFootHudMatch(uint64_t vs, uint64_t ps) {
-    if (vs == kUiVsOnFootHudA) return ps == 0xB71DF948F4B82D89ull || ps == 0xC502C634EE9AFDFDull || ps == 0x5302E343D5A66EADull;
-    if (vs == kUiVsOnFootHudB) return ps == 0xEC45FFADDCCA40E1ull || ps == 0xADF1E5599CBFA24Eull;
-    return false;
-}
-
 // A2: the scope's AR gunsight mark. The pair is the weapon and tool material's too (flat_weapon_footprint.h), so the pair is not the key: the mark is that pair drawing kScopeMarkIndices
 // indices in one instance (kind X or I) with the readout atlas bound. The atlas is the texture the weapon readout's composite (vs 40A7736ED56EF38F) samples: a learned interface
 // surface (ui_depth.cpp learns every texture the GUI renderer draws into), 3525x3133 in the dump census of edvr_gfx_20261028_173510, where the material samples BC-compressed
@@ -1106,41 +1082,19 @@ constexpr uint64_t kUiVsMapSprite = 0x9B1195D037242B7Aull;
 constexpr uint64_t kUiPsMapSpriteA = 0xBD0FEB3276C8B2D7ull;  // the 64x64 / 128x128 BC3 / BC7 icons (Galaxy, Orrery)
 constexpr uint64_t kUiPsMapSpriteB = 0x539A4858CE3A3477ull;  // the System Map's sprites (n=12)
 constexpr uint64_t kUiPsMapSpriteC = 0x964221955A9E77E7ull;  // the Galaxy Map's icons since game build 334473
-constexpr uint64_t kUiVsMapRings = 0x1C3DBDA36EC6E5C0ull, kUiPsMapRings = 0x65DAC561B5613454ull;
-constexpr uint64_t kUiVsMapStems = 0xAB0532E54BDDCBEDull, kUiPsMapStems = 0x6C28D59784CC493Dull;
+// System-Map-only draw hashes kept for flat_ui_layer_math.h's on-foot map inference (flatUiSystemMapPair).
 constexpr uint64_t kUiVsMapPlane = 0x69791899DF4B9F7Eull, kUiPsMapPlane = 0xFEDE6C9825C3828Eull;
-// The System Map's lines round a body in its close view (dump 100700560001): two vertex shaders with one pixel shader, drawn after the body with its depth test. They take the plane icons' family.
-constexpr uint64_t kUiVsMapLinesA = 0x66E61A3AF1EC2717ull, kUiVsMapLinesB = 0xD25C297596B6A0D6ull, kUiPsMapLines = 0x33758387B70944A1ull;
-inline bool uiVsIsSystemMapOnly(uint64_t vs) { return vs == kUiVsMapPlane || vs == kUiVsMapLinesA || vs == kUiVsMapLinesB; }
+constexpr uint64_t kUiVsMapLinesA = 0x66E61A3AF1EC2717ull, kUiVsMapLinesB = 0xD25C297596B6A0D6ull, kUiPsMapLines = 0x337CE47010DF18E8ull;
 // The map frame's tonemap (VR eye dumps, 2026-11-04): vs 6F4B7B60C6C15BBF with ps 5EC48683F6C86A42, the scene at PS t0 and a 1008x1008 R11G11B10F bloom at t1. Its constant
 // buffer b2 is declared CB2[11] (176 bytes).
 constexpr uint64_t kUiVsMapTone = 0x6F4B7B60C6C15BBFull, kUiPsMapTone = 0x5EC48683F6C86A42ull;
-// Does this draw's vertex shader belong to a map's overlay pairs (vscreen.cpp reads the pixel shader's hash only for these, and only with a map open).
-inline bool uiVsIsMapOverlay(uint64_t vs) {
-    return vs == kUiVsMapCanvas || vs == kUiVsMapSprite || vs == kUiVsMapRings || vs == kUiVsMapStems;
-}
-// The map pairs' family, asked for the HDR target while a map is open.
-inline UiLayerFamily uiLayerMapFamilyOf(uint64_t vs, uint64_t ps) {
-    if (vs == kUiVsMapCanvas && ps == kUiPsMapCanvas) return UiLayerFamily::kMapCanvas;
-    if (vs == kUiVsMapSprite && (ps == kUiPsMapSpriteA || ps == kUiPsMapSpriteB || ps == kUiPsMapSpriteC))
-        return UiLayerFamily::kMapSprite;
-    if ((vs == kUiVsMapRings && ps == kUiPsMapRings) || (vs == kUiVsMapStems && ps == kUiPsMapStems))
-        return UiLayerFamily::kMapMarks;
-    return UiLayerFamily::kNone;
-}
-
 struct UiFamilyFacts {
     int targetKind = 0;           // uiLayerTargetKind: 0 no eye target, 1 not 8-bit UNORM, 2 post-tonemap
     uint64_t vs = 0, ps = 0;      // the bound shaders' hashes (ps asked only where the rule needs it)
     bool excluded = false;        // ui_depth's exclude list
     bool panelSized = false;      // srv0IsPanelSized: the 2D screen's composite
     bool learnedSurface = false;  // a learned interface surface in PS slots 0..3
-    bool nativeOnFoot = false;    // F26: fix.native_on_foot_sharp_hud is on, VR, and native stereo on foot (only VR's on-foot path sets it)
     bool scopeMark = false;       // A2: the scope lens is armed for the frame and this draw is 6 indices in 1 instance with a learned surface (the readout atlas) bound
-    bool mapOpen = false;         // VR: a map is open (the map camera's stage is named, or GuiFocus is 6..8): the HDR branch names the map pairs first. Flat's rule leaves it false
-    bool mapSystem = false;       // VR: the System Map's camera is up, so its flat plane's pair is named
-    bool mapPlaneIcon = false;    // that pair's draw is one of the plane's icons (n=6)
-    bool mapPlaneGrid = false;    // or the grid (n=1014). Flat's census shows the pair at another count too, a mesh of 58416 indices: that stays in the scene
     bool legacyGlass = false;     // visual.cockpit_glass is legacy (cockpitGlassLegacyLive) and the replacement is bound, so the canopy pair is named; with `odyssey` nothing sets it
 };
 
@@ -1178,14 +1132,14 @@ inline const char* uiFamilyWhyName(UiFamilyWhy w) {
 
 // Can any pixel shader and any runtime fact make uiLayerFamilyFor name a family for this vertex shader on the HDR target (kind 1)? The
 // vertex shaders the kind-1 branch above tests, plus the panel and loader pair (the family probe records them whatever the family) and the
-// two runtime-gated names (the scope mark, the on-foot HUD), and a map's four overlay vertex shaders. False means kNone for every pixel shader. Kind 2 has no such answer: a
+// runtime-gated names (the scope mark, the legacy glass). False means kNone for every pixel shader. Kind 2 has no such answer: a
 // panel-sized draw is the screen for any vertex shader. The sharp_weapons_test rig proves the implication and scans this list against the rule.
 inline bool uiLayerFamilyHdrVsMayWant(uint64_t vs) {
-    return vs == kUiVsPanel || vs == kUiVsLoader || uiVsIsMapOverlay(vs) || vs == kUiVsMapPlane || vs == kUiVsMapLinesA || vs == kUiVsMapLinesB || uiVsIsHoloPanel(vs) || vs == kUiVsFlightHud || vs == kUiVsSprite ||
+    return vs == kUiVsPanel || vs == kUiVsLoader || uiVsIsHoloPanel(vs) || vs == kUiVsFlightHud || vs == kUiVsSprite ||
            vs == kUiVsOrbitLines || vs == kUiVsSupercruiseBars || vs == kUiVsSpaceDust ||
            vs == kVsNormalSpaceDust || vs == kVsNormalSpaceDustEdhm ||
            weaponsFireVs(vs) || shieldRefractVs(vs) ||
-           uiHoloGenericHash(vs) || vs == kHoloTargetSphere || uiOnFootHudVs(vs) || vs == kUiVsScopeMark ||
+           uiHoloGenericHash(vs) || vs == kHoloTargetSphere || vs == kUiVsScopeMark ||
            vs == kUiVsLegacyGlass;   // runtime-gated like the scope mark (UiFamilyFacts.legacyGlass): the byte holds hashes only, the facts decide per draw
 }
 
@@ -1220,14 +1174,7 @@ inline UiLayerFamily uiLayerFamilyFor(const UiFamilyFacts& f, UiFamilyWhy* why =
         // here on the HDR target alone: the vertex shaders of the bars and of the dust
         // are also seen with another pixel shader (the flat recipes), and a draw of
         // theirs into the post-tonemap target is nothing this names.
-        // The map's pairs come first while a map is open (UiFamilyFacts.mapOpen): none of the four vertex shaders is named by a rule below.
-        out = f.mapOpen ? uiLayerMapFamilyOf(f.vs, f.ps) : UiLayerFamily::kNone;
-        if (out == UiLayerFamily::kNone && f.mapSystem && f.vs == kUiVsMapPlane && f.ps == kUiPsMapPlane)
-            out = f.mapPlaneIcon ? UiLayerFamily::kMapPlane : f.mapPlaneGrid ? UiLayerFamily::kMapGrid : UiLayerFamily::kNone;
-        else if (out == UiLayerFamily::kNone && f.mapSystem && (f.vs == kUiVsMapLinesA || f.vs == kUiVsMapLinesB) && f.ps == kUiPsMapLines)
-            out = UiLayerFamily::kMapPlane;
-        if (out == UiLayerFamily::kNone)
-            out = uiVsIsHoloPanel(f.vs)    ? UiLayerFamily::kHolo
+        out = uiVsIsHoloPanel(f.vs)    ? UiLayerFamily::kHolo
               : f.vs == kUiVsFlightHud ? UiLayerFamily::kFlightHud
               : f.vs == kUiVsSprite    ? UiLayerFamily::kSprite
               : (f.vs == kUiVsOrbitLines && f.ps == kUiPsOrbitLines) ? UiLayerFamily::kOrbitLines
@@ -1242,7 +1189,6 @@ inline UiLayerFamily uiLayerFamilyFor(const UiFamilyFacts& f, UiFamilyWhy* why =
                  (f.vs == kHoloTargetSphere &&
                   (f.ps == 0xF98A4172A82672DDull || f.ps == 0xE6E29EE4A860F7BEull)))
                   ? UiLayerFamily::kHoloGeneric
-              : (f.nativeOnFoot && uiOnFootHudMatch(f.vs, f.ps)) ? UiLayerFamily::kOnFootHud
               : (f.scopeMark && f.vs == kUiVsScopeMark && f.ps == kUiPsScopeMark) ? UiLayerFamily::kScopeMark
               : (f.legacyGlass && f.vs == kUiVsLegacyGlass && f.ps == kUiPsLegacyGlass) ? UiLayerFamily::kLegacyGlass
               : UiLayerFamily::kNone;
@@ -1593,13 +1539,6 @@ struct UiLayerDrawFacts {
     bool verdictForwards = true;  // the draw is forwarded as-is by its verdict
     bool worldScreen = false;     // the 2D screen shows the world: the journal says on
                                   // foot, or the screen's own depth is busy
-    // The VR world route owns the world for this frame (vr_world_route.h: it resolved the world
-    // once and the eye shift is off), so the screen composite is the layer's to RE-ISSUE instead
-    // of the temporal pass's to treat: the world-screen refusal does not apply, and every later
-    // test applies to the screen draw as to any opaque, no-depth eye draw. Always false on a
-    // frame the route does not own (design doc section 82; ui_layer.cpp sets it
-    // for the 2D screen family alone, from vrWorldRouteLayerMayTake()).
-    bool worldRoute = false;
     bool eyeTarget = false;       // an eye-sized 2D colour target
     bool ldrView = false;         // ... viewed as 8-bit UNORM (post-tonemap)
     int eye = -1;                 // 0 left, 1 right, -1 unknown
@@ -1648,7 +1587,7 @@ inline UiLayerDecision uiLayerDecide(const UiLayerDrawFacts& f) {
     // (armed or not, late or not): the screen that shows the world stays --
     // unless the VR world route owns the frame, which re-issues it into the
     // layer (and then every test below applies to it as to any eye draw).
-    if (f.worldScreen && f.family == UiLayerFamily::kScreen && !f.worldRoute) return UiLayerDecision::kWorldScreen;
+    if (f.worldScreen && f.family == UiLayerFamily::kScreen) return UiLayerDecision::kWorldScreen;
     if (!f.eyeTarget) return UiLayerDecision::kNotEyeTarget;
     // The lit HDR target, before exposure and the tonemap: refused as stock,
     // unless the HDR HUD take owns this family (the cockpit HUD families: the
@@ -1685,81 +1624,7 @@ inline UiLayerDecision uiLayerDecide(const UiLayerDrawFacts& f) {
     return UiLayerDecision::kRedirect;
 }
 
-// ------------------------------------------------------ the VR world route --
-//
-// What the layer does for the VR on-foot world route (docs/design-flat-temporal-aa-2026-09-23.md, section 82;
-// vr_world_route.h). On a frame the route owns, the game's 2D screen composite -- one sample of the screen
-// texture into each eye image -- is NOT taken: it lands in its eye image exactly as it always did (the game's own
-// post pass copies that image on, and a refused re-issue must leave the eye whole for the eye route to serve). The
-// layer draws it a SECOND time, after the game's draw, into the eye's layer from the route's mipped copy of the
-// resolved screen; the door then runs layer-only for that eye (native_temporal.cpp) and the layer's opaque screen
-// over a black frame is the eye. All of it pure here, so the rig drives the code the DLL runs; with the key off
-// nothing below is ever true (the route never owns a frame) and every function answers as it did before it existed.
-
-// The route's mode for a draw: the 2D screen's composite, while the screen shows the world, on a frame the route
-// owns. A screen that is not the world (a menu) is taken as it always was, whatever the route says.
-inline bool uiLayerWorldRouteMode(UiLayerFamily family, bool worldScreen, bool worldRoute) {
-    return family == UiLayerFamily::kScreen && worldScreen && worldRoute;
-}
-
-// Which tally a decided draw goes to. A draw in the route's mode that passed every test is not "redirected into
-// the layer" (the layer took nothing from the game's frame): it is counted as a re-issue, by the caller, when the
-// re-issue ran. Every other decision is counted as it always was -- kWorldScreen included, on the frames the route
-// does not own -- and a route-mode draw the tests refused is counted as that refusal.
-enum class UiWorldCount : uint8_t { kDecided, kReissue };
-inline UiWorldCount uiLayerWorldCount(UiLayerDecision d, bool routeMode) {
-    return routeMode && d == UiLayerDecision::kRedirect ? UiWorldCount::kReissue : UiWorldCount::kDecided;
-}
-
-// Why the route's re-issue did not happen, beyond the decision's own tests (those are UiLayerDecision values).
-enum class UiWorldRefuse : uint8_t {
-    kNone = 0,
-    // (There is no "curved" reason: a curved screen is re-issued through the strip the game's draw is substituted with,
-    // panel_curve.h panelCurveReissue, so the plan accepts it as it does a flat one.)
-    kDepthState,     // the screen draw tests or writes depth or stencil (the re-issue binds no depth target)
-    kNotOpaque,      // the screen draw blends: the layer-only eye is the layer over black, and only an opaque draw is
-                     // the eye that way
-    kNoSource,       // the draw's PS slot 0 is not a 2D texture
-    kMipsNull,       // the mipped screen was not available (vr_world_mips.h says why, once)
-    kNoSampler,      // the draw binds no sampler at PS slot 0
-    kSamplerNull,    // the trilinear sampler like the game's could not be made
-    kStateChanged,   // the draw's bindings were not the decided draw's at the moment of the re-issue
-    kBeginRefused,   // the layer refused the issue (a blend that changed since the decision, or a fault)
-    kFault,          // a fault while binding the re-issue
-    kCount
-};
-inline const char* uiWorldRefuseName(UiWorldRefuse r) {
-    switch (r) {
-        case UiWorldRefuse::kDepthState: return "the screen draw tests or writes depth or stencil (the re-issue binds none)";
-        case UiWorldRefuse::kNotOpaque:
-            return "the screen draw blends (only an opaque draw is the whole eye over a black frame)";
-        case UiWorldRefuse::kNoSource: return "the draw's texture at PS slot 0 is not a 2D texture";
-        case UiWorldRefuse::kMipsNull: return "the mipped screen was not available";
-        case UiWorldRefuse::kNoSampler: return "the draw binds no sampler at PS slot 0";
-        case UiWorldRefuse::kSamplerNull: return "the trilinear sampler could not be made";
-        case UiWorldRefuse::kStateChanged: return "the draw's bindings changed between its decision and the re-issue";
-        case UiWorldRefuse::kBeginRefused: return "the layer refused the issue (a changed blend, or a fault)";
-        case UiWorldRefuse::kFault: return "a fault while binding the re-issue";
-        default: return "?";
-    }
-}
-
-// The same reasons as short keys, for the 30 s line (the long texts above are the first-eight lines': Log's line
-// holds 1200 characters, and ten long reasons beside fourteen decisions would not fit).
-inline const char* uiWorldRefuseKey(UiWorldRefuse r) {
-    switch (r) {
-        case UiWorldRefuse::kDepthState: return "depth-state";
-        case UiWorldRefuse::kNotOpaque: return "blending-draw";
-        case UiWorldRefuse::kNoSource: return "no-source-texture";
-        case UiWorldRefuse::kMipsNull: return "no-mipped-screen";
-        case UiWorldRefuse::kNoSampler: return "no-sampler";
-        case UiWorldRefuse::kSamplerNull: return "sampler-not-made";
-        case UiWorldRefuse::kStateChanged: return "bindings-changed";
-        case UiWorldRefuse::kBeginRefused: return "layer-refused-issue";
-        case UiWorldRefuse::kFault: return "fault";
-        default: return "?";
-    }
-}
+// The decisions as short keys, for the 30 s lines (Log's line holds 1200 characters).
 inline const char* uiLayerDecisionKey(UiLayerDecision d) {
     switch (d) {
         case UiLayerDecision::kRedirect: return "redirect";
@@ -1785,47 +1650,10 @@ inline const char* uiLayerDecisionKey(UiLayerDecision d) {
     }
 }
 
-// One id space for the log's dedupe: the route's own reasons are their enum value, a refusal by the decision's
-// tests is kUiWorldDecisionBase + the decision.
-constexpr uint16_t kUiWorldDecisionBase = 32;
-inline uint16_t uiWorldReasonId(UiWorldRefuse r) { return static_cast<uint16_t>(r); }
-inline uint16_t uiWorldReasonId(UiLayerDecision d) {
-    return static_cast<uint16_t>(kUiWorldDecisionBase + static_cast<uint16_t>(d));
-}
-inline const char* uiWorldReasonName(uint16_t id) {
-    if (id >= kUiWorldDecisionBase) return uiLayerDecisionName(static_cast<UiLayerDecision>(id - kUiWorldDecisionBase));
-    return uiWorldRefuseName(static_cast<UiWorldRefuse>(id));
-}
-
-// "vr world route: layer did not take the screen draw for eye N: <reason>" -- the first kUiWorldReasonLines
-// DISTINCT reasons of a session, once each (the counters say how often; a line per frame would flood the log).
-constexpr uint32_t kUiWorldReasonLines = 8;
-struct UiWorldReasonLog {
-    uint16_t seen[kUiWorldReasonLines] = {};
-    uint32_t n = 0;
-    // True the first time `id` is offered while fewer than kUiWorldReasonLines distinct reasons have been logged.
-    bool first(uint16_t id) {
-        for (uint32_t i = 0; i < n; ++i) {
-            if (seen[i] == id) return false;
-        }
-        if (n >= kUiWorldReasonLines) return false;
-        seen[n++] = id;
-        return true;
-    }
-};
-inline int uiWorldFormatRefusal(char* out, size_t size, int eye, uint16_t id) {
-    if (eye < 0 || eye > 1) {
-        return std::snprintf(out, size, "vr world route: layer did not take the screen draw for an unknown eye: %s",
-                             uiWorldReasonName(id));
-    }
-    return std::snprintf(out, size, "vr world route: layer did not take the screen draw for eye %d: %s", eye,
-                         uiWorldReasonName(id));
-}
-
-// Is the layer live for the route? The exact condition under which the layer's own gate (the world-screen
-// reading) runs today: fix.ui_quality on, a temporal mode on, the jitter switches as shipped, and the layer not
-// stood down -- ui_layer.cpp's refreshLive() evaluates it through this, and the route must not run without it. The
-// reason is the one line the route's log gives for a layer that is not; null when the layer is live.
+// Is the layer live? The exact condition under which the layer's own gate (the world-screen reading) runs:
+// fix.ui_quality on, a temporal mode on, the jitter switches as shipped, and the layer not stood down --
+// ui_layer.cpp's refreshLive() evaluates it through this. The reason is one line for a layer that is not; null
+// when the layer is live.
 inline bool uiLayerLiveFor(float target, bool temporal, bool jitterAsShipped, bool stoodDown) {
     return target > 0.0f && temporal && jitterAsShipped && !stoodDown;
 }
@@ -1849,53 +1677,6 @@ inline const char* uiLayerNotLiveReasonFor(float target, bool temporal, bool jit
     if (!jitterAsShipped) return "the eye jitter is not as shipped";
     if (stoodDown) return "the layer stood down for the session";
     return nullptr;
-}
-
-// Can the door go layer-only for this eye: is the composite that has to produce the eye certain to run? Decided in
-// treat() BEFORE the door commits to a black frame, so a composite that could not run leaves the eye to the eye
-// route (the game's own image through the pass, in the same call) instead of handing the headset a black eye.
-enum class UiWorldDoorGap : uint8_t {
-    kNone = 0,
-    kNotLive,          // the layer is off or stood down
-    kNoLayer,          // no layer was made for the eye
-    kNoContent,        // the layer holds no draw of this frame (the re-issue did not land)
-    kAlreadyDone,      // the composite already ran for this sequence
-    kRuntimeDisabled,  // the graphics runtime is shutting down
-    kCannotComposite,  // the frame's format, the GPU's typed stores or the shader refuse a composite
-    kAspect,           // the frame's shape is not the layer's (the door's size is changing)
-    kCount
-};
-struct UiWorldDoorFacts {
-    bool live = false;
-    bool layerMade = false;
-    bool holdsContent = false;
-    bool alreadyComposited = false;
-    bool runtimeDisabled = false;
-    bool canComposite = false;
-    bool aspectMatches = false;
-};
-inline UiWorldDoorGap uiWorldDoorGap(const UiWorldDoorFacts& f) {
-    if (!f.live) return UiWorldDoorGap::kNotLive;
-    if (!f.layerMade) return UiWorldDoorGap::kNoLayer;
-    if (!f.holdsContent) return UiWorldDoorGap::kNoContent;
-    if (f.alreadyComposited) return UiWorldDoorGap::kAlreadyDone;
-    if (f.runtimeDisabled) return UiWorldDoorGap::kRuntimeDisabled;
-    if (!f.canComposite) return UiWorldDoorGap::kCannotComposite;
-    if (!f.aspectMatches) return UiWorldDoorGap::kAspect;
-    return UiWorldDoorGap::kNone;
-}
-inline const char* uiWorldDoorGapName(UiWorldDoorGap g) {
-    switch (g) {
-        case UiWorldDoorGap::kNotLive: return "the UI layer is not live";
-        case UiWorldDoorGap::kNoLayer: return "the eye has no layer";
-        case UiWorldDoorGap::kNoContent: return "the layer holds nothing of this frame (the screen re-issue did not land)";
-        case UiWorldDoorGap::kAlreadyDone: return "the layer was already composited for this frame";
-        case UiWorldDoorGap::kRuntimeDisabled: return "the graphics runtime is shutting down";
-        case UiWorldDoorGap::kCannotComposite:
-            return "the composite cannot run over the door's frame (its format, the GPU's typed stores or the shader)";
-        case UiWorldDoorGap::kAspect: return "the door's frame is not the shape of the layer (its size is changing)";
-        default: return "none";
-    }
 }
 
 // Armed for eye e at frame `sequence`: the door ran for that eye in the

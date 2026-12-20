@@ -859,7 +859,7 @@ void finishDiscovery(uint64_t frame) {
 }  // namespace
 
 void flatTemporalStart(ID3D11Device* device) {
-    if (!runtimeFlatProfile() || !device) return;
+    if (!runtimeFeaturesAllowed() || !device) return;
     detail::g_flatTemporalCapturing.store(false, std::memory_order_release);
     detail::g_flatTemporalManual.store(false, std::memory_order_release);
     detail::g_flatTemporalOwnerThread.store(0, std::memory_order_release);
@@ -879,7 +879,7 @@ void flatTemporalStart(ID3D11Device* device) {
 }
 
 void flatTemporalArm(ID3D11Device* callerDevice, bool full) {
-    if (!runtimeFlatProfile()) {
+    if (!runtimeFeaturesAllowed()) {
         Log::get().note("flat temporal: the capture key did not arm a capture: the flat profile is not active");
         return;
     }
@@ -912,7 +912,7 @@ void flatTemporalArmPassive(ID3D11Device* device) {
     const DWORD owner = detail::g_flatTemporalOwnerThread.load(std::memory_order_acquire);
     const DWORD thread = GetCurrentThreadId();
     const char* reason = nullptr;
-    if (!runtimeFlatProfile()) reason = "not-flat-profile";
+    if (!runtimeFeaturesAllowed()) reason = "not-flat-profile";
     else if (!g_passiveRearmAvailable.load(std::memory_order_acquire)) reason = "stopped";
     else if (!owner) reason = "owner-not-established";
     else if (owner != thread) reason = "foreign-owner";

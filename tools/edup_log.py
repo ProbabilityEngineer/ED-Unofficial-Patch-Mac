@@ -6885,11 +6885,15 @@ def self_test_route_curve():
     # The pins: each phrase the reader keys on must still be in the source that writes it (each sits on one line there, which is what makes it
     # pinnable), and the one key that marks a stale build, `curved-screen`, must not be in the header that deleted it. A reworded note or a
     # key brought back fails here, with the file named, instead of making a flight's verdict quietly wrong.
+    route_pins_removed = flat_port_removed(("src", "d3d11", "vr_world_route_math.h"))
     for rel, needles, absent in (
             (("src", "d3d11", "vr_world_route_math.h"), ("(curve=",), ()),
             (("src", "d3d11", "panel_curve.cpp"), tuple(n for _, n in ROUTE_CURVE_NOTES), ()),
             (("src", "d3d11", "ui_layer.cpp"), ("vr world route layer: ", "route's own checks: %s; refused by the decision's tests"), ()),
             (("src", "d3d11", "ui_layer_math.h"), ('return "fault";', ROUTE_CURVE_NOT_TAKEN + "eye %d: %s"), ('"%s"' % ROUTE_CURVE_STALE_KEY,))):
+        if route_pins_removed and rel in (("src", "d3d11", "ui_layer.cpp"), ("src", "d3d11", "ui_layer_math.h")):
+            print("self-test: skipped the VR world route pins on %s (removed in the flat-only port)" % "\\".join(rel))
+            continue
         try:
             body = read_text(os.path.join(root, *rel))
         except OSError:
@@ -8842,6 +8846,7 @@ def self_test_freezes():
     # The pins: each phrase the reader keys on must still be in the source that writes it, on one line there. A reworded line fails here with the file
     # named, instead of making a flight's report quietly wrong.
     root = repo_root()
+    slow_test_removed = flat_port_removed(("src", "openxr", "native_runtime_host.h"))
     for rel, needles in (
             (("src", "d3d11", "perf_monitor.cpp"), (
                 "monitor: FREEZE -- %.1f ms between Presents, ended now: frame %llu, runtime sequence %llu;",
@@ -8867,6 +8872,9 @@ def self_test_freezes():
                                                   'return "100_250";', 'return "250_1000";', 'return "ge1000";')),
             (("src", "d3d11", "gpu_frame_gap.h"), ("ED-UP GPU census, frame gap:", "pair%s over 1 s KEPT as stalls (not in the percentiles or the max; longest %.1f ms; each is the gap",
                                                     '"%s sequence %llu %.1f ms"'))):
+        if slow_test_removed and rel == ("src", "d3d11", "perf_monitor.cpp") and any("slow test:" in n for n in needles):
+            print("self-test: skipped the slow-test pins on %s (removed in the flat-only port)" % "\\".join(rel))
+            continue
         try:
             body = read_text(os.path.join(root, *rel))
         except OSError:
@@ -9535,6 +9543,7 @@ def self_test_slow_regime():
         ok = False
 
     root = repo_root()
+    slow_test_removed = flat_port_removed(("src", "openxr", "native_runtime_host.h"))
     for rel, needles in (
             (("src", "openxr", "slow_regime.h"), (
                 '"native_slow_regime,event=%s,%sregime=%u,duration_s=%.1f,window_s=%.1f,frames=%llu,fps=%.2f,display_hz=%.2f,fraction=%.3f,threshold=%.2f,frame_ms=%.2f,"',
@@ -9582,6 +9591,9 @@ def self_test_slow_regime():
             (("src", "d3d11", "vscreen.cpp"), ('"vScreen totals: panel distance applied %llu time(s), void cleared to black "',)),
             (("src", "d3d11", "perf_monitor.cpp"), ('This is frame %llu', 'runtime sequence %llu')),
             (("src", "openxr", "producer_gpu_timing.cpp"), ('"native_producer_gpu,window=%llu,samples=%u,pending_dropped=%u,copy=%.4f/%.4f/%.4f/%.4f,units=gpu_ms\\n"',))):
+        if slow_test_removed and rel == ("src", "d3d11", "perf_monitor.cpp") and any("slow test:" in n for n in needles):
+            print("self-test: skipped the slow-test pins on %s (removed in the flat-only port)" % "\\".join(rel))
+            continue
         try:
             body = read_text(os.path.join(root, *rel))
         except OSError:
@@ -19980,7 +19992,14 @@ def health_render(fmt, vals):
 # ED Unofficial Patch for Mac is flat only: strip stages 1-2c (2026-11-13/14, 66d141a1..db37c8f5) removed the OpenXR runtime (src\openxr) and
 # the VR-only d3d11 sources below. A self-test pin on a source in this list is skipped, and says so, instead of failing on a file that is gone
 # on purpose; a pin on any other missing source still fails.
-FLAT_PORT_REMOVED_SOURCES = ("src/openxr/", "src/d3d11/vr_world_route_math.h", "src/d3d11/vr_ssaa_hold.cpp", "src/d3d11/native_on_foot")
+FLAT_PORT_REMOVED_SOURCES = (
+    "src/openxr/",
+    "src/common/vr_supersample_notice.h",
+    "src/d3d11/vr_world_route_math.h",
+    "src/d3d11/vr_ssaa_hold.cpp",
+    "src/d3d11/native_on_foot",
+    "src/d3d11/panel_curve.cpp",
+)
 
 
 def flat_port_removed(path):
@@ -28132,6 +28151,8 @@ def self_test_flat_upscale():
                 fail("this reader's VRSS_BELOW_PERCENT (%d) is not the header's kBelowPercent (%s)" % (VRSS_BELOW_PERCENT, kBelow.group(1)))
         else:
             fail("kBelowPercent was not found in the header")
+    elif flat_port_removed(header):
+        print("self-test: skipped the pins on src\\common\\vr_supersample_notice.h (removed in the flat-only port)")
     else:
         fail("src\\common\\vr_supersample_notice.h is not where the self-test looks for it (%s)" % header)
     if os.path.isfile(vscreen):

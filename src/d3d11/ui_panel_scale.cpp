@@ -13,7 +13,6 @@
 #include "../common/code_hook.h"               // codeHookNearPage: the data page within rel32 of the sites
 #include "../common/game_build.h"              // gameRva, gamePinMatches: build 337764's addresses, or an unknown build's by signature
 #include "../common/log.h"
-#include "../common/native_render_settings.h"  // edvrQueryNativeRenderSizing: W_out
 #include "../common/runtime_profile.h"         // runtimeFlatProfile: the flat profile's inputs
 
 #include <windows.h>
@@ -687,33 +686,6 @@ UiSsPick chooseSupersampling(float fxcfg) {
     return pick;
 }
 
-// This frame's inputs, as EDVR has them; false while any is unknown.
-bool gatherInputs(UiPanelInputs* in, uint32_t* askW, uint32_t* askH, float* hmd, float* up, float* down,
-                  float* trueUp, float* trueDown) {
-    *hmd = uiSurfacesHmdQuality();
-    if (!(*hmd > 0.0f)) return false;
-    if (!nativeTemporalAsked(askW, askH) && !nativeTemporalRecommended(askW, askH)) return false;
-    if (!nativeTemporalVerticalTangents(up, down)) return false;
-    if (!nativeTemporalTrueVerticalTangents(trueUp, trueDown)) return false;
-    EdvrNativeRenderSizing s{};
-    uint32_t outW = 0, outH = 0;
-    if (!edvrQueryNativeRenderSizing(EDVR_NATIVE_RENDER_SIZING_VERSION_1, sizeof(s), &s) || s.valid != 1)
-        return false;
-    uiQualityRecommendedFromEyes(s.activeWidth, s.activeHeight, &outW, &outH);
-    in->renderW = uiQualityInternalDim(*askW, *hmd);
-    in->fovTangent = uiQualityFovTangent(*up, *down);
-    in->outputW = outW;
-    in->trueTangent = uiQualityFovTangent(*trueUp, *trueDown);
-    in->target = g_target.load(std::memory_order_acquire);
-    // The size budget's inputs: the .fxcfg's Supersampling as cached (the fallback; the boundary replaces it with the
-    // live one when that is believable, and makes no factor when neither is there), and the display and the 2D
-    // screen's forced width, which only widen the base.
-    in->supersampling = uiSurfacesSupersampling();
-    in->displayW = uiSurfacesDisplayWidth();
-    in->screenW = vscreenModeAppliedWidth();
-    return in->renderW && in->outputW && in->fovTangent > 0.0f && in->trueTangent > 0.0f;
-}
-
 // The flat profile's frame boundary (defined after uiPanelScaleFrameBoundary, which calls it with the key on).
 void flatFrameBoundary(float target);
 
@@ -779,126 +751,7 @@ void uiPanelScaleFrameBoundary() {
         return;
     }
     // The flat profile has its own inputs (the render and display sizes; no HMD, frustum or .fxcfg).
-    if (runtimeFlatProfile()) {
-        flatFrameBoundary(target);
-        return;
-    }
-    // VR with anti-aliasing off (2026-10-13): the key's panels are the game's own size, as with the key off. One line on each change.
-    const bool vrAaOn = g_vrTemporal.load(std::memory_order_acquire);
-    const UiPanelAaEdge aaEdge = uiPanelAaEdge(g_vrAaOn, vrAaOn);
-    g_vrAaOn = vrAaOn;
-    if (aaEdge == UiPanelAaEdge::kOff)
-        Log::get().note("ui quality: panel scaling off while temporal AA is off (the setting stays %.0f%%)",
-                        static_cast<double>(target) * 100.0);
-    else if (aaEdge == UiPanelAaEdge::kOn)
-        Log::get().note("ui quality: panel scaling on again: temporal AA is on (the setting stays %.0f%%)",
-                        static_cast<double>(target) * 100.0);
-    if (!vrAaOn) {
-        if (g_live.load(std::memory_order_acquire) || g_written != 1.0) {
-            writeFloats(1.0);
-            g_written = 1.0;
-            g_lastSsEff = 1.0;
-            g_live.store(false, std::memory_order_release);
-        }
-        g_pending = -1.0;
-        g_settle = 0;
-        return;
-    }
-    UiPanelInputs in;
-    uint32_t askW = 0, askH = 0;
-    float hmd = 0.0f, up = 0.0f, down = 0.0f, trueUp = 0.0f, trueDown = 0.0f;
-    UiPanelPlan plan;
-    if (!gatherInputs(&in, &askW, &askH, &hmd, &up, &down, &trueUp, &trueDown)) {
-        g_settle = 0;
-        return;
-    }
-    // The Supersampling, every frame: the game's own live value when it can be read and is believable, the
-    // .fxcfg's (in.supersampling as gathered: read every 5 s) when not. Neither: no factor.
-    const UiSsPick pick = chooseSupersampling(in.supersampling);
-    in.supersampling = pick.ss;
-    if (!(pick.ss > 0.0f) || !uiPanelPlanFor(in, &plan)) {
-        g_settle = 0;
-        return;
-    }
-    // What the setter thunk makes a factor from when the game's menu moves the Supersampling.
-    {
-        uint64_t fb = 0, bb = 0;
-        std::memcpy(&fb, &plan.formula, sizeof(fb));
-        std::memcpy(&bb, &plan.base, sizeof(bb));
-        g_pubFormulaBits.store(fb, std::memory_order_release);
-        g_pubBaseBits.store(bb, std::memory_order_release);
-        g_pubReady.store(true, std::memory_order_release);
-    }
-    const double f = plan.f;
-    const UiPanelClamp clamp = plan.clamp;
-    // A move of the Supersampling is written NOW (the game's reconfigure is at most a frame behind its setter);
-    // anything else only once the inputs have settled on a new value: never per frame, so the two runs of one
-    // view change read one factor.
-    const bool ssMoved = g_live.load(std::memory_order_acquire) && uiPanelSsMoved(g_lastSsEff, plan.ss);
-    if (ssMoved) {
-        g_pending = f;
-        g_settle = kSettleFrames;
-    } else {
-        if (std::fabs(f - g_pending) > 1e-6) {
-            g_pending = f;
-            g_settle = 0;
-            return;
-        }
-        if (++g_settle < kSettleFrames) return;
-        // Against what the floats hold (the setter thunk may have moved them), not against this thread's last write.
-        if (g_live.load(std::memory_order_acquire) && std::fabs(f / uiPanelScaleFactor() - 1.0) <= 0.001) return;
-    }
-    if (!writeFloats(f, plan.lineF, plan.ss)) return;
-    g_written = f;
-    g_lastSsEff = plan.ss;
-    g_lastInputs = in;
-    g_lastPlan = plan;
-    g_pick = pick;
-    ++g_writes;
-    if (!g_live.exchange(true, std::memory_order_acq_rel)) g_liveSince = g_frame;
-    float d1080 = 0.0f, d1920 = 0.0f;
-    uiPanelDivisors(f, &d1080, &d1920);
-    const double k = uiSizingK(in.fovTangent), kOut = uiSizingK(in.trueTangent);
-    char ssText[48] = "";
-    if (plan.ss > 1.0) std::snprintf(ssText, sizeof(ssText), " x Supersampling %.2f", plan.ss);
-    Log::get().note(
-        "ui quality: panels: the engine now sizes every render-to-texture panel x%.4f (the four "
-        "operands at 0x%X/0x%X and 0x%X/0x%X read 1080 -> %.2f, 1920 -> %.2f): f %.4f = (W_ui %u x k "
-        "%.4f) / (W_out %u x k_out %.4f) / target %.0f%%%s%s -- HMD Quality %.2f, Elite's Supersampling "
-        "%.2f, the game told %ux%u, its vertical FOV %.1f degrees, the headset's %.1f. From the next "
-        "panel init or view change.",
-        1.0 / f, g_site[0] + kUiPanel1080Disp, g_site[0] + kUiPanel1920Disp,
-        g_site[1] + kUiPanel1080Disp, g_site[1] + kUiPanel1920Disp,
-        static_cast<double>(d1080), static_cast<double>(d1920), f, in.renderW, k, in.outputW, kOut,
-        static_cast<double>(in.target) * 100.0, ssText,
-        clamp == UiPanelClamp::kCap      ? " (capped: no panel above four times its game size)"
-        : clamp == UiPanelClamp::kFloor  ? " (at 1: the game's own panels are at or above the target already)"
-        : clamp == UiPanelClamp::kBudget ? " (raised by the size budget, next line)"
-                                         : "",
-        static_cast<double>(hmd), static_cast<double>(in.supersampling), askW, askH,
-        (std::atan(up) + std::atan(down)) * 57.29577951308232,
-        (std::atan(trueUp) + std::atan(trueDown)) * 57.29577951308232);
-    // The line that says the Supersampling term or the size budget changed the factor (2026-10-07): what was
-    // seen, the factor before and after, and the widest panel the formula could then ask for. Not written when
-    // neither acts, so its absence at Supersampling 1 is the same as before.
-    if (plan.ssActs || plan.budgetActs) {
-        char budgetText[160] = "";
-        if (plan.budgetActs)
-            std::snprintf(budgetText, sizeof(budgetText),
-                          ", then f %.4f (x%.4f) from the size budget (%.0f px at f %.4f would be over it)",
-                          plan.f, 1.0 / plan.f, plan.ss * plan.base / plan.lineF, plan.lineF);
-        Log::get().note(
-            "ui quality: panels: factor adjusted -- Elite's Supersampling is %.2f (%s), the game's own panels "
-            "already %.2fx wider than HMD Quality makes them: f %.4f "
-            "(x%.4f) without that term, f %.4f (x%.4f) with it%s. The widest panel the formula could ask for "
-            "is %.0f px at the written f %.4f (%.0f px at f %.4f), from a %.0f px base (%s), against "
-            "D3D11's %.0f px limit and ED-UP's %.0f px budget.",
-            plan.ss,
-            pick.source == UiSsSource::kLive ? "live, the game's render context" : "the .fxcfg's SSAAMultiplier",
-            plan.ss, plan.beforeF, 1.0 / plan.beforeF, plan.lineF, 1.0 / plan.lineF, budgetText,
-            plan.largest, plan.f, plan.largestBefore, plan.beforeF, plan.base, uiPanelBaseName(plan.baseFrom),
-            kUiPanelTextureLimit, kUiPanelBudget);
-    }
+    flatFrameBoundary(target);
 }
 
 void uiPanelScaleSetFlatTemporal(bool on) { g_flatTemporal.store(on, std::memory_order_release); }
@@ -1109,31 +962,7 @@ void uiPanelScaleLog() {
         Log::get().note("ui quality: panels: standing down -- %s. %s.", g_why[0] ? g_why : "ED-UP is unloading", net);
         return;
     }
-    char live[400];
-    liveStatusText(live, sizeof(live));
-    if (runtimeFlatProfile()) {
-        flatLog(net);
-        return;
-    }
-    if (!g_live.load(std::memory_order_acquire)) {
-        Log::get().note("ui quality: panels: patched, not sizing -- %s. Supersampling: %s. %s.",
-                        g_target.load(std::memory_order_acquire) <= 0.0f ? "the key is off: the game's own sizes"
-                        : !g_vrAaOn ? "temporal AA is off: the game's own sizes until it is on"
-                        : "the factor's inputs are not all known yet (HMD Quality, Elite's "
-                          "Supersampling, the frame's frustum, the headset's, the runtime's size); "
-                          "until they are the panels stay at the game's own size",
-                        live, net);
-        return;
-    }
-    const UiPanelInputs& in = g_lastInputs;
-    const UiPanelPlan& plan = g_lastPlan;
-    Log::get().note("ui quality: panels: the engine sizes panels x%.4f since frame %u (%u writes; f %.4f "
-                    "= (W_ui %u x k %.4f) / (W_out %u x k_out %.4f) / target %.0f%% x Supersampling %.2f; "
-                    "the widest panel the formula could ask for is %.0f px, D3D11's limit %.0f). "
-                    "Supersampling: %s. %s.",
-                    1.0 / uiPanelScaleFactor(), g_liveSince, g_writes, uiPanelScaleFactor(), in.renderW,
-                    uiSizingK(in.fovTangent), in.outputW, uiSizingK(in.trueTangent),
-                    static_cast<double>(in.target) * 100.0, plan.ss, plan.largest, kUiPanelTextureLimit, live, net);
+    flatLog(net);
 }
 
 }  // namespace edvr

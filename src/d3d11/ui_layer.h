@@ -88,11 +88,9 @@ extern bool g_uiLayerWatching;
 extern bool g_uiSeedDiagnostics;
 extern bool g_uiLayerRedirecting;
 extern bool g_uiLayerIssueBlocked;
-extern bool g_uiLayerMapRunHeld;
 extern bool g_uiLayerCrispOn;
 extern bool g_uiLayerCrispPending;
 extern bool g_uiLayerHudGlowPending;
-extern bool g_uiLayerWorldReissue;
 extern bool g_uiLayerMapsOn;
 extern uint64_t g_uiLayerGateFrame;
 extern uint64_t g_uiLayerNamedAt;
@@ -119,23 +117,6 @@ bool uiLayerRippleLive();
 // after eight failed boundaries). The layer itself stays stood down for the
 // session either way.
 inline bool uiLayerIssueBlocked() { return detail::g_uiLayerIssueBlocked; }
-
-// The VR Galaxy Map's run of sprites (map_run_core.h, docs/galaxy-map-vr-2026-11-03.md "After the fifth flight"): while it is held the real context has the HDR layer and the eye's
-// private D16 bound and the game believes its own targets are bound. Every way into code that reads or sets the output merger ends it first; each is one load while no run is held.
-inline bool uiLayerMapRunHeld() { return detail::g_uiLayerMapRunHeld; }
-// Binds the game's targets back and lets the run go. Idempotent. Ignored from a thread other than the one that holds the run.
-void uiLayerMapRunEndSlow(ID3D11DeviceContext* ctx);
-inline void uiLayerMapRunEnd(ID3D11DeviceContext* ctx) {
-    if (detail::g_uiLayerMapRunHeld) uiLayerMapRunEndSlow(ctx);
-}
-// Lets the run go with no bind: the targets were replaced by the game's own call or a ClearState, or a view was released.
-void uiLayerMapRunDrop();
-// The game sets render targets while a run may be held. True: it sets exactly the targets the run saved, so the caller keeps its shadow and does not make the real call. False: the
-// call is made (a run for other targets has been dropped).
-bool uiLayerMapRunGameSet(ID3D11DeviceContext* ctx, uint32_t n, ID3D11RenderTargetView* const* rtvs, ID3D11DepthStencilView* dsv, bool hasUav);
-// The game sets the layer's own targets while a run is held, having read them back: nothing hooks OMGetRenderTargets. True: the caller leaves its shadow alone and does not make the real
-// call, so the game's targets stay the saved ones and the layer is never taken for them.
-bool uiLayerMapRunGameSetsOwn(ID3D11DeviceContext* ctx, uint32_t n, ID3D11RenderTargetView* const* rtvs, ID3D11DepthStencilView* dsv);
 
 // Reads fix.ui_quality and fix.temporal_aa. Live: an "off" composites the frame in flight and
 // redirects nothing from the next draw.
@@ -217,28 +198,6 @@ void uiLayerSetDimOnly(bool on);
 bool uiLayerWriteBackBegin(ID3D11DeviceContext* ctx);
 void uiLayerWriteBackEnd(ID3D11DeviceContext* ctx);
 
-// The VR Galaxy Map's two more second issues (galaxy_map_ui.h, docs/galaxy-map-vr-2026-11-03.md Fix 3), each closed by uiLayerEnd and each only for a draw the layer took
-// while the map is open and its pointer hooks are armed:
-// a panel draw (vertex shader B232077D472397FD or 5DAD41AA66757CE3) re-issued into the eye's panel mask, an A8_UNORM texture at the layer's size that
-// accumulates the draw's alpha (made at the first such draw, cleared once an eye-frame, let go at the frame boundary once the map is shut);
-// and the arrow's draw (E262B84818F23EF6), in the layer's bracket with the layer's own target, viewports and scissor, a blend that writes nothing and no depth or stencil:
-// the caller issues its one point there. Both fill in the draw's vertex shader, the eye, the layer's frame sequence and the mask's view. kNoMask: the draw is one of these but
-// the mask could not be made, for the caller to say (the layer does not link galaxy_map_ui.cpp in the rigs that link it whole).
-enum class UiMapBegin { kNotMine, kBound, kNoMask, kNoDepth };
-struct UiMapIssue {
-    ID3D11ShaderResourceView* mask = nullptr;
-    uint64_t vs = 0;
-    uint64_t ps = 0;   // uiLayerMapDepthBegin: the game's pixel shader of the sprite
-    int eye = -1;
-    uint64_t seq = 0;
-};
-UiMapBegin uiLayerMapMaskBegin(ID3D11DeviceContext* ctx, UiMapIssue* out);
-UiMapBegin uiLayerMapProbeBegin(ID3D11DeviceContext* ctx, UiMapIssue* out);
-// And the sprites' depth issue (galaxy_map_ui.h, THE SPRITES' DEPTH), for a Galaxy Map sprite or canvas draw (pixel shader 964221955A9E77E7 or 855C469156AB997F) the layer took into the HDR
-// layer while the map is open in VR: the layer's bracket with the HDR layer's render target kept (write mask 0), the eye's D16 depth bound with its test and write on, the biased rasterizer, the layer's viewports and
-// scissor (closed by uiLayerEnd); the caller issues the draw with the pixel shader swapped (mapui::depthIssue). kNoDepth: the draw is one of these but the depth could not be made.
-UiMapBegin uiLayerMapDepthBegin(ID3D11DeviceContext* ctx, UiMapIssue* out);
-
 // the crisp-HUD half of fix.ui_quality (Phases 1-3 of docs/cockpit-hud-layer-design-2026-09-27.md): the
 // cockpit's HDR HUD families (the holo panels, the flight HUD, the target
 // sprite, the holograms) are taken into a per-eye HDR layer by the ordinary take
@@ -309,51 +268,11 @@ bool uiLayerHudToneStep();
 //
 // The on-foot world-screen gate the layer computes at its frame boundary (the journal's on-foot reading or the
 // screen's own busy depth: the 2D screen shows the world). The gate only runs while the layer is live, so the
-// answer is stale otherwise -- read uiLayerLiveForWorldRoute beside it. Render thread.
+// answer is stale otherwise. Render thread.
 bool uiLayerWorldScreenHeld();
-// The layer is live and has not stood down: exactly the condition under which the gate above is computed
-// (fix.ui_quality on, a temporal mode on, the jitter switches as shipped, not stood down). A route must not run
-// with the layer off. uiLayerNotLiveReason is the one line saying why not, nullptr when it is live.
-bool uiLayerLiveForWorldRoute();
+// uiLayerNotLiveReason is the one line saying why the layer is not live, nullptr when it is.
 const char* uiLayerNotLiveReason();
 
-// One load, for vscreen.cpp's draw path: the 2D screen composite just decided is the route's to RE-ISSUE. Set by
-// uiLayerDecide (which then returns false: the draw is not taken), cleared by the re-issue, by
-// uiLayerWorldReissueAbandon and at the frame boundary. While it is set the tail of the game's draw skips the
-// per-eye screen-motion reissues the layer will make unnecessary (the recognition still runs).
-inline bool uiLayerWorldReissuePending() { return detail::g_uiLayerWorldReissue; }
-// Right after the game's own issue of that draw: bind the eye's layer (cleared at the first draw of the frame as
-// ever), the viewport and scissor through the map with the jitter cancelled, the opaque blend conversion, no depth
-// target, the mipped screen at PS slot 0 and a trilinear sampler at PS slot 0 -- every other binding stays the
-// game's. False with the game's state untouched on any refusal (counted by reason; the first eight distinct
-// reasons are logged once each), and the eye route then serves the eye. The caller issues the game's draw
-// once more between Begin and End, exactly as the crisp tonemap re-issue does. All of it runs under
-// VrWorldInternalScope, so vscreen's hooks step aside.
-bool uiLayerWorldReissueBegin(ID3D11DeviceContext* ctx);
-// Puts every binding Begin changed back and, when the re-issue landed, tells the route which eye it took
-// (vrWorldRouteNoteEyeTaken). Safe without a Begin. landed false (the curved screen's strip draw faulted after Begin: panel_curve.h
-// panelCurveReissue returned false): the bindings go back, the eye is NOT taken, and the refusal is counted as a fault -- the eye
-// route serves the eye. Every other caller issues a draw that cannot fail this way and passes nothing.
-void uiLayerWorldReissueEnd(ID3D11DeviceContext* ctx, bool landed = true);
-// The decided draw went no further (the game's draw was swallowed or never issued): forget the pending re-issue.
-void uiLayerWorldReissueAbandon();
-// The door's preflight, from treat() before it commits an eye to layer-only: would the composite certainly run
-// over `frame` (the black frame the door is about to hand on) for this eye and sequence? 0 when it would; else a
-// ui_layer_math.h UiWorldDoorGap as an int, and the door leaves the eye to the eye route in the same call.
-int uiLayerWorldDoorGap(uint64_t sequence, uint32_t eye, ID3D11Texture2D* frame);
-// The route's counters for the current 30 s window (the same numbers the gates and the route's lines print), so a
-// rig or the route's own census can read them: the 2D screen draws asked of the decision and what became of them
-// (screenDecided indexes ui_layer_math.h's UiLayerDecision; a draw the route's mode let through is NOT in
-// [kRedirect] -- it is `reissued` once the re-issue ran), the draws the game left in an eye image after its screen
-// was re-issued (lost while the route owns that eye), and the route's own refusals (refused indexes UiWorldRefuse).
-struct UiLayerWorldStats {
-    uint64_t screenAsked = 0;
-    uint64_t screenDecided[24] = {};   // 24 wide: the orbit lines' and the bars' two decisions (2026-10-07) took the enum past 16
-    uint64_t reissued = 0;
-    uint64_t lostDraws = 0;
-    uint64_t refused[16] = {};
-};
-UiLayerWorldStats uiLayerWorldStats();
 
 // ---- the on-foot maps gate (ui_maps_math.h; docs/design-world-camera-motion-2026-09-30.md) ----
 //
@@ -383,8 +302,8 @@ inline bool uiLayerLastFrameNamed() { return detail::g_uiLayerGateFrame != 0 && 
 // vscreen.cpp, at a 2D screen composite the layer took while the maps gate is on: screen motion's recognition of that composite
 // matched (it is what keeps naming the world's source for the next frames; a take swallows the per-eye call that used to run it).
 void uiLayerMapsNoteRecognised();
-// The door runs layer-only for this eye in this sequence: the layer holds the eye's WHOLE picture. Either the VR world route's
-// re-issued world (vrWorldRouteDoorLayerOnly) or, with the maps gate on, a 2D screen the layer TOOK in this sequence while
+// The door runs layer-only for this eye in this sequence: the layer holds the eye's WHOLE picture. With the maps gate on, a
+// 2D screen the layer TOOK in this sequence while
 // nothing else was drawn into an eye-sized target (ui_maps_math.h uiMapsDoor). Asked by the temporal door and again by the
 // sharpen door for the same eye and sequence, with the same answer.
 bool uiLayerDoorLayerOnly(uint32_t eye, uint64_t sequence);
@@ -438,13 +357,6 @@ void uiLayerNoteSubmitted(uint64_t sequence, uint32_t eye, const void* submitted
 // F121c: what the game last submitted for an eye (0 left, 1 right), as uiLayerNoteSubmitted was told; null for none yet or an eye other than 0 or 1. An identity, never
 // dereferenced: remlok_fix.cpp's eye-trust guard asks which eye a visor draw's target was submitted for.
 const void* uiLayerSubmittedTarget(uint32_t eye);
-// F198 (submitted_eye.h): the same submit with the texture's size, kept for the native on-foot marker fix's eye source 'S' while the temporal path is NOT running (Anti-aliasing
-// off: the layer is not live and ui depth classifies nothing, so no other source names a marker composite draw's eye). Called from native_temporal.cpp's treat beside
-// uiLayerNoteSubmitted, before its Anti-aliasing-off return; an on-foot or render-mode edge clears it. Identities only.
-void uiLayerNoteSubmittedSized(uint32_t eye, const void* submitted, uint32_t width, uint32_t height);
-// F198: the eye whose submitted texture `res` is (0 or 1), or -1: both eyes' textures known, distinct, each the same for two submits at the same size. Read only; the draw
-// path's answer is the frames before this one's (the draws precede treat), safe because the textures are stable.
-int uiLayerEyeOfSubmitted(const void* res);
 
 // The door, from the native runtime's submit chain (native_temporal.cpp and
 // native_sharpen.cpp, both on the thread the game submits from):

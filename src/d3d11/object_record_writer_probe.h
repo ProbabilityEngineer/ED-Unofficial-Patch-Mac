@@ -3,13 +3,24 @@
 // AtlasModel t33 upload.  The game-code hook supplies register state before
 // calling the original dictionary lookup; this class only records evidence.
 #include <windows.h>
-#include "native_on_foot.h"
 #include "../common/dump_file.h"   // writeBinary appends to the classification .bin, which goes out as .z
 #include <array>
 #include <atomic>
 #include <cstdint>
 #include <cstdio>
 #include <mutex>
+
+namespace edvr {
+// The weapon UI's submit, which VR's native on-foot path joined to a writer record. Nothing in flat fills it: the record's ui_submit is always empty.
+struct NativeWeaponUiSubmitIdentity {
+    uint32_t renderFrame = 0, itemSerial = 0, ordinal = ~0u, submitThread = 0;
+    uint64_t submitQpc = 0, renderer = 0, part = 0, instance = 0;
+    uint16_t nameId = 0;
+    uint8_t facing = 0;
+    int32_t space = 0;
+    bool itemRead = false, fieldsValid = false, instanceValid = false;
+};
+}  // namespace edvr
 #include <sstream>
 #include <string>
 #include <unordered_map>

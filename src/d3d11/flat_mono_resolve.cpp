@@ -142,7 +142,7 @@ bool opticalResources(ID3D11Device* device) {
     return true;
 }
 void opticalPoll(ID3D11DeviceContext* context) {
-    if (!flatOriginCaptureEnabled() || !runtimeFlatProfile() || !opticalProbe) return;
+    if (!flatOriginCaptureEnabled() || !opticalProbe) return;
     if(!context)return;
     FlatComputeInternalScope internal;
     ComPtr<ID3D11Device> activeDevice;context->GetDevice(&activeDevice);
@@ -192,7 +192,7 @@ void opticalUnavailable(uint64_t frame,const char* why) {
     else if(opticalState().unavailable==17)Log::get().note("flat origin optical: unavailable line cap 16 reached; later reasons counted in heartbeat");
 }
 void opticalHeartbeat(uint64_t presentFrame) {
-    if (!flatOriginCaptureEnabled() || !runtimeFlatProfile()) return;
+    if (!flatOriginCaptureEnabled()) return;
     if(!opticalState().lastHeartbeatPresent){opticalState().lastHeartbeatPresent=presentFrame;return;}
     if(presentFrame<opticalState().lastHeartbeatPresent+2700)return;
     const uint64_t progress=opticalState().events+opticalState().completed+opticalState().unavailable+opticalState().failed;
@@ -294,7 +294,7 @@ struct OpticalCandidate {
     const char** reason;
     bool candidate=false,claimed=false,opticalDone=false;
     OpticalCandidate(const FlatMonoResolveFrame& f,const char** r):frame(f),reason(r) {
-        if(!flatOriginCaptureEnabled() || !runtimeFlatProfile())return;
+        if(!flatOriginCaptureEnabled())return;
         double sq=0;for(unsigned i=0;i<3;++i) {
             if(!std::isfinite(f.previousCamera[5][i]))return;
             const double d=double(f.camera[5][i])-f.previousCamera[5][i];sq+=d*d;

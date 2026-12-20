@@ -26,7 +26,7 @@
 #include "flat_runtime.h"
 #include "flat_temporal.h"  // flat discovery and capture-only dispatch forwarding
 #include "object_probe.h"   // objectProbeNoteDispatch: the skin ledger's view of the palette chain (armed eye runs only)
-#include "vr_world_route.h"  // g_vrWorldInternal: the VR world route's own dispatches pass straight through
+#include "internal_call_scope.h"
 #include "../common/runtime_profile.h"
 #include "gpu_frame_timing.h"
                           // writers through THIS module's Dispatch hook,
@@ -656,7 +656,7 @@ void STDMETHODCALLTYPE hookedClearState(ID3D11DeviceContext* self) {
     // The VR world route's resolver isolates the context (SwapDeviceContextState, ClearState) around its own work: the game's
     // bindings are not forgotten by that (vscreen's hook on this slot steps aside for the same scope, and this one must not
     // run first and wipe the shadow).
-    if (g_vrWorldInternal) { g_state->realClearState(self); return; }
+    if (g_internalCall) { g_state->realClearState(self); return; }
     if (foreignContext(self)) {
         g_state->realClearState(self);
         return;
@@ -699,21 +699,13 @@ bool isExposureDispatch(uint64_t h) {
 // of the three ways that could be true.
 void STDMETHODCALLTYPE hookedDispatchIndirect(ID3D11DeviceContext* self,
                                                ID3D11Buffer* args, UINT off) {
-    if (runtimeFlatProfile()) {
-        if (self == g_state->ownerCtx && flatTemporalCapturing()) flatTemporalDispatch(self, 0, 0, 0, args, off);
-        FlatRuntimeDispatchScope flatDispatch(self);
+    if (!runtimeFeaturesAllowed()) {
         g_state->realDispatchIndirect(self, args, off);
         return;
     }
-    if (g_vrWorldInternal) { g_state->realDispatchIndirect(self, args, off); return; }   // the world route's own (vr_world_route.h)
-    gpuFrameCommandIfLive(self);
-    State* s = g_state;
-    if (drawCensusArmed()) {
-        drawCensusDispatch(self, 0, 0, 0, foreignContext(self), args, off);
-    }
-    if (!foreignContext(self)) s->computeThisFrame = true;
-
-    s->realDispatchIndirect(self, args, off);
+    if (self == g_state->ownerCtx && flatTemporalCapturing()) flatTemporalDispatch(self, 0, 0, 0, args, off);
+    FlatRuntimeDispatchScope flatDispatch(self);
+    g_state->realDispatchIndirect(self, args, off);
 }
 
 // F2: is the bound compute shader the skinning palette chain (skin_join.h kChainHash)? Asked of every owner dispatch while the second skin
@@ -727,167 +719,18 @@ bool skinChainBound() {
 }
 
 void STDMETHODCALLTYPE hookedDispatch(ID3D11DeviceContext* self, UINT x, UINT y, UINT z) {
-    if (gpuPassProfileCapturing()) gpuPassProfileNoteDispatch(self, x, y, z);
-    if (runtimeFlatProfile()) {
-        ++g_state->thunkHits[kHitDispatch];
-        if (self == g_state->ownerCtx && flatTemporalCapturing()) flatTemporalDispatch(self, x, y, z);
-        // F2 in flat (fix.character_motion): the palette chain's dispatch feeds the join here too, before the game's dispatch runs, as the VR
-        // path below does. EDVR's own compute (g_flatComputeInternal, the join itself among it) is not the game's chain.
-        if (self == g_state->ownerCtx && !g_flatComputeInternal && engineVelocitySkinWanted() && skinChainBound())
-            engineVelocityNoteChainDispatch(self, x);
-        FlatRuntimeDispatchScope flatDispatch(self);
+    if (!runtimeFeaturesAllowed()) {
         g_state->realDispatch(self, x, y, z);
         return;
     }
-    if (g_vrWorldInternal) { g_state->realDispatch(self, x, y, z); return; }   // the world route's own: not the game's exposure pass
-    gpuFrameCommandIfLive(self);
-    State* s = g_state;
-    ++s->thunkHits[kHitDispatch];
-    if (g_vrWorldWatchWrites && !foreignContext(self)) vrWorldRouteNoteDispatch();   // a UAV write into H after the resolve is the latch's
-    if (foreignContext(self)) {
-        // Recorded, then passed straight through. Deferred contexts reach
-        // this thunk (in-place patching hooks the class), and until round
-        // sixteen of the black squares they were passed through UNRECORDED
-        // -- which is exactly where that hunt's invisible reconstruction
-        // middle could hide. Every read the census makes is off `self`, so
-        // the record is honest for any context; only the fixes and probes
-        // below stay owner-only.
-        if (drawCensusArmed()) drawCensusDispatch(self, x, y, z, true, nullptr, 0);
-        if (objectProbeLedgerActive()) objectProbeNoteDispatch(self, x, y, z, true);   // the skin ledger: one bool unarmed
-        s->realDispatch(self, x, y, z);
-        return;
-    }
-
-    // The census's view of compute, recorded before the forward the way the
-    // draw hooks record before theirs, so the q= ordinals across draws,
-    // copies and dispatches share one timeline. One bool call per dispatch
-    // when no census runs, which is almost always -- the same bargain every
-    // other census hook strikes. Recording, not classification: this line
-    // exists because the FSS body could legally be built by a compute writer
-    // and no capture before 2026-08-25 could have seen it.
-    if (drawCensusArmed()) drawCensusDispatch(self, x, y, z, false, nullptr, 0);
-    // The skin ledger (skin_ledger.h) reads the palette chain's inputs here, before the game's dispatch runs: an
-    // armed eye run only, one bool load otherwise, and what it copies is the game's own state, untouched.
-    if (objectProbeLedgerActive()) objectProbeNoteDispatch(self, x, y, z, false);
-    // F2 (the second skin, VR only): the palette chain's dispatch feeds the identity join before the game's dispatch runs. One atomic load
-    // when the feature is off; the shader test is a lookup kept by shader object.
-    if (engineVelocitySkinWanted() && skinChainBound()) engineVelocityNoteChainDispatch(self, x);
-
-    // The dispatch-skip probe, after the census record (a census taken
-    // while probing must record what the game SUBMITTED -- the draw skips'
-    // rule) and before anything else acts. A skipped dispatch still proves
-    // the game is rendering a scene, so the flag is set on the way out.
-    if (s->dispatchSkipCount) {
-        const uint64_t h = hashOf(bindingGet(BindSlot::Cs));
-        for (uint32_t i = 0; i < s->dispatchSkipCount; ++i) {
-            if (s->dispatchSkip[i] != h) continue;
-            const uint8_t seen = ++s->dispatchOccSeen[i];
-            if (s->dispatchSkipOcc[i] == 0 || s->dispatchSkipOcc[i] == seen) {
-                ++s->dispatchSkipped;
-                s->computeThisFrame = true;
-                if (!s->dispatchSkipNoted) {
-                    s->dispatchSkipNoted = true;
-                    Log::get().note(
-                        "dispatch skip: first hit -- ch=%016llX occurrence "
-                        "%u not forwarded; counting silently from here.",
-                        static_cast<unsigned long long>(h), seen);
-                }
-                return;
-            }
-            break;   // matched hash, untargeted occurrence: forward normally
-        }
-    }
-
-    // Classification runs INSIDE the guard.
-    //
-    // It was called here, bare, one line above the guarded region it feeds.
-    // isExposureDispatch reaches shapeLooksLikeExposure, which makes COM calls
-    // through the curUav shadow -- and that shadow is only as fresh as the last
-    // CSSetUnorderedAccessViews we saw. After a ClearState (now hooked below,
-    // but a command list can still do it) those pointers can name released
-    // views, and the probe would run on them with no SEH at all. The budget is
-    // the same one the copy uses: if we cannot classify, we cannot act, so
-    // there is nothing to keep alive separately.
-    //
-    // The engine path's decision is made in the same guarded region, from the same hash: the facts are the shader's content hash, whether it is
-    // the exposure shader, and the UAV slots as the game bound them. One lookup per dispatch, as before. Off (the flat profile, or the fix
-    // rejected itself) costs one branch and the chain is never consulted.
-    bool isTarget = false;
-    exposurechain::Decision dec;
-    guardedBudget(g_budget, [&] {
-        const uint64_t h = hashOf(bindingGet(BindSlot::Cs));
-        isTarget = isExposureDispatch(h);
-        if (!s->enabled || s->rejected) return;
-        exposurechain::Facts f;
-        f.hash = h;
-        f.isTarget = isTarget;
-        f.u0 = reinterpret_cast<uintptr_t>(s->uav[0]);
-        for (uint32_t i = 0; i < 8; ++i) {
-            if (s->uav[i]) f.uavMask |= 1u << i;
-        }
-        dec = s->chain.onDispatch(f, true, s->pinned || s->detectStreak >= kConfirmFrames);
-        if (dec.action == exposurechain::Action::Skip && !s->chainEngagedNoted) {
-            s->chainEngagedNoted = true;
-            Log::get().note("share exposure: the second eye's exposure chain is NOT sent to the GPU (predecessor %016llX, exposure shader "
-                            "%016llX); eye 0's result is copied into eye 1's u0-u4 where the second exposure dispatch would have run.",
-                            static_cast<unsigned long long>(s->chain.preHash()),
-                            static_cast<unsigned long long>(h));
-        }
-        if (dec.fallback && !s->chainFallbackNoted) {
-            s->chainFallbackNoted = true;
-            Log::get().note("share exposure: the second eye's chain ran as stock (first time: %s; exposure shader UAV mask 0x%X); every such "
-                            "dispatch is counted in the 30 s line.", exposurechain::whyText(dec.why), f.uavMask);
-        }
-    });
-
-    // Any compute work at all means the game is rendering a scene, which is the
-    // only condition under which the exposure pass could appear. Menus and
-    // loading screens do not count -- see the frame counter at the boundary.
-    s->computeThisFrame = true;
-
-    // A skipped dispatch still counts as seen below (the census recorded it above, as the game SUBMITTED it).
-    const bool skipped = dec.action == exposurechain::Action::Skip;
-    if (!skipped) s->realDispatch(self, x, y, z);
-    if (!isTarget) return;
-
-    guardedBudget(g_budget, [&] {
-        ++s->seenThisFrame;
-        if (s->seenThisFrame == 1) {
-            for (uint32_t i = 0; i < 4; ++i) {
-                s->firstEye[i] = static_cast<ID3D11UnorderedAccessView*>(
-                    bindingGet(uavSlot(i)));
-            }
-            s->firstEye[4] = static_cast<ID3D11UnorderedAccessView*>(s->uav[4]);
-        } else if (s->seenThisFrame == 2) {
-            // Running exactly twice a frame is the other half of the signature:
-            // once per eye. A shader that merely has the right resource shape
-            // but runs once, or five times, is something else. Detection waits
-            // for a few consecutive frames of that before touching anything;
-            // a pinned hash is trusted immediately.
-            if (!s->pinned && s->detectStreak < kConfirmFrames) return;
-
-            ID3D11UnorderedAccessView* second[5];
-            for (uint32_t i = 0; i < 4; ++i) {
-                second[i] = static_cast<ID3D11UnorderedAccessView*>(bindingGet(uavSlot(i)));
-            }
-            second[4] = static_cast<ID3D11UnorderedAccessView*>(s->uav[4]);
-            if (!s->announced) {
-                s->announced = true;
-                // The key is advanced.exposure_shader. It said fix.b1_exposure_cs,
-                // which is this repo's predecessor's name for it and is read by
-                // nothing here -- so anyone following the instruction was
-                // silently ignored, on the support path where it matters most.
-                Log::get().note("exposure fix: confirmed compute shader %016llX runs "
-                                "once per eye. Pin it with exposure_shader under "
-                                "[advanced] in %s if you want to skip detection.",
-                                static_cast<unsigned long long>(hashOf(bindingGet(BindSlot::Cs))),
-                                Config::get().iniName());
-            }
-            const uint32_t covered = shareExposure(self, s->firstEye, second);
-            s->chain.onShareCopied(covered, skipped);
-            if (s->dampK > 0.0f) exposureDamp(self, s->firstEye[1]);
-        }
-    });
+    if (gpuPassProfileCapturing()) gpuPassProfileNoteDispatch(self, x, y, z);
+    ++g_state->thunkHits[kHitDispatch];
+    if (self == g_state->ownerCtx && flatTemporalCapturing()) flatTemporalDispatch(self, x, y, z);
+    // F2 in flat (fix.character_motion): the palette chain's dispatch feeds the join here too, before the game's dispatch runs.
+    if (self == g_state->ownerCtx && !g_flatComputeInternal && engineVelocitySkinWanted() && skinChainBound())
+        engineVelocityNoteChainDispatch(self, x);
+    FlatRuntimeDispatchScope flatDispatch(self);
+    g_state->realDispatch(self, x, y, z);
 }
 
 }  // namespace
@@ -1148,7 +991,7 @@ void installExposureFix(ID3D11Device* device, HookMode mode) {
     // Always on in VR, no setting and no live toggle (the Scroll Lock key went 2026-10-13, the setting 2026-10-14). The flat profile keeps what it
     // always had: the old setting was not on its key allow-list, so Config::getBool answered false for it there, and the flat dispatch hook
     // returns before any of this runs.
-    g_state->enabled = !runtimeFlatProfile();
+    g_state->enabled = false;
 
     State& s = *g_state;
     s.ownerCtx = ctx;

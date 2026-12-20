@@ -1506,8 +1506,6 @@ HRESULT STDMETHODCALLTYPE factoryCreateDevice(void* self, REFGUID guid, void** d
             });
         } else if (isMouseGuid(guid)) {
             gameMouseRemember(*device);
-            // The mouse is only watched: its cooperative level is logged (desktop_window_cursor.cpp), and nothing about it is changed. VR scope.
-            if (runtimeScopeIncludesVr()) guardedBudget(g_budgetDi, [&] { captureMouse(*device); });
         } else {
             // A keyboard the game enumerated under an instance GUID: the game's own record says
             // so, and no driver is asked.
@@ -1872,7 +1870,7 @@ void inputGateInstall() {
         g_gateEnabled = true;
         installKeyboardDoors();
     }
-    if (g_gateEnabled && !g_padTried && runtimeFlatProfile()) {
+    if (g_gateEnabled && !g_padTried && runtimeFeaturesAllowed()) {
         g_padTried = true;
         guarded("inputGate/installPad", [&] { installPadDoor(); });
     }
@@ -2158,7 +2156,7 @@ void inputGateMouseRecentreTick() {
     static uint64_t s_recentres = 0, s_windowStart = 0;
     static uint64_t s_windowCount = 0;
     static int s_loggedState = -1;
-    const bool on = runtimeFlatProfile() && Config::get().getBool("fix.mouse_recentre", false);
+    const bool on = runtimeFeaturesAllowed() && Config::get().getBool("fix.mouse_recentre", false);
     if (s_loggedState != int(on)) {
         s_loggedState = int(on);
         Log::get().note("mouse: fix.mouse_recentre %s: %s", on ? "on" : "off",

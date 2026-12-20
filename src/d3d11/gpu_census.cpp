@@ -71,9 +71,7 @@ constexpr const char* kAlteredNames[3] = {
 constexpr const char* kAlteredFixSumName = "other fix-wrapped draws";
 // The fix names, in AlteredFix's order: fixed strings, never built from a draw.
 constexpr const char* kAlteredFixNames[kAlteredFixCount] = {
-    "panel distance", "RemLok overlay", "loading hologram", "target indicator", "night vision", "intro panel",
-    "sun glare clamp", "sun glare steady", "particles", "FSS panel",
-    "loading scrim", "menu backdrop", "unnamed fix"
+    "sun glare clamp", "sun glare steady", "particles", "unnamed fix"
 };
 // The canopy's section (AlteredLegacyGlass) follows the three classes that make the "together" figure and is NOT one of them: it is inside "UI draws" in VR (the same draw timed on its own
 // turn), so it is reported after "together" and never summed into it.

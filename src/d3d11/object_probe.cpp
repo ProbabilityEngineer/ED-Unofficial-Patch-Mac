@@ -37,7 +37,6 @@
 #include "exposure_fix.h"   // lookupShaderHash: the compute dispatch's shader, for the skin ledger
 #include "gpu_census.h"     // gpuCensusNoteEyeRun: the census window an eye run falls in says so
 #include "skin_ledger.h"
-#include "native_on_foot.h"
 #include "temporal_pass.h"
 
 namespace edvr {
@@ -347,7 +346,7 @@ void noteGeometryRelease(EyeDrawSnapshot::GeoRelease r) {
 }
 
 void ledgerRelease() {
-    if(!detail::g_objectProbeLedgerOn){g_lateMenuSnapshot.release();nativeOnFootMenuInputDiscard();flatStationaryCameraEyeEnd();} // retain only across an active run's pool relearn
+    if(!detail::g_objectProbeLedgerOn){g_lateMenuSnapshot.release();flatStationaryCameraEyeEnd();} // retain only across an active run's pool relearn
     g_drawSnapshot.reset();
     g_tonemapSnapshot.reset();
     g_panelSnapshot.reset();
@@ -828,7 +827,7 @@ void ledgerNoteDraw(ID3D11DeviceContext* ctx, char kind, uint32_t count, uint32_
         g_drawSnapshot.capture(ctx, frame, static_cast<uint32_t>(g_ledgerDraws[frame - g_ledgerFrame0].size()),
                                d.vs, bindingShaderHash(BindSlot::Ps), kind, count, instances, startInstance,start,base);
     }
-    const uint32_t nativeFrame=nativeOnFootRenderFrame();
+    const uint32_t nativeFrame=0;   // the VR on-foot render frame: none in flat
     const uint64_t eyeMeshPs=bindingShaderHash(BindSlot::Ps);
     uint32_t eyeMeshStencilRef=0;
     if(EyeDrawSnapshot::sourceMesh(d.vs)) {
@@ -860,18 +859,8 @@ void ledgerNoteDraw(ID3D11DeviceContext* ctx, char kind, uint32_t count, uint32_
             if(temporalStamp.epochValid)eyeJoin.validFlags|=1u<<1;
             if(temporalStamp.scheduledIndexValid)eyeJoin.validFlags|=1u<<2;
         }
-        NativeOnFootPoseStamp poseStamp{};
-        const bool poseFound=nativeOnFootPoseStamp(nativeFrame,&poseStamp);
-        if(poseFound) {
-            eyeJoin.fpFrame=poseStamp.fpFrame;eyeJoin.fpSequence=poseStamp.fpSequence;eyeJoin.gGameFrame=poseStamp.gGameFrame;
-            eyeJoin.itemSerial=poseStamp.itemSerial;eyeJoin.rig=poseStamp.rig;eyeJoin.rigGeneration=poseStamp.rigGeneration;eyeJoin.poseQpc=poseStamp.qpc;
-            std::memcpy(eyeJoin.armJoints,poseStamp.armJoints,sizeof(eyeJoin.armJoints));
-            eyeJoin.validFlags|=1u<<3;
-            if(poseStamp.valid)eyeJoin.validFlags|=1u<<4;
-        }
         LARGE_INTEGER drawQpc{};
         if(QueryPerformanceCounter(&drawQpc)){eyeJoin.drawQpc=static_cast<uint64_t>(drawQpc.QuadPart);eyeJoin.validFlags|=1u<<5;}
-        if(nativeFrame)eyeJoin.validFlags|=1u<<7;
     }
     // FinalCrisp assigns its capture sequence at submit; no draw-time sequence exists.
     g_eyeMeshSnapshot.captureEyeMesh(ctx,frame,nativeFrame,candidateEye,eyeJoin,
@@ -879,15 +868,8 @@ void ledgerNoteDraw(ID3D11DeviceContext* ctx, char kind, uint32_t count, uint32_
                                    d.vs,eyeMeshPs,eyeMeshStencilRef,otherPaletteCandidate.Get(),kind,count,instances,startInstance,start,base);
     g_f77CandidateSnapshot.captureF77Candidate(ctx,frame,nativeFrame,candidateEye,
         static_cast<uint32_t>(g_ledgerDraws[frame-g_ledgerFrame0].size()),d.vs,d.ps,kind,count,instances,startInstance,start,base);
-    const size_t menuRowsBefore=g_lateMenuSnapshot.rows.size();
     g_lateMenuSnapshot.capture(ctx,frame,nativeFrame,menuEye,eyeJoin,
         static_cast<uint32_t>(g_ledgerDraws[frame-g_ledgerFrame0].size()),d.vs,d.ps,kind,count,instances,startInstance,start,base,menuEyeSource);
-    if(g_lateMenuSnapshot.rows.size()>menuRowsBefore) {
-        NativeOnFootCameraEvidence avatar;
-        nativeOnFootCameraEvidence(nativeFrame,&avatar); // existing exact-frame F81 record or explicitly cached IkG; no game getter
-        g_lateMenuSnapshot.rows.back().avatar.copy(avatar);
-        g_lateMenuSnapshot.rows.back().inputBridge=nativeOnFootMenuInputDrawBridge(frame,nativeFrame,eyeJoin.drawQpc);
-    }
     if ((kind == 'X' || kind == 'N') && instances && g_pool) {
         guardedBudget(g_budget, [&] {
             // Every big instanced draw first, whatever t33 holds: the pool's own
@@ -1379,8 +1361,7 @@ void writeLedger(ID3D11DeviceContext* ctx) {
     wchar_t menuMetadata[MAX_PATH];
     _snwprintf_s(path,MAX_PATH,_TRUNCATE,L"%s\\menu_%s.eyemesh.bin",dir.c_str(),g_ledgerStamp);
     _snwprintf_s(menuMetadata,MAX_PATH,_TRUNCATE,L"%s\\menu_%s.json",dir.c_str(),g_ledgerStamp);
-    const std::string menuInput=nativeOnFootMenuInputEnd();
-    const bool menuOk=g_lateMenuSnapshot.write(ctx,path,menuMetadata,menuInput);
+    const bool menuOk=g_lateMenuSnapshot.write(ctx,path,menuMetadata,std::string());
     wchar_t cameraPath[MAX_PATH];_snwprintf_s(cameraPath,MAX_PATH,_TRUNCATE,L"%s\\camera_%s.json",dir.c_str(),g_ledgerStamp);
     const bool cameraOk=flatStationaryCameraEyeWrite(cameraPath);
     Log::get().note("eye-run camera companion %ls: %s; absent/refused callbacks are reported in the companion, not an inferred preview camera",cameraPath,cameraOk?"written":"WRITE FAILED");
@@ -1470,7 +1451,7 @@ void objectProbeConfigure(Config& cfg) {
     g_eyeDepthCapture.configure(false);
     cullGateProbe.configure(false);
     detail::g_objectProbeOn = g_verbose ||
-        temporalModeEnabledFor(cfg.getString("fix.temporal_aa", "off"), runtimeFlatProfile());
+        temporalModeEnabledFor(cfg.getString("fix.temporal_aa", "off"), true);
 }
 
 void objectProbeNoteSourceDraw(ID3D11DeviceContext* ctx,char kind,uint32_t count,uint32_t instances,
@@ -1523,7 +1504,7 @@ void objectProbeNoteGuiSourceDraw(ID3D11DeviceContext* ctx,char kind,uint32_t co
                                  uint32_t startInstance,uint32_t start,int32_t base) {
     if(!detail::g_objectProbeLedgerOn || !ctx || g_frame+1<g_ledgerFrame0 || g_frame+1>g_ledgerLastFrame)return;
     const uint64_t vs=bindingShaderHash(BindSlot::Vs);if(!GuiDrawSnapshot::gui(vs))return;
-    g_guiSnapshot.capture(ctx,g_frame+1,nativeOnFootRenderFrame(),vs,bindingShaderHash(BindSlot::Ps),kind,count,instances,start,base,startInstance);
+    g_guiSnapshot.capture(ctx,g_frame+1,0,vs,bindingShaderHash(BindSlot::Ps),kind,count,instances,start,base,startInstance);
 }
 
 namespace {
@@ -1582,7 +1563,7 @@ void objectProbeOnEyeDraw(ID3D11DeviceContext* ctx, char kind, uint32_t count, u
             ID3D11DepthStencilView* routeDsv=nullptr;ctx->OMGetRenderTargets(0,nullptr,&routeDsv);
             int routeEye=-1;if(routeDsv)depthProbeSceneEyeOf(routeDsv,&routeEye,nullptr);if(routeDsv)routeDsv->Release();
             g_guiSnapshot.captureEyeCandidate(ctx,routeEye,kind,count,instances,start,base,startInstance,
-                vsHash,psHash,stamp.sceneFrame,nativeOnFootRenderFrame(),stamp.epoch,routeFrame-g_ledgerFrame0,
+                vsHash,psHash,stamp.sceneFrame,0,stamp.epoch,routeFrame-g_ledgerFrame0,
                 stamp.scheduledIndexValid?int(stamp.scheduledIndex):-1,
                 stamp.scheduledIndexValid?stamp.scheduledRenderFrame:0,uint64_t(drawQpc.QuadPart));
         } else g_guiSnapshot.noteRouteRefusal();
@@ -1728,7 +1709,7 @@ void objectProbeFrameBoundary(ID3D11DeviceContext* ctx) {
             releasePool();
             detail::g_objectProbeLedgerOn = false;
             g_lateMenuSnapshot.release();
-            nativeOnFootMenuInputDiscard();flatStationaryCameraEyeEnd();
+            flatStationaryCameraEyeEnd();
             g_wasOn = false;
             g_noted = false;
         }
@@ -1736,8 +1717,7 @@ void objectProbeFrameBoundary(ID3D11DeviceContext* ctx) {
     }
     g_wasOn = true;
     ++g_frame;
-    nativeOnFootMenuInputBoundary(g_frame+1);
-    flatStationaryCameraEyeBoundary(g_frame+1,nativeOnFootRenderFrame());
+    flatStationaryCameraEyeBoundary(g_frame+1,0);
     // The cull gate probe stamps the jobs it observes with the ledger frame
     // the draws submitted from now on belong to (ledgerNoteDraw's g_frame+1),
     // and lets go of the relays one frame after its window.
@@ -1797,7 +1777,6 @@ void objectProbeArmLedger(const wchar_t* stamp) {
     g_f77CandidateSnapshot.armF77Candidates(g_ledgerFrame0);
     g_lateMenuSnapshot.arm(g_ledgerFrame0);
     g_eyeMeshSnapshot.armBodyCandidates(g_lateMenuSnapshot.window.frame);
-    nativeOnFootMenuInputArm(g_ledgerStamp,g_ledgerFrame0,g_ledgerLastFrame);
     flatStationaryCameraEyeArm(g_lateMenuSnapshot.window.frame,g_ledgerStamp);
     detail::g_objectProbeLedgerOn = true;
     // The F2 instrument rides this key and no other: no config, nothing on screen, nothing unarmed. The line below
@@ -1856,7 +1835,7 @@ void objectProbeShutdown() {
     detail::g_objectProbeLedgerOn = false;
     detail::g_objectProbeOn = false;
     g_lateMenuSnapshot.release();
-    nativeOnFootMenuInputDiscard();flatStationaryCameraEyeEnd();
+    flatStationaryCameraEyeEnd();
     g_wasOn = false;
 }
 

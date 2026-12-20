@@ -228,20 +228,17 @@ void sayArmed() {
         "answered 'file not found' -- the answer a renamed file gives it, so the game's own "
         "missing-movie path runs -- and nothing on disk is touched. Decided at launch. "
         "Only the executable and system reader import tables are patched. "
-        "%s (docs\\intro-video.md).",
-        runtimeFlatProfile() ? " (flat)" : "",
+        "The verdict prints once the game has gone four seconds without asking for another ident (docs\\intro-video.md).",
+        " (flat)",
         state(g_createW), state(g_createA), state(g_attrW), state(g_attrA), state(g_attrExW),
-        state(g_attrExA), state(g_readerCreateW), mod,
-        runtimeFlatProfile()
-            ? "The verdict prints once the game has gone four seconds without asking for another ident"
-            : "The verdict prints when the first rendered scene arrives");
+        state(g_attrExA), state(g_readerCreateW), mod);
 }
 
 }  // namespace
 
 void introSkipConfigure(Config& cfg) {
     const IntroVideoMode mode =
-        introVideoParseFor(cfg.getString("visual.intro_video", "stock"), runtimeFlatProfile());
+        introVideoParseFor(cfg.getString("visual.intro_video", "stock"), true);
     const bool was = g_armed.load(std::memory_order_relaxed);
     if (mode.skip != was) {
         if (mode.skip) {
@@ -312,40 +309,10 @@ static void sayFlatVerdict() {
         since, other);
 }
 
-void introSkipTick(bool sceneFrame) {
-    if (!sceneFrame) return;
-    // The flat profile closes its verdict from introSkipTickFlat; eye draws are not its signal.
-    if (runtimeFlatProfile()) return;
-    if (g_verdictSaid || !g_armed.load(std::memory_order_relaxed)) return;
-    g_verdictSaid = true;
-    const uint32_t refused = g_refused.load(std::memory_order_relaxed);
-    const uint32_t drew = g_movieDrew.load(std::memory_order_relaxed);
-    const uint32_t other = g_otherMovieOpens.load(std::memory_order_relaxed);
-    const double since = static_cast<double>(nowMs() - g_armedAtMs) / 1000.0;
-    if (refused && !drew) {
-        Log::get().note(
-            "intro skip: WORKED -- %u refusal(s), the movie never drew, and the first rendered "
-            "scene arrived %.1f s after the skip armed (the movie alone runs about twenty "
-            "seconds).",
-            refused, since);
-        return;
-    }
-    if (!refused && !drew) {
-        Log::get().note(
-            "intro skip: no ident was asked for through the executable or DirectShow reader and no "
-            "movie drew (%u other Movies\\ open(s) seen; the scene arrived at %.1f s). Either "
-            "the game skipped it by itself this launch, or it opened and played it by a route "
-            "neither this hook nor the fill detection covers. Please report this log.",
-            other, since);
-        return;
-    }
-    Log::get().note("intro skip: did not take -- %u refusal(s), the movie drew %u frame(s), "
-                    "the scene arrived at %.1f s.",
-                    refused, drew, since);
-}
+void introSkipTick(bool) {}
 
 void introSkipTickFlat() {
-    if (!runtimeFlatProfile()) return;
+    if (!runtimeFeaturesAllowed()) return;
     if (g_verdictSaid || !g_armed.load(std::memory_order_relaxed)) return;
     const uint64_t now = nowMs();
     const uint32_t refused = g_refused.load(std::memory_order_relaxed);

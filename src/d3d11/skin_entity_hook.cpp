@@ -12,7 +12,7 @@
 
 #include "../common/code_hook.h"
 #include "../common/game_build.h"
-#include "avatar_hooks_core.h"
+#include "callback_relay.h"
 #include "skin_entity_walk.h"
 
 namespace edvr {
@@ -202,9 +202,9 @@ uint8_t* allocateRelay(uintptr_t target) noexcept {
 bool prepareRelay(void* trampoline, void* context) noexcept {
     auto& s = *static_cast<State*>(context);
     const uintptr_t address = reinterpret_cast<uintptr_t>(trampoline);
-    std::memcpy(s.relay + avh::kCallbackRelayTrampolineAt, &address, 8);
+    std::memcpy(s.relay + relay::kCallbackRelayTrampolineAt, &address, 8);
     DWORD oldProtect = 0;
-    if (!VirtualProtect(s.relay, 4096, PAGE_EXECUTE_READ, &oldProtect) || !FlushInstructionCache(GetCurrentProcess(), s.relay, avh::kCallbackRelayBytes)) return false;
+    if (!VirtualProtect(s.relay, 4096, PAGE_EXECUTE_READ, &oldProtect) || !FlushInstructionCache(GetCurrentProcess(), s.relay, relay::kCallbackRelayBytes)) return false;
     s.forward.store(address, std::memory_order_release);
     return true;
 }
@@ -259,7 +259,7 @@ SkinHookState skinEntityHookArm(char* whyOut, size_t cap) {
     s->target = target;
     s->relay = allocateRelay(target);
     if (!s->relay) return stood("no executable memory could be placed within two gigabytes of the target");
-    avh::buildCallbackRelay(s->relay, &s->gate, reinterpret_cast<const void*>(&skinJobsHooked));
+    relay::buildCallbackRelay(s->relay, &s->gate, reinterpret_cast<const void*>(&skinJobsHooked));
     // the gate opens only after the patch is live and the forward pointer is published
     if (!s->hook.install(reinterpret_cast<void*>(target), s->relay, nullptr, "skin-jobs", &prepareRelay, s)) {
         codeHookFreeNearPage(s->relay);

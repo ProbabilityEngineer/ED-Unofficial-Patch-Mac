@@ -11,9 +11,8 @@
 namespace edvr {
 
 enum class GateHolder : uint8_t {
-    Distance, CensusSkip, QuadSkip, CensusAuto, FssRes, FssPanel, Remlok, Holo, TargetSharp, UiDepth, SunGlare, DrawCensus, BlendProbe, ObjectProbe,
-    PanelCurve, Particle, Backdrop, Scrim, QuadProbe, LoaderPanel, IntroPanel, WakePulse, NightVision, SpaceDustHidden, WitchspaceStarsHidden,
-    DepthProbe, Footprint, IntroCurve, SrvTurretHud,
+    CensusSkip, QuadSkip, CensusAuto, UiDepth, SunGlare, DrawCensus, BlendProbe, ObjectProbe,
+    Particle, QuadProbe, SpaceDustHidden, WitchspaceStarsHidden, DepthProbe,
     Count
 };
 constexpr size_t kGateHolders = static_cast<size_t>(GateHolder::Count);
@@ -21,9 +20,9 @@ static_assert(kGateHolders <= 32, "the holder set is one 32-bit mask");
 
 inline const char* gateHolderName(size_t h) {
     static const char* const names[kGateHolders] = {
-        "distance", "census_skip", "quad_skip", "census_auto", "fss_res", "fss_panel", "remlok", "holo", "target_sharp", "ui_depth", "sun_glare",
-        "draw_census", "blend_probe", "object_probe", "panel_curve", "particle", "backdrop", "scrim", "quad_probe", "loader_panel", "intro_panel",
-        "wake_pulse", "night_vision", "space_dust_hidden", "witchspace_stars_hidden", "depth_probe", "footprint", "intro_curve", "srv_turret_hud"};
+        "census_skip", "quad_skip", "census_auto", "ui_depth", "sun_glare",
+        "draw_census", "blend_probe", "object_probe", "particle", "quad_probe",
+        "space_dust_hidden", "witchspace_stars_hidden", "depth_probe"};
     return h < kGateHolders ? names[h] : "unknown";
 }
 constexpr uint32_t gateHolderBit(GateHolder h) { return 1u << static_cast<unsigned>(h); }

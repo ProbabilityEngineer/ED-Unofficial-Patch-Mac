@@ -11,10 +11,9 @@
 
 namespace edvr {
 
-// The profile a process runs. Flat and Vr are the two profiles. Passthrough forwards only: the installation or the mode does not
-// include this profile, and the next switch may leave it. Invalid forwards and stays off. LegacyVr is the value before the launch
-// decision runs, and it reads as Vr.
-enum class RuntimeProfile { LegacyVr, Vr, Flat, Invalid, Passthrough };
+// The profile a process runs. Flat is the only active profile in ED-UP for Mac. Passthrough forwards only: the installation
+// or the mode does not include Flat, and a mid-session switch may leave or return to it. Invalid forwards and stays off.
+enum class RuntimeProfile { Flat, Invalid, Passthrough };
 
 // What the user installed. Absent descriptor means Both (design Q3).
 enum class InstallScope { Both, Vr, Flat, Invalid };

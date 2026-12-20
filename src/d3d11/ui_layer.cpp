@@ -13,11 +13,9 @@
 // owner, which may open a frame -- is only read, under native_temporal's own
 // lock, through nativeTemporalDrawJitter.
 #include "ui_layer.h"
-#include "galaxy_map_ui.h"   // the Galaxy Map's panel mask and probe: mapui::pointerOpen, the panel shaders' hashes, the blend states
 
 #include "ui_layer_math.h"
 #include "ui_layer_idle.h"
-#include "map_run_core.h"   // the Galaxy Map's run of sprites: when the real context's render targets change
 #include "flat_ui_layer.h"  // the back-off trail's hooks (log only; the flat profile calls them)
 #include "flat_star_glow_math.h"  // visual.star_glow: the blend equation of the star pass
 #include "ui_scene_composites.h"  // the census of the interface composites left in the scene, and its line
@@ -36,7 +34,6 @@
 #include "ui_layer_fxaa.h"  // ...and FXAA, one pass, for light (ui_layer_hud_aa.h parses the choice)
 #include "ui_layer_hud_aa.h"  // hudAaParse: off | light (FXAA) | sharp (SMAA), the one reading the menu and the layer share
 #include "shield_ripple_shaders.h"  // the shield ripple's door pass
-#include "scope_zoom.h"  // the scope lens: right after the ripple at the door
 #include "sharp_weapons.h"  // the weapons layer's source pass, blend states and step bindings
 #include "temporal_shader_bytecode.h"
 #include "draw_state_describe.h"  // viewName, describeBlend/describeDs, shapeOf, dsStateOf
@@ -60,10 +57,7 @@
 #include "supercruise_bars.h"  // the supercruise bars' private geometry-shader pass: its readiness and its 30 s line
 #include "ui_surfaces.h"   // the instruments: the target, the frame count, the atlas line
 #include "vscreen.h"       // the raw OM/RS entry points, vScreenIsEyeSized, vScreenPanelSize
-#include "vr_world_mips.h"  // the VR world route: the mipped screen and its sampler (the re-issue's inputs)
-#include "vr_world_route.h" // ...and what the route publishes: may the layer take, which eye was taken
-#include "native_on_foot.h" // the F0 gate counters (log only)
-#include "submitted_eye.h"  // F198: the submitted textures' tracker, the marker fix's eye source 'S'
+#include "internal_call_scope.h"
 
 #include "../common/config.h"
 #include "../common/guard.h"
@@ -96,11 +90,9 @@ bool g_uiLayerWatching = false;
 bool g_uiSeedDiagnostics = false;
 bool g_uiLayerRedirecting = false;
 bool g_uiLayerIssueBlocked = false;
-bool g_uiLayerMapRunHeld = false;   // the VR Galaxy Map's run of sprites is held (ui_layer.h)
 bool g_uiLayerCrispOn = false;      // the HDR HUD take/re-issue armed this frame (with the layer)
 bool g_uiLayerCrispPending = false; // a tonemap draw was admitted; its re-issue follows its draw
 bool g_uiLayerHudGlowPending = false; // an eye's HDR HUD layer holds this frame's light that no first-level draw has taken (headset bloom)
-bool g_uiLayerWorldReissue = false; // the VR world route: the screen composite just decided is re-issued after the game's draw
 bool g_uiLayerMapsOn = false;       // the on-foot maps gate: the layer and screen motion live -- naming decides the gate
 uint64_t g_uiLayerGateFrame = 0;    // frame boundaries the layer has seen: what a naming is attributed to (ui_layer.h)
 uint32_t g_uiLayerTargetGen = 0;        // uiLayerTargetKind's cache: the Rtv0 binding generation it answered for (ui_layer.h reads it inline)
@@ -160,8 +152,7 @@ float layerTarget() {
 }
 
 void refreshLive() {
-    // ui_layer_math.h's uiLayerLiveFor: the one statement of "the layer is live", which the VR world route reads
-    // through uiLayerLiveForWorldRoute (tools/ui_quality_test pins it equal to the expression it replaced).
+    // ui_layer_math.h's uiLayerLiveFor: the one statement of "the layer is live" (tools/ui_quality_test pins it).
     const bool quality = uiLayerLiveFor(g_target, g_temporal, g_jitterAsShipped, g_stoodDown);
     g_weaponsLive = uiLayerWeaponsLiveFor(g_temporal, g_jitterAsShipped, g_stoodDown || g_weaponsStoodDown);
     g_rippleLive = uiLayerRippleLiveFor(g_temporal, g_jitterAsShipped, g_stoodDown || g_rippleStoodDown);
@@ -209,7 +200,7 @@ void flatBackOff(const char* what, const char* why) {
     Log::get().note("ui quality: flat layer: %s backs off for %llu s (back-off %u this session) -- %s. The cockpit HUD is "
                     "drawn as it always was until it re-arms.",
                     what, static_cast<unsigned long long>(ms / 1000), g_flatBackOffs, why ? why : "a refusal");
-    if (runtimeFlatProfile() && std::strcmp(what, "the HDR HUD path") == 0) flatUiTrailReport();
+    if (std::strcmp(what, "the HDR HUD path") == 0) flatUiTrailReport();
 }
 
 // VR's HDR HUD path, the sharp weapons layer, the VR layer itself, and the shield ripple back off on timers of their own,
@@ -227,20 +218,7 @@ void crispStandDown(const char* why) {
     if (g_crispStoodDown) return;
     g_crispStoodDown = true;
     refreshLive();
-    if (runtimeFlatProfile()) {
-        flatBackOff("the HDR HUD path", why);
-        return;
-    }
-    const uint64_t now = backOffNowMs();
-    const uint64_t ms = backOffAdvance(now);
-    g_crispBackOffUntilMs = now + ms;
-    g_crispBackOffNo = g_flatBackOffs;
-    Log::get().note(
-        "ui quality: the HDR HUD path stands down for %llu s (back-off %u this session) -- %s. The "
-        "cockpit's holo panels, flight HUD, target sprite and holograms are drawn as they always "
-        "were (the rest of the layer is unaffected). It re-arms by itself after the back-off, and a failure in a row backs off longer "
-        "(2 s, 4, 8, 16, then 30 s); turning fix.ui_quality off and on re-arms it at once.",
-        static_cast<unsigned long long>(ms / 1000), g_flatBackOffs, why ? why : "a refusal");
+    flatBackOff("the HDR HUD path", why);
 }
 
 // The weapons layer's own failure: the layer, its source pass or its re-issue could not be trusted. The weapons fire, and the scope's gunsight mark that rides the layer,
@@ -340,20 +318,7 @@ void standDown(const char* why) {
             why ? why : "a refusal");
         return;
     }
-    if (runtimeFlatProfile()) {
-        flatBackOff("the layer", why);
-        return;
-    }
-    const uint64_t now = backOffNowMs();
-    const uint64_t ms = backOffAdvance(now);
-    g_layerBackOffUntilMs = now + ms;
-    g_layerBackOffNo = g_flatBackOffs;
-    Log::get().note(
-        "ui quality: the layer stands down for %llu s (back-off %u this session) -- %s. The UI goes into "
-        "the game's frame as before (and gets the UI depth and reactive mask again); the "
-        "panels stay as they are. It re-arms by itself after the back-off, and a failure in a row backs off longer "
-        "(2 s, 4, 8, 16, then 30 s); turning fix.ui_quality off and on re-arms it at once.",
-        static_cast<unsigned long long>(ms / 1000), g_flatBackOffs, why ? why : "a refusal");
+    flatBackOff("the layer", why);
 }
 
 // ------------------------------------------------- the flat profile's mono adapter (flat_ui_layer.cpp)
@@ -374,7 +339,6 @@ int g_lastDecision = 0;  // the last uiLayerDecide's UiLayerDecision, for the fl
 uint32_t g_decisionCount = 0;  // decisions come to (uiLayerDecisionCount: the blend probe's before/after compare)
 
 bool layerDrawJitter(uint32_t eye, uint64_t* seq, float* jx, float* jy, uint32_t* w, uint32_t* h) {
-    if (!runtimeFlatProfile()) return nativeTemporalDrawJitter(eye, seq, jx, jy, w, h);
     if (!g_flatDraw.valid || eye != 0) return false;
     if (seq) *seq = g_flatDraw.seq;
     if (jx) *jx = g_flatDraw.jx;
@@ -385,7 +349,6 @@ bool layerDrawJitter(uint32_t eye, uint64_t* seq, float* jx, float* jy, uint32_t
 }
 
 bool layerEyeSized(uint32_t w, uint32_t h) {
-    if (!runtimeFlatProfile()) return vScreenIsEyeSized(w, h);
     return g_flatDraw.renderW && w == g_flatDraw.renderW && h == g_flatDraw.renderH;
 }
 
@@ -437,7 +400,6 @@ struct Eye {
     const void* target = nullptr;  // the game's target those draws left (identity)
     // The frame whose 2D screen draw the VR world route re-issued into this layer (End of the re-issue): the eye
     // is the layer's alone that frame, and a draw the game left in its own eye image after it is lost (counted).
-    uint64_t worldSeq = 0;
     // The frame whose 2D screen composite the on-foot maps gate gave the layer: TAKEN into this layer, not re-issued (ui_maps_math.h).
     // With nothing else drawn into an eye-sized target that frame, the layer holds the eye's whole picture and the door runs
     // layer-only for it (uiLayerDoorLayerOnly).
@@ -456,22 +418,6 @@ struct Eye {
     uint32_t mW = 0, mH = 0;
     uint64_t mSeq = 0;
     UiLayerIdle mIdle;
-
-    // The Galaxy Map's panel mask (galaxy_map_ui.h): the panels' alpha alone, A8_UNORM at the 8-bit layer's size (e.w, e.h), made at the first panel draw of a Galaxy Map,
-    // cleared at the first panel draw (or the arrow's probe) of each eye-frame and released at the frame boundary once the map is shut.
-    Ptr<ID3D11Texture2D> maskTex;
-    Ptr<ID3D11RenderTargetView> maskRtv;
-    Ptr<ID3D11ShaderResourceView> maskSrv;
-    uint32_t maskW = 0, maskH = 0;
-    uint64_t maskSeq = 0;
-
-    // The Galaxy Map's sprite depth (galaxy_map_ui.h, THE SPRITES' DEPTH): D16_UNORM at the HDR layer's size, reversed (cleared to 0, nearer larger), cleared at the first map sprite
-    // of each eye-frame and released at the frame boundary once the map is shut. mapDepthFail*: the size a creation failed at, not tried again until the size changes.
-    Ptr<ID3D11Texture2D> mapDepthTex;
-    Ptr<ID3D11DepthStencilView> mapDepthDsv;
-    uint32_t mapDepthW = 0, mapDepthH = 0;
-    uint64_t mapDepthSeq = 0;
-    uint32_t mapDepthFailW = 0, mapDepthFailH = 0;
 
     // The 8-bit layer's depth-stencil target, for UI that TESTS depth or
     // stencil.
@@ -496,10 +442,6 @@ struct Eye {
     DsDirect dsDirect[2];
     uint32_t dsDirectNext = 0;
     const void* dsDirectRefused = nullptr;
-    // The System Map's cut-out behind the bodies (mapBodiesPunch): the frame it was last made for and its view of the game's depth.
-    uint64_t mapPunchSeq = 0;
-    const void* mapPunchTex = nullptr;
-    Ptr<ID3D11ShaderResourceView> mapPunchSrv;
 
     // the crisp-HUD half's of fix.ui_quality HDR HUD layer: R16G16B16A16_FLOAT at the 8-bit layer's
     // size (the door's output x the same target), holding the cockpit HUD
@@ -622,23 +564,6 @@ struct Eye {
 };
 Eye g_eye[2];
 
-// The scope's gunsight mark rides the weapons layer (A3) but fails alone, and only for the press of the sights it failed in: marks the layer took and no re-issue published for
-// kCrispHdrMissFrames frames in a row, or a layer, 8-bit layer or blend state the mark's take could not make, take the mark back to the scene, magnified with the world as before the
-// arc, until the next press (scopeZoomPressId). The weapons fire, the HUD and the rest of the layer are unaffected, and so is the weapons half's own stand-down above: a creation
-// failure found by the mark never stands the weapons fire down, which tries for itself when it next draws.
-MarkStandDown g_markDown;
-bool markStoodDown() { return g_markDown.active(scopeZoomPressId()); }
-void markStandDown(int eye, uint32_t streak, const char* why) {
-    const uint32_t press = scopeZoomPressId();
-    if (g_markDown.active(press)) return;
-    g_markDown.stand(press);
-    g_eye[0].wMarkMissStreak = g_eye[1].wMarkMissStreak = 0;   // the next press counts afresh
-    scopeZoomNoteMarkStandDown();
-    Log::get().note("scope zoom: the gunsight mark's route through the weapons layer stands down until the next press of the sights (press %u, %s eye, streak %u) -- %s. The mark is drawn in the "
-                    "scene as it always was, magnified with the world, until then (the weapons fire and the rest of the layer are unaffected).",
-                    press, eye == 0 ? "left" : "right", streak, why ? why : "a refusal");
-}
-
 // ------------------------------------------------------------ the draw path
 
 // The target Rtv0 names, once per binding generation.
@@ -701,17 +626,6 @@ struct Draw {
     ID3D11BlendState* blend = nullptr;
     FLOAT factor[4] = {};
     UINT sampleMask = 0xFFFFFFFFu;
-    // The game's depth-stencil state and rasterizer state, held while a Galaxy Map sprite issue binds its own (galaxy_map_ui.h, THE SPRITES' DEPTH); put back at restore.
-    ID3D11DepthStencilState* dsState = nullptr;
-    UINT dsRef = 0;
-    bool dsStateSaved = false;
-    ID3D11RasterizerState* rsState = nullptr;
-    bool rsStateSaved = false;
-    // The Galaxy Map's run of sprites (map_run_core.h): this issue bound (or kept) the eye's HDR layer and D16, so restore() hands the game's targets to the run instead of binding them.
-    bool mapRunBound = false;
-    int mapRunEye = -1;
-    ID3D11RenderTargetView* mapRunRtv = nullptr;   // identity only until the run starts, then a reference is taken
-    ID3D11DepthStencilView* mapRunDsv = nullptr;
     // The write-back's own save (the game's targets, while its depth-only
     // re-issue runs with no colour target bound).
     ID3D11RenderTargetView* wbRtv[D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT] = {};
@@ -892,8 +806,6 @@ struct Window {
     // The VR world route (ui_layer.h): 2D screen draws re-issued into the layer, draws the game left in an eye
     // image after its screen was re-issued (lost while the route owns that eye), and the route's own refusals by
     // reason (the decision's refusals are in decided[kScreen][...] as for any family).
-    uint64_t worldReissued = 0, worldLeftDraws = 0;
-    uint64_t worldRefused[static_cast<size_t>(UiWorldRefuse::kCount)] = {};
     // The world-screen gate: frames read, 2D screen draws that asked, and the
     // frames each signal held the screen in the picture.
     uint64_t gateReads = 0, screenAsked = 0;
@@ -1102,41 +1014,8 @@ void routeMovedMissing(int eye, uint64_t seq) {
 // Metal pass: a reporter's flat scene went from under 60 fps to 60 without
 // them). -1 too, with no accounting, for an eye-frame that is not one of the
 // sampled 16th (routeSampled). routePoll still drains what a VR frame left in flight.
-int routeBegin(ID3D11DeviceContext* ctx, UiRouteStage stage, int eye, uint64_t seq) {
-    if (!ctx || eye < 0 || eye > 1 || !seq) return -1;
-    if (runtimeFlatProfile()) return -1;
-    if (!routeSampled(seq)) return -1;
-    const GpuQueryOwnerScope queryOwner(GpuQueryOwner::UiRoute);  // the timer's Ends count as ui_route, not "other"
-    const size_t si = static_cast<size_t>(stage);
-    RouteSlot& s = g_route[g_routeHead % kRouteRing];
-    bool ok = false;
-    if (!s.inUse) {
-        Ptr<ID3D11Device> dev;
-        ctx->GetDevice(&dev);
-        ok = dev && (gpuTimingAccepts(ctx) || gpuTimingBind(dev.Get(), ctx)) &&
-             s.timer.begin(dev.Get(), ctx);
-    }
-    if (!ok) {
-        ++g_win.routeUntimed[si];
-        uiRouteLost(g_stageSum[si][eye], seq);
-        g_routeTotals[eye].lost(stage, seq);
-        if (g_routeCoverage.missing(stage, eye, seq)) routeApplyCoverage(eye, seq);
-        return -1;
-    }
-    s.inUse = true;
-    s.stage = stage;
-    s.eye = eye;
-    s.seq = seq;
-    // The moved HDR draw's census item (gpu_census.h AlteredHdrHud): opened with its route timer, closed in routeEnd. A begin that
-    // fails never reaches here, so the census never opens without its timer.
-    if (stage == UiRouteStage::kHdrMovedDraw) gpuCensusBegin(ctx, GpuCensusSection::AlteredHdrHud);
-    s.coverage = g_routeCoverage.begin(stage, eye, seq, g_hdrDrawTimingOn);
-    if (s.coverage.combined) ++g_routeCombinedArmedPending;
-    if (stage == UiRouteStage::kHdrMovedDraw) ++g_routeHdrMovedPending;
-    if (seq > g_routeLatestSeq) g_routeLatestSeq = seq;
-    const int idx = static_cast<int>(g_routeHead % kRouteRing);
-    ++g_routeHead;
-    return idx;
+int routeBegin(ID3D11DeviceContext*, UiRouteStage, int, uint64_t) {
+    return -1;
 }
 
 void routeEnd(ID3D11DeviceContext* ctx, int idx) {
@@ -1300,17 +1179,9 @@ void noteToneSight(uint64_t seq, const void* res, int eye, uint8_t outcome) {
     t.nSlots = 0;
 }
 uint32_t g_lostLines = 0;
-// A layer whose frame held the scope's gunsight mark and no weapons fire is lost as a mark (A3): one line a press of the sights says so, and the weapons fire's 24 lines are not spent on it.
-uint32_t g_markLostPress = ~0u;   // the press whose mark-only line was written
-void noteWeaponsLost(int eye, const Eye& e, uint64_t nextSeq, bool markOnly = false) {
-    const uint32_t press = scopeZoomPressId();
-    if (markOnly) {
-        if (g_markLostPress == press) return;
-        g_markLostPress = press;
-    } else {
-        if (g_lostLines >= 24) return;
-        ++g_lostLines;
-    }
+void noteWeaponsLost(int eye, const Eye& e, uint64_t nextSeq, bool /*markOnly*/ = false) {
+    if (g_lostLines >= 24) return;
+    ++g_lostLines;
     static const char* const kOutcome[] = {"admitted", "no eye's content matched", "the 8-bit layer was busy", "a second tonemap for the eye"};
     char sights[900];
     sights[0] = 0;
@@ -1324,13 +1195,12 @@ void noteWeaponsLost(int eye, const Eye& e, uint64_t nextSeq, bool markOnly = fa
         used += static_cast<size_t>(w);
     }
     char label[96];
-    if (markOnly) _snprintf_s(label, _TRUNCATE, "of the scope's gunsight mark alone (press %u of the sights; one line a press)", press);
-    else _snprintf_s(label, _TRUNCATE, "%u (of the first 24 lines)", g_lostLines);
+    _snprintf_s(label, _TRUNCATE, "%u (of the first 24 lines)", g_lostLines);
     Log::get().note(
-        "sharp weapons: lost layer %s: the %s eye's %s content is frame %llu (%u draws, first into %p, %u of them into another "
+        "sharp weapons: lost layer %s: the %s eye's weapons content is frame %llu (%u draws, first into %p, %u of them into another "
         "target) and no tonemap published it; its HUD layer holds frame %llu (%u draws, tonemapped for frame %llu); the next draw into the layer is frame %llu; "
         "the last tonemap-shaped draws seen, newest first: %s.",
-        label, eye == 0 ? "left" : "right", markOnly ? "gunsight mark" : "weapons", static_cast<unsigned long long>(e.wSeq), e.wDraws, e.wTarget, e.wOtherTargets,
+        label, eye == 0 ? "left" : "right", static_cast<unsigned long long>(e.wSeq), e.wDraws, e.wTarget, e.wOtherTargets,
         static_cast<unsigned long long>(e.hdrSeq), e.hdrDraws, static_cast<unsigned long long>(e.hdrToneSeq),
         static_cast<unsigned long long>(nextSeq), n ? sights : "none yet");
 }
@@ -1345,34 +1215,7 @@ void noteWeaponsLost(int eye, const Eye& e, uint64_t nextSeq, bool markOnly = fa
 // nothing; the description and the eye-table membership are what is known without it.
 // Cost: noteToneSightSlots runs only for a sighting that matched nothing while a layer's content was outstanding, and only while the episode has lines
 // left; noteHudLost runs only for a frame that lost its content.
-void noteToneSightSlots(ID3D11DeviceContext* ctx) {
-    if (!ctx || g_toneSightCount == 0 || g_hudLostLines >= kHudLostLines || runtimeFlatProfile()) return;
-    ToneSight& t = g_toneSights[(g_toneSightCount - 1) % 6];
-    guarded("uiLayer.toneSlots", [&] {
-        for (UINT s = 0; s < 4 && t.nSlots < 4; ++s) {
-            Ptr<ID3D11ShaderResourceView> srv;
-            ctx->PSGetShaderResources(s, 1, &srv);
-            if (!srv) continue;
-            D3D11_SHADER_RESOURCE_VIEW_DESC vd{};
-            srv->GetDesc(&vd);
-            if (vd.ViewDimension != D3D11_SRV_DIMENSION_TEXTURE2D) continue;
-            Ptr<ID3D11Resource> r;
-            srv->GetResource(&r);
-            Ptr<ID3D11Texture2D> tex;
-            if (!r || FAILED(r.As(&tex))) continue;
-            D3D11_TEXTURE2D_DESC d{};
-            tex->GetDesc(&d);
-            ToneSlot& o = t.slots[t.nSlots++];
-            o.res = r.Get();
-            o.w = d.Width;
-            o.h = d.Height;
-            o.fmt = static_cast<uint32_t>(d.Format);
-            o.bind = d.BindFlags;
-            o.eyeTable = static_cast<int8_t>(uiDepthEyeOfTargetReadOnly(r.Get()));
-            o.slot = static_cast<uint8_t>(s);
-        }
-    });
-}
+void noteToneSightSlots(ID3D11DeviceContext*) {}
 
 // The sightings, newest first, as the second line of a lost HUD frame: each sighting's frame, the eye it matched and why not, and, for one that carries slots, each
 // texture it read with its description.
@@ -1449,7 +1292,7 @@ bool makeTarget(ID3D11Device* dev, uint32_t w, uint32_t h, DXGI_FORMAT format,
 }
 
 bool ensureLayer(ID3D11Device* dev, Eye& e, uint32_t w, uint32_t h, int eye) {
-    const DXGI_FORMAT format = runtimeFlatProfile() && e.doorFormat == DXGI_FORMAT_R16G16B16A16_FLOAT
+    const DXGI_FORMAT format = e.doorFormat == DXGI_FORMAT_R16G16B16A16_FLOAT
         ? DXGI_FORMAT_R16G16B16A16_FLOAT : DXGI_FORMAT_R8G8B8A8_UNORM;
     if (e.tex && e.w == w && e.h == h && e.layerFormat == format) return true;
     e.coverage.reset();
@@ -1476,7 +1319,7 @@ bool ensureLayerFor(ID3D11DeviceContext* ctx, int eye) {
     const UiLayerSize s = uiLayerSize(e.door.fullW, e.door.fullH, layerTarget());
     if (!s.w || !s.h) return false;
     if (e.tex && e.w == s.w && e.h == s.h &&
-        e.layerFormat == (runtimeFlatProfile() && e.doorFormat == DXGI_FORMAT_R16G16B16A16_FLOAT
+        e.layerFormat == (e.doorFormat == DXGI_FORMAT_R16G16B16A16_FLOAT
             ? DXGI_FORMAT_R16G16B16A16_FLOAT : DXGI_FORMAT_R8G8B8A8_UNORM)) {
         e.basisW = e.door.fullW;
         e.basisH = e.door.fullH;
@@ -1661,158 +1504,6 @@ bool ensureMult(ID3D11DeviceContext* ctx, Eye& e, int eye) {
     return true;
 }
 
-// The Galaxy Map's panel mask (galaxy_map_ui.h): A8_UNORM at the 8-bit layer's size, made at the first panel draw of a map. The memory is the cost of the mask, said
-// when it is made (40 MB for both eyes at 4508x4510) and let go at the frame boundary once the map is shut.
-bool ensureMapMask(ID3D11DeviceContext* ctx, Eye& e, int eye) {
-    if (e.maskTex && e.maskW == e.w && e.maskH == e.h) return true;
-    const bool resized = e.maskTex != nullptr;
-    Ptr<ID3D11Device> dev;
-    ctx->GetDevice(&dev);
-    e.maskW = e.maskH = 0;
-    e.maskSeq = 0;
-    if (!dev || !e.w || !makeTarget(dev.Get(), e.w, e.h, DXGI_FORMAT_A8_UNORM, &e.maskTex, &e.maskRtv, &e.maskSrv)) {
-        e.maskTex.Reset();
-        e.maskRtv.Reset();
-        e.maskSrv.Reset();
-        return false;
-    }
-    e.maskW = e.w;
-    e.maskH = e.h;
-    Log::get().note("galaxy map: %s eye's panel mask %s at %ux%u (A8_UNORM, %.1f MB): the panels' alpha, which says where the arrow's tip is on a panel; let go when the map shuts.",
-                    eye == 0 ? "left" : "right", resized ? "re-created" : "created", e.w, e.h, uiLayerMB(uiLayerBytes(e.w, e.h, 1)));
-    return true;
-}
-
-// The mask for this eye-frame: made if need be and cleared at the frame's first use (the layer's own frame sequence).
-bool prepareMapMask(ID3D11DeviceContext* ctx, int eye, uint64_t seq) {
-    if (eye < 0 || eye > 1) return false;
-    Eye& e = g_eye[eye];
-    bool ok = false;
-    guarded("uiLayer.mapMask", [&] {
-        if (!ensureMapMask(ctx, e, eye)) return;
-        if (e.maskSeq != seq) {
-            const FLOAT zero[4] = {0.0f, 0.0f, 0.0f, 0.0f};
-            vScreenClearRenderTargetViewRaw(ctx, e.maskRtv.Get(), zero);
-            e.maskSeq = seq;
-        }
-        ok = true;
-    });
-    return ok;
-}
-
-// The Galaxy Map's sprite depth (galaxy_map_ui.h, THE SPRITES' DEPTH): made at the first map sprite of a Galaxy Map in VR. The memory is its cost, said when it is made (40.6 MB for
-// both eyes at 4508x4510) and let go at the frame boundary once the map is shut. A failure leaves the sprites drawn as the game made them, said once a size.
-bool ensureMapDepth(ID3D11DeviceContext* ctx, Eye& e, int eye) {
-    if (e.mapDepthTex && e.mapDepthW == e.hdrW && e.mapDepthH == e.hdrH) return true;
-    if (!e.hdrW || !e.hdrH || (e.mapDepthFailW == e.hdrW && e.mapDepthFailH == e.hdrH)) return false;
-    const bool resized = e.mapDepthTex != nullptr;
-    e.mapDepthTex.Reset();
-    e.mapDepthDsv.Reset();
-    e.mapDepthW = e.mapDepthH = 0;
-    e.mapDepthSeq = 0;
-    Ptr<ID3D11Device> dev;
-    ctx->GetDevice(&dev);
-    D3D11_TEXTURE2D_DESC td{};
-    td.Width = e.hdrW;
-    td.Height = e.hdrH;
-    td.MipLevels = 1;
-    td.ArraySize = 1;
-    td.Format = mapui::kDepthFormat;
-    td.SampleDesc.Count = 1;
-    td.Usage = D3D11_USAGE_DEFAULT;
-    td.BindFlags = D3D11_BIND_DEPTH_STENCIL;
-    if (!dev || FAILED(dev->CreateTexture2D(&td, nullptr, &e.mapDepthTex)) || FAILED(dev->CreateDepthStencilView(e.mapDepthTex.Get(), nullptr, &e.mapDepthDsv))) {
-        e.mapDepthTex.Reset();
-        e.mapDepthDsv.Reset();
-        e.mapDepthFailW = e.hdrW;
-        e.mapDepthFailH = e.hdrH;
-        mapui::g_depth.unavailable.fetch_add(1, std::memory_order_relaxed);
-        Log::get().note("galaxy map: %s eye's sprite depth could not be made at %ux%u (D16_UNORM): the map's sprites are drawn in the game's order, as before", eye == 0 ? "left" : "right", e.hdrW, e.hdrH);
-        return false;
-    }
-    e.mapDepthW = e.hdrW;
-    e.mapDepthH = e.hdrH;
-    mapui::g_depth.made.fetch_add(1, std::memory_order_relaxed);
-    Log::get().note("galaxy map: %s eye's sprite depth %s at %ux%u (D16_UNORM, %.1f MB): the map's sprites test it and the solid ones write it, so a nearer sprite is not painted over by a farther one drawn later; let go when the map shuts.",
-                    eye == 0 ? "left" : "right", resized ? "re-created" : "created", e.hdrW, e.hdrH, uiLayerMB(uiLayerBytes(e.hdrW, e.hdrH, 2)));
-    return true;
-}
-
-// The depth for this eye-frame: made if need be and cleared to 0 (the reversed depth's far) at the frame's first use (the layer's own frame sequence). Null: not made.
-ID3D11DepthStencilView* prepareMapDepth(ID3D11DeviceContext* ctx, int eye, uint64_t seq) {
-    if (eye < 0 || eye > 1) return nullptr;
-    Eye& e = g_eye[eye];
-    ID3D11DepthStencilView* dsv = nullptr;
-    guarded("uiLayer.mapDepth", [&] {
-        if (!ensureMapDepth(ctx, e, eye)) return;
-        if (e.mapDepthSeq != seq) {
-            ctx->ClearDepthStencilView(e.mapDepthDsv.Get(), D3D11_CLEAR_DEPTH, 0.0f, 0);
-            e.mapDepthSeq = seq;
-        }
-        dsv = e.mapDepthDsv.Get();
-    });
-    return dsv;
-}
-
-// The depth-stencil states of the colour issue ([0], test only) and the depth issue ([1], test and write), and the depth issue's rasterizer (the game's, cloned with the bias; one entry,
-// kept with the game's state it was cloned from).
-Ptr<ID3D11DepthStencilState> g_mapDss[2];
-bool g_mapDssTried[2] = {};
-ID3D11DepthStencilState* mapDepthState(ID3D11DeviceContext* ctx, bool write) {
-    const int i = write ? 1 : 0;
-    if (g_mapDss[i]) return g_mapDss[i].Get();
-    if (g_mapDssTried[i]) return nullptr;
-    g_mapDssTried[i] = true;
-    Ptr<ID3D11Device> dev;
-    ctx->GetDevice(&dev);
-    const D3D11_DEPTH_STENCIL_DESC d = mapui::depthStateDesc(write);
-    if (!dev || FAILED(dev->CreateDepthStencilState(&d, &g_mapDss[i]))) {
-        g_mapDss[i].Reset();
-        mapui::g_depth.unavailable.fetch_add(1, std::memory_order_relaxed);
-        Log::get().note("galaxy map: the sprites' %s depth state could not be made: the sprites are drawn in the game's order", write ? "writing" : "testing");
-    }
-    return g_mapDss[i].Get();
-}
-Ptr<ID3D11RasterizerState> g_mapRsGame, g_mapRsBias;
-ID3D11RasterizerState* mapDepthRaster(ID3D11DeviceContext* ctx, ID3D11RasterizerState* game) {
-    if (g_mapRsBias && g_mapRsGame.Get() == game) return g_mapRsBias.Get();
-    Ptr<ID3D11Device> dev;
-    ctx->GetDevice(&dev);
-    D3D11_RASTERIZER_DESC gd{};
-    if (game) {
-        game->GetDesc(&gd);
-    } else {
-        gd.FillMode = D3D11_FILL_SOLID;   // the default state
-        gd.CullMode = D3D11_CULL_BACK;
-        gd.DepthClipEnable = TRUE;
-    }
-    const D3D11_RASTERIZER_DESC d = mapui::depthRasterDesc(gd);
-    g_mapRsBias.Reset();
-    g_mapRsGame = game;
-    if (!dev || FAILED(dev->CreateRasterizerState(&d, &g_mapRsBias))) {
-        g_mapRsBias.Reset();
-        g_mapRsGame.Reset();
-        mapui::g_depth.unavailable.fetch_add(1, std::memory_order_relaxed);
-        Log::get().note("galaxy map: the sprites' depth rasterizer state could not be made: the depth is not written, the sprites are drawn in the game's order");
-    }
-    return g_mapRsBias.Get();
-}
-// The families whose colour issue tests the depth, and those whose depth issue writes it (the rings and stems are additive and test only).
-inline bool mapDepthTests(UiLayerFamily f) { return f == UiLayerFamily::kMapCanvas || f == UiLayerFamily::kMapSprite || f == UiLayerFamily::kMapMarks; }
-inline bool mapDepthWrites(UiLayerFamily f) { return f == UiLayerFamily::kMapCanvas || f == UiLayerFamily::kMapSprite; }
-
-// The two blend states of the Galaxy Map's issues (galaxy_map_ui.h): [0] the mask's accumulating alpha, [1] the probe's write mask 0, which the depth issue (its target kept) takes too.
-Ptr<ID3D11BlendState> g_mapBlend[2];
-ID3D11BlendState* mapBlend(ID3D11DeviceContext* ctx, int which) {
-    Ptr<ID3D11BlendState>& b = g_mapBlend[which == 2 ? 0 : 1];
-    if (b) return b.Get();
-    Ptr<ID3D11Device> dev;
-    ctx->GetDevice(&dev);
-    const D3D11_BLEND_DESC d = which == 2 ? mapui::maskBlendDesc() : mapui::probeBlendDesc();
-    if (!dev || FAILED(dev->CreateBlendState(&d, &b))) b.Reset();
-    return b.Get();
-}
-
 void releaseLayerDs(LayerDs& l) {
     l.tex.Reset();
     l.dsv.Reset();
@@ -1872,58 +1563,11 @@ void layerIdleTick() {
     }
 }
 
-// THE GALAXY MAP'S RUN OF SPRITES (map_run_core.h). The state machine decides; this holds what it points at: the game's render targets (references, taken from the issue that starts the
-// run), the layer's HDR RTV and the eye's D16 (references, so an address cannot be reused while the context holds them), the owner context and the thread. References are never held
-// across a frame: uiLayerFrameBoundary ends the run.
-struct MapRun {
-    maprun::Core core;
-    ID3D11RenderTargetView* rtv[D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT] = {};
-    ID3D11DepthStencilView* dsv = nullptr;
-    ID3D11RenderTargetView* layerRtv = nullptr;
-    ID3D11DepthStencilView* layerDsv = nullptr;
-    ID3D11DeviceContext* ctx = nullptr;
-    DWORD thread = 0;
-};
-MapRun g_mapRun;
-
-// The core's counters into mapui::g_run (inline atomics: the 30 s line reads them in another translation unit).
-void mapRunCount() {
-    const maprun::Core::Counts c = g_mapRun.core.take();
-    if (c.binds) mapui::g_run.binds.fetch_add(c.binds, std::memory_order_relaxed);
-    if (c.started) mapui::g_run.started.fetch_add(c.started, std::memory_order_relaxed);
-    if (c.ended) mapui::g_run.ended.fetch_add(c.ended, std::memory_order_relaxed);
-    if (c.setsKept) mapui::g_run.setsKept.fetch_add(c.setsKept, std::memory_order_relaxed);
-    if (c.setsDropped) mapui::g_run.setsDropped.fetch_add(c.setsDropped, std::memory_order_relaxed);
-    if (c.setsOwn) mapui::g_run.setsOwn.fetch_add(c.setsOwn, std::memory_order_relaxed);
-}
-
-void mapRunReleaseRefs() {
-    for (auto*& r : g_mapRun.rtv) {
-        if (r) r->Release();
-        r = nullptr;
-    }
-    if (g_mapRun.dsv) g_mapRun.dsv->Release();
-    g_mapRun.dsv = nullptr;
-    if (g_mapRun.layerRtv) g_mapRun.layerRtv->Release();
-    g_mapRun.layerRtv = nullptr;
-    if (g_mapRun.layerDsv) g_mapRun.layerDsv->Release();
-    g_mapRun.layerDsv = nullptr;
-    g_mapRun.ctx = nullptr;
-    g_mapRun.thread = 0;
-    detail::g_uiLayerMapRunHeld = false;
-}
-
 // Every layer, transmittance, depth target and composite output released
 // (the door state kept): the key went off, the pass went away, or the layer
 // stood down. About 380 MB at 1.25 on a 4340x4284 eye is not left resident
 // for a feature that is off.
 bool releaseLayers(bool ownerReset = true) {
-    // The run holds the HDR layer's view and the eye's D16: let it go (the layer is released with no context at hand, so nothing is bound back; the game's next set replaces ours).
-    if (g_mapRun.core.held) {
-        g_mapRun.core.drop();
-        mapRunReleaseRefs();
-        mapRunCount();
-    }
     // H' also feeds visual.star_glow with no UI layer, in either profile.
     // Ordinary layer stand-down uses its idle clock; resize/device reset is unconditional.
     const bool releaseGlow = g_glow.idle.releaseDue(g_rip.frame, ownerReset);
@@ -1931,7 +1575,7 @@ bool releaseLayers(bool ownerReset = true) {
     if (releaseGlow) g_glow = GlowFeedTexture{};
     g_rippleCopy = RippleRegionCopy{};
     for (Eye& e : g_eye) {
-        any = any || e.tex || e.mTex || e.maskTex || e.mapDepthTex || e.ds.tex || e.dsCopy || e.dsDirect[0].depth || e.dsDirect[1].depth || e.out || e.copy || e.frameSrv || e.frameUav ||
+        any = any || e.tex || e.mTex || e.ds.tex || e.dsCopy || e.dsDirect[0].depth || e.dsDirect[1].depth || e.out || e.copy || e.frameSrv || e.frameUav ||
               e.hdrTex || e.hdrDs.tex || e.wTex || e.gTex || e.gDs.tex || e.smaa.ready() || e.fxaa.ready();
         e.smaa.releaseTargets();
         e.fxaa.releaseTargets();
@@ -1942,20 +1586,9 @@ bool releaseLayers(bool ownerReset = true) {
         e.w = e.h = e.basisW = e.basisH = 0;
         e.seq = 0;
         e.draws = 0;
-        e.worldSeq = 0;
         e.screenTakenSeq = 0;
         e.chainOpen = false;
         releaseMultiply(e);
-        e.maskTex.Reset();
-        e.maskRtv.Reset();
-        e.maskSrv.Reset();
-        e.maskW = e.maskH = 0;
-        e.maskSeq = 0;
-        e.mapDepthTex.Reset();
-        e.mapDepthDsv.Reset();
-        e.mapDepthW = e.mapDepthH = 0;
-        e.mapDepthSeq = 0;
-        e.mapDepthFailW = e.mapDepthFailH = 0;
         releaseLayerDs(e.ds);
         e.hdrTex.Reset();
         e.hdrRtv.Reset();
@@ -1989,8 +1622,6 @@ bool releaseLayers(bool ownerReset = true) {
         for (Eye::DsDirect& d : e.dsDirect) d = Eye::DsDirect{};
         e.dsDirectNext = 0;
         e.dsDirectRefused = nullptr;
-        e.mapPunchTex = nullptr;
-        e.mapPunchSrv.Reset();
         e.out.Reset();
         e.outUav.Reset();
         e.outW = e.outH = 0;
@@ -2201,94 +1832,6 @@ uint32_t dsBytesPerPixel(DXGI_FORMAT f) { return f == DXGI_FORMAT_D32_FLOAT_S8X2
 // says the layer's depth plane is already what a fresh copy would write
 // (uiLayerSeedKeepsDepth), so `needDepth` is false and the depth pass is
 // skipped; the layer still counts as holding depth.
-// The System Map's cut-out behind the bodies (galaxy_map_vs.h, THE CUT-OUT BEHIND THE BODIES), once an eye-frame at the first draw that comes after them: the HDR layer goes back to clear wherever the game's depth holds anything. The grid and the stems,
-// which the game draws before most bodies and lets the bodies cover, are in the layer by then. Recorded on the seed's deferred context and executed with the context's state saved and restored, so the draw being taken is untouched. Small moons write no depth and are not cut out.
-struct MapPunch {
-    Ptr<ID3D11VertexShader> vs;
-    Ptr<ID3D11PixelShader> ps;
-    Ptr<ID3D11Buffer> cb;
-    bool tried = false;
-};
-MapPunch g_mapPunch;
-
-void mapBodiesPunch(ID3D11DeviceContext* ctx, Eye& e) {
-    e.mapPunchSeq = g_draw.seq;
-    if (!g_deferred || !g_draw.dsv || !e.hdrRtv) return;
-    Ptr<ID3D11Device> dev;
-    ctx->GetDevice(&dev);
-    if (!dev) return;
-    if (!g_mapPunch.tried) {
-        g_mapPunch.tried = true;
-        D3D11_BUFFER_DESC bd{};
-        bd.ByteWidth = 32;
-        bd.Usage = D3D11_USAGE_DYNAMIC;
-        bd.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
-        bd.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
-        if (FAILED(dev->CreateVertexShader(kMapPunchVsBytecode, sizeof(kMapPunchVsBytecode), nullptr, &g_mapPunch.vs)) ||
-            FAILED(dev->CreatePixelShader(kMapPunchPsBytecode, sizeof(kMapPunchPsBytecode), nullptr, &g_mapPunch.ps)) ||
-            FAILED(dev->CreateBuffer(&bd, nullptr, &g_mapPunch.cb))) {
-            g_mapPunch.vs.Reset();
-            g_mapPunch.ps.Reset();
-            g_mapPunch.cb.Reset();
-            Log::get().note("ui quality: layer: the System Map's cut-out behind the bodies could not be made: the grid and the stems lie over the bodies.");
-        }
-    }
-    if (!g_mapPunch.vs) return;
-    Ptr<ID3D11Resource> res;
-    g_draw.dsv->GetResource(&res);
-    Ptr<ID3D11Texture2D> tex;
-    if (!res || FAILED(res.As(&tex))) return;
-    D3D11_TEXTURE2D_DESC td{};
-    tex->GetDesc(&td);
-    if (e.mapPunchTex != tex.Get()) {
-        e.mapPunchTex = tex.Get();
-        e.mapPunchSrv.Reset();
-        D3D11_DEPTH_STENCIL_VIEW_DESC vd{};
-        g_draw.dsv->GetDesc(&vd);
-        DXGI_FORMAT tf, df, sf;
-        if (dsFormats(vd.Format, &tf, &df, &sf) && td.Format == tf && td.SampleDesc.Count == 1 && (td.BindFlags & D3D11_BIND_SHADER_RESOURCE) != 0) {
-            D3D11_SHADER_RESOURCE_VIEW_DESC dvd{};
-            dvd.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
-            dvd.Texture2D.MipLevels = 1;
-            dvd.Format = df;
-            if (FAILED(dev->CreateShaderResourceView(tex.Get(), &dvd, &e.mapPunchSrv))) e.mapPunchSrv.Reset();
-        }
-    }
-    if (!e.mapPunchSrv) return;
-    ID3D11DeviceContext* c = g_deferred.Get();
-    const struct { UINT in[2], out[2]; float jitter[2], pad[2]; } constants{{td.Width, td.Height}, {e.hdrW, e.hdrH}, {g_draw.jx, g_draw.jy}, {0.0f, 0.0f}};
-    D3D11_MAPPED_SUBRESOURCE m{};
-    if (FAILED(c->Map(g_mapPunch.cb.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) return;
-    std::memcpy(m.pData, &constants, sizeof(constants));
-    c->Unmap(g_mapPunch.cb.Get(), 0);
-    c->RSSetState(nullptr);
-    c->IASetInputLayout(nullptr);
-    c->GSSetShader(nullptr, nullptr, 0);
-    c->HSSetShader(nullptr, nullptr, 0);
-    c->DSSetShader(nullptr, nullptr, 0);
-    c->SetPredication(nullptr, FALSE);
-    const D3D11_VIEWPORT vp{0.0f, 0.0f, static_cast<float>(e.hdrW), static_cast<float>(e.hdrH), 0.0f, 1.0f};
-    c->RSSetViewports(1, &vp);
-    ID3D11RenderTargetView* target = e.hdrRtv.Get();
-    c->OMSetRenderTargets(1, &target, nullptr);
-    c->OMSetDepthStencilState(nullptr, 0);
-    c->OMSetBlendState(nullptr, nullptr, 0xFFFFFFFFu);
-    c->VSSetShader(g_mapPunch.vs.Get(), nullptr, 0);
-    c->PSSetShader(g_mapPunch.ps.Get(), nullptr, 0);
-    ID3D11Buffer* cb = g_mapPunch.cb.Get();
-    c->PSSetConstantBuffers(0, 1, &cb);
-    ID3D11ShaderResourceView* depth = e.mapPunchSrv.Get();
-    c->PSSetShaderResources(0, 1, &depth);
-    c->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-    c->Draw(3, 0);
-    ID3D11ShaderResourceView* none = nullptr;
-    c->PSSetShaderResources(0, 1, &none);
-    Ptr<ID3D11CommandList> list;
-    if (FAILED(c->FinishCommandList(FALSE, &list)) || !list) return;
-    vScreenExecuteCommandListRaw(ctx, list.Get(), 1);
-    mapui::g_bodyCutouts.fetch_add(1, std::memory_order_relaxed);
-}
-
 bool seedLayerDepth(ID3D11DeviceContext* ctx, Eye& e, LayerDs& l, int eye, uint32_t outW,
                     uint32_t outH, ID3D11DepthStencilView* gameDsv, uint8_t stencilMask,
                     bool needDepth, UiRouteStage stage, const char* who, const UiSeedPlan& seedPlan,
@@ -2539,12 +2082,6 @@ void releaseSaved() {
     g_draw.dsv = nullptr;
     if (g_draw.blend) g_draw.blend->Release();
     g_draw.blend = nullptr;
-    if (g_draw.dsState) g_draw.dsState->Release();
-    g_draw.dsState = nullptr;
-    g_draw.dsStateSaved = false;
-    if (g_draw.rsState) g_draw.rsState->Release();
-    g_draw.rsState = nullptr;
-    g_draw.rsStateSaved = false;
     g_draw.saved = false;
 }
 
@@ -2554,12 +2091,6 @@ UINT boundCount(ID3D11RenderTargetView* const* rtvs) {
         if (rtvs[i]) n = i + 1;
     }
     return n;
-}
-
-// The run is over and the context is given the game's targets back (the core has counted the end). The references go whatever happens to the bind.
-void mapRunRebind(ID3D11DeviceContext* ctx) {
-    guarded("uiLayer.mapRunEnd", [&] { vScreenSetRenderTargetsRaw(ctx, boundCount(g_mapRun.rtv), g_mapRun.rtv, g_mapRun.dsv); });
-    mapRunReleaseRefs();
 }
 
 void restore(ID3D11DeviceContext* ctx) {
@@ -2573,37 +2104,7 @@ void restore(ID3D11DeviceContext* ctx) {
     if (holoRestore.retried)
         standDown(holoRestore.restored ? "a hologram shader/b13 restoration fault recovered on the bounded retry"
                                      : "hologram shader/b13 restoration failed; original state untrusted, owner draw issues suppressed until the frame boundary puts it back");
-    if (g_draw.mapRunBound) {
-        // A map sprite issue left the layer and the eye's D16 bound: they stay bound for the next issue of the run (the viewports, scissor, blend and states below still go back each
-        // issue; they do not flush a depth surface, a render target change does). The game's targets pass to the run, which puts them back at its end.
-        const void* game[maprun::kTargets] = {};
-        for (int i = 0; i < maprun::kTargets; ++i) game[i] = g_draw.rtv[i];
-        if (g_mapRun.core.handOver(g_draw.mapRunEye, g_draw.mapRunRtv, g_draw.mapRunDsv, game, g_draw.dsv)) {
-            for (int i = 0; i < maprun::kTargets; ++i) {
-                g_mapRun.rtv[i] = g_draw.rtv[i];
-                g_draw.rtv[i] = nullptr;
-            }
-            g_mapRun.dsv = g_draw.dsv;
-            g_draw.dsv = nullptr;
-            g_mapRun.layerRtv = g_draw.mapRunRtv;
-            g_mapRun.layerDsv = g_draw.mapRunDsv;
-            g_mapRun.layerRtv->AddRef();
-            g_mapRun.layerDsv->AddRef();
-            g_mapRun.ctx = ctx;
-            g_mapRun.thread = GetCurrentThreadId();
-            detail::g_uiLayerMapRunHeld = true;
-        }
-        mapRunCount();
-    } else {
-        vScreenSetRenderTargetsRaw(ctx, boundCount(g_draw.rtv), g_draw.rtv, g_draw.dsv);
-        // The game's targets are on the context again, so a run held for others is over (a fault between the issue's start and its bind comes here).
-        if (g_mapRun.core.held) {
-            g_mapRun.core.drop();
-            mapRunReleaseRefs();
-            mapRunCount();
-        }
-    }
-    g_draw.mapRunBound = false;
+    vScreenSetRenderTargetsRaw(ctx, boundCount(g_draw.rtv), g_draw.rtv, g_draw.dsv);
     // The legacy canopy's map at b13 goes back to the identity the scene binds read (a no-op for every other draw).
     if (g_draw.glassMapSet) {
         g_draw.glassMapSet = false;
@@ -2612,9 +2113,6 @@ void restore(ID3D11DeviceContext* ctx) {
     vScreenRSSetViewportsRaw(ctx, g_draw.vpCount, g_draw.vp);
     if (g_draw.scissorSet) ctx->RSSetScissorRects(g_draw.scCount, g_draw.sc);
     vScreenOMSetBlendStateRaw(ctx, g_draw.blend, g_draw.factor, g_draw.sampleMask);
-    // A map sprite issue's depth-stencil state and rasterizer state (galaxy_map_ui.h, THE SPRITES' DEPTH): the game's back, a null state included.
-    if (g_draw.dsStateSaved) vScreenOMSetDepthStencilStateRaw(ctx, g_draw.dsState, g_draw.dsRef);
-    if (g_draw.rsStateSaved) ctx->RSSetState(g_draw.rsState);
     if (g_draw.rippleSwapped) {
         // the game's t0 back (also when it was null: the ramp must not stay bound)
         ID3D11ShaderResourceView* game = g_draw.rippleSrv0;
@@ -2792,15 +2290,8 @@ bool beginInner(ID3D11DeviceContext* ctx, int which) {
     // The half-resolution canopy: the draw goes into the eye's glass target G at the DRAW TARGET's size, tested against G's own seeded depth-stencil. It is still a
     // weapons-layer draw (wl): W is cleared, its counts are kept, and the composite finds the glass added into W at the tonemap re-issue (glassHalfAdd).
     const bool gh = wl && g_draw.glassHalf && g_draw.family == UiLayerFamily::kLegacyGlass;
-    // The Galaxy Map's own issues (which 2: into the panel mask, which 3: the arrow's probe into the layer with nothing written) take their own blend and test no depth.
-    const bool mapIssue = which >= 2;
-    // The Galaxy Map's sprite depth (galaxy_map_ui.h, THE SPRITES' DEPTH): a map sprite's colour issue into the HDR layer binds the eye's D16 depth and tests it (which 0), and which 4 is the
-    // depth issue that writes it. The depth issue keeps the HDR layer's render target bound with the probe's write mask 0, so the two issues share one set of targets. Between issues the targets change only if the context's are changed: restore() used to rebind the game's R11G11B10 and D32S8 after every issue, which alternated the private D16 and the game's depth-stencil 2,600 to 3,500 times a frame (11.1 ms of GPU measured at 432 sprites an eye; docs/galaxy-map-vr-2026-11-03.md, "After the fifth flight"), and now keeps them bound as a run (map_run_core.h). The earlier claim that the GPU does
-    // not change them between those two issues was false. Both only while a Galaxy Map is open in VR.
-    const bool mapDepthIssue = which == 4;
-    const bool mapDepthColour = which == 0 && g_draw.hdr && !g_draw.weapons && !g_draw.ripple && mapDepthTests(g_draw.family) && mapui::vrOpen();
     ID3D11RenderTargetView* target =
-        which == 2 ? e.maskRtv.Get() : which == 3 ? e.rtv.Get() : which == 4 ? e.hdrRtv.Get() : which ? e.mRtv.Get() : (rp ? e.dRtv.Get() : (gh ? e.gRtv.Get() : (wl ? e.wRtv.Get() : (g_draw.hdr ? e.hdrRtv.Get() : e.rtv.Get()))));
+        which ? e.mRtv.Get() : (rp ? e.dRtv.Get() : (gh ? e.gRtv.Get() : (wl ? e.wRtv.Get() : (g_draw.hdr ? e.hdrRtv.Get() : e.rtv.Get()))));
     if (!target) return false;
     // G's depth-stencil is its own (e.gDs, at the target's size): the full route's seed of hdrDs and the 8-bit layer's of ds are other sizes, and a seed of one size is never reused by, or clobbered
     // by, a draw of another.
@@ -2817,35 +2308,15 @@ bool beginInner(ID3D11DeviceContext* ctx, int which) {
     UiBlendRt game, conv;
     ID3D11BlendState* layerBlend = nullptr;
     const UiBlendShape shape = shapeOf(bs, &game, g_draw.destAlphaOne);
-    const bool converted = mapIssue || (shape == g_draw.shape &&
+    const bool converted = shape == g_draw.shape &&
                            (which ? uiLayerMultiplyBlend(game, &conv)
-                                  : g_draw.dimOnly ? uiLayerDimBlend(game, &conv) : uiLayerConvertBlend(game, &conv)));
-    if (mapIssue) layerBlend = mapBlend(ctx, which);
-    else if (converted && rp) layerBlend = g_rip.blend.Get();   // D takes the game's own value: an overwrite, every channel, whatever the game's blend was
-    if (!converted || !(layerBlend || (!mapIssue && (layerBlend = cachedBlend(ctx, conv))))) {
+                                  : g_draw.dimOnly ? uiLayerDimBlend(game, &conv) : uiLayerConvertBlend(game, &conv));
+    if (converted && rp) layerBlend = g_rip.blend.Get();   // D takes the game's own value: an overwrite, every channel, whatever the game's blend was
+    if (!converted || !(layerBlend || (layerBlend = cachedBlend(ctx, conv)))) {
         if (bs) bs->Release();
         ++g_win.refusedAtIssue;
         if (g_draw.family == UiLayerFamily::kAfterUi) ++g_win.afterRefused;
         return false;
-    }
-    // The sprite depth's pieces, made before anything is changed: the depth, the depth-stencil state and (for the depth issue) the biased rasterizer. Any one missing and a colour issue is
-    // the sprite as the game draws it (counted and said where it failed), a depth issue is not made.
-    ID3D11DepthStencilView* mapDsv = nullptr;
-    ID3D11DepthStencilState* mapDss = nullptr;
-    ID3D11RasterizerState* mapRs = nullptr;
-    Ptr<ID3D11RasterizerState> gameRs;
-    if (mapDepthColour || mapDepthIssue) {
-        mapDsv = prepareMapDepth(ctx, g_draw.eye, g_draw.seq);
-        if (mapDsv) mapDss = mapDepthState(ctx, mapDepthIssue);
-        if (mapDsv && mapDss && mapDepthIssue) {
-            ctx->RSGetState(&gameRs);
-            mapRs = mapDepthRaster(ctx, gameRs.Get());
-        }
-        if (!mapDss || (mapDepthIssue && !mapRs)) mapDsv = nullptr;
-        if (!mapDsv && mapDepthIssue) {
-            if (bs) bs->Release();
-            return false;
-        }
     }
     // A new frame for this eye's layer: clear it, and count a layer the door
     // never composited (the frame took a path without a door, or a withhold).
@@ -2893,16 +2364,7 @@ bool beginInner(ID3D11DeviceContext* ctx, int which) {
                 weaponsStandDown(why);
             }
         }
-        if (lost.mark) {
-            if (!lost.fire && !lost.glass) noteWeaponsLost(g_draw.eye, e, g_draw.seq, true);
-            if (++e.wMarkMissStreak >= kCrispHdrMissFrames) {
-                char why[200];
-                _snprintf_s(why, _TRUNCATE,
-                            "the gunsight mark's weapons-layer content reached no tonemap for %u consecutive frames (the mark was taken out of the scene but never came back)",
-                            kCrispHdrMissFrames);
-                markStandDown(g_draw.eye, e.wMarkMissStreak, why);
-            }
-        }
+        if (lost.mark && !lost.fire && !lost.glass) noteWeaponsLost(g_draw.eye, e, g_draw.seq, true);
     }
     // Recreating an idle target can require a clear within this frame; it
     // does not mean content from an earlier frame was lost.
@@ -2935,18 +2397,7 @@ bool beginInner(ID3D11DeviceContext* ctx, int which) {
     if (which == 0 && g_draw.hdr && !g_draw.weapons && !g_draw.ripple && e.hdrSeq != g_draw.seq) {
         if (e.hdrSeq && e.hdrDraws && e.hdrToneSeq != e.hdrSeq) {
             ++g_win.hdrLost;
-            if (!runtimeFlatProfile()) noteHudLost(g_draw.eye, e, g_draw.seq);
-            // The missing-consumer deadline (review R1): a content-frame no
-            // tonemap re-issue published -- the already-published case does
-            // NOT count (hdrToneSeq == hdrSeq). The tonemap runs every frame
-            // when the path works; a streak of kCrispHdrMissFrames says the
-            // consumer is not coming, so stand down to stock rather than
-            // lose the HUD every frame. The streak resets where a
-            // publication lands (uiLayerCrispToneEnd). This draw is issued
-            // stock too, because the stand-down happened before its bind.
-            // The flat profile takes only behind a proven tonemap (flat_ui_layer.cpp), so one miss is already a broken
-            // proof: it backs off at the first, losing one frame's HUD instead of thirty.
-            const uint32_t missLimit = runtimeFlatProfile() ? 1u : kCrispHdrMissFrames;
+            const uint32_t missLimit = 1u;
             if (++e.hdrMissStreak >= missLimit) {
                 char why[200];
                 _snprintf_s(why, _TRUNCATE,
@@ -2970,9 +2421,7 @@ bool beginInner(ID3D11DeviceContext* ctx, int which) {
         e.hdrDraws = 0;
         e.hdrTarget = g_draw.targetRes;
         ++g_win.clears;
-        // The headset's bloom (uiLayerHeadsetGlowFeed): this eye now holds a frame's HUD light that its first level has not been asked about.
         ++e.hdrEyeFrames;
-        if (!runtimeFlatProfile()) detail::g_uiLayerHudGlowPending = true;
     }
     if (which == 1 && e.mSeq != g_draw.seq) {
         const int timer = routeBegin(ctx, UiRouteStage::kMultiply, g_draw.eye, g_draw.seq);
@@ -2984,23 +2433,7 @@ bool beginInner(ID3D11DeviceContext* ctx, int which) {
     g_draw.blend = bs;
     std::memcpy(g_draw.factor, factor, sizeof(factor));
     g_draw.sampleMask = sampleMask;
-    // The Galaxy Map's run of sprites (map_run_core.h): an issue of a run kind that finds a run held for its own eye, layer and D16 binds nothing; anything else ends a held run here,
-    // before the game's targets are read, so the context holds the game's again.
-    const bool mapRunIssue = mapDsv && (mapDepthColour || mapDepthIssue);
-    const maprun::Step mapRunStep = g_mapRun.core.begin(mapRunIssue, g_draw.eye, target, mapDsv);
-    if (mapRunStep == maprun::Step::kEndThenBind) mapRunRebind(ctx);
-    if (mapRunStep == maprun::Step::kKeep) {
-        // The context holds the layer's targets; the game's are the run's.
-        for (int i = 0; i < D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT; ++i) {
-            g_draw.rtv[i] = g_mapRun.rtv[i];
-            if (g_draw.rtv[i]) g_draw.rtv[i]->AddRef();
-        }
-        g_draw.dsv = g_mapRun.dsv;
-        if (g_draw.dsv) g_draw.dsv->AddRef();
-    } else {
-        ctx->OMGetRenderTargets(D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT, g_draw.rtv, &g_draw.dsv);
-    }
-    mapRunCount();
+    ctx->OMGetRenderTargets(D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT, g_draw.rtv, &g_draw.dsv);
     g_draw.vpCount = D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE;
     ctx->RSGetViewports(&g_draw.vpCount, g_draw.vp);
     g_draw.scissorSet = false;
@@ -3078,7 +2511,7 @@ bool beginInner(ID3D11DeviceContext* ctx, int which) {
     // would refuse to bind beside it (review P3-5).
     const bool seededNow = lds.dsv && lds.w == layerW && lds.h == layerH &&
                            lds.seq == g_draw.seq && lds.source && lds.source == gameDs;
-    const bool needsDs = !mapIssue && !mapDsv && (g_draw.ds.tests() || (g_draw.ds.writes() && seededNow));
+    const bool needsDs = (g_draw.ds.tests() || (g_draw.ds.writes() && seededNow));
     if (needsDs) {
         const bool stale = !seededNow;
         const uint8_t wantMask = g_draw.ds.stencilTest ? g_draw.stencilRead : 0;
@@ -3128,9 +2561,6 @@ bool beginInner(ID3D11DeviceContext* ctx, int which) {
         if (g_draw.ds.stencilWrite || g_draw.rawStencilWritePotential) lds.stencilZeroedMask = 0;
         if (g_draw.ds.tests() && !g_draw.counted) ++g_win.dsTested;
     }
-    // A map sprite's issue binds the eye's sprite depth in the layer's depth place. The game's own state on these is depth off and a stencil write; that write is not made while the
-    // map is open in VR (uiLayerWriteBackBegin declines it), and the layer's seeded stencil, which no map draw tests, is not written for them.
-    if (mapDsv) layerDsv = mapDsv;
     // The legacy canopy's shader runs at the layer's pixels, and its light-cluster lookup is by the game's: b13 carries the map back (cockpit_glass_core.h LevelBlock). Made before anything of
     // the game's state is changed, so a refusal here is the same as the holo remap's: the draw stays in the scene. The model is ui_holo_remap::params (game = layer * (x, y) + (bx, by)).
     if (g_draw.family == UiLayerFamily::kLegacyGlass) {
@@ -3193,28 +2623,8 @@ bool beginInner(ID3D11DeviceContext* ctx, int which) {
         }
         ctx->RSSetScissorRects(g_draw.scCount, sc);
     }
-    if (which == 0 && g_draw.hdr && mapui::systemOpen() && e.mapPunchSeq != g_draw.seq &&
-        (g_draw.family == UiLayerFamily::kMapPlane || g_draw.family == UiLayerFamily::kMapCanvas || g_draw.family == UiLayerFamily::kMapSprite))
-        mapBodiesPunch(ctx, e);
     vScreenOMSetBlendStateRaw(ctx, layerBlend, factor, sampleMask);
-    if (mapRunStep != maprun::Step::kKeep) vScreenSetRenderTargetsRaw(ctx, 1, &target, layerDsv);
-    if (mapRunIssue) {
-        g_draw.mapRunBound = true;
-        g_draw.mapRunEye = g_draw.eye;
-        g_draw.mapRunRtv = target;
-        g_draw.mapRunDsv = mapDsv;
-    }
-    if (mapDsv) {
-        // The game's depth-stencil state (and, for the depth issue, rasterizer state) is held and put back at restore; the layer's own go in through the raw setters.
-        ctx->OMGetDepthStencilState(&g_draw.dsState, &g_draw.dsRef);
-        g_draw.dsStateSaved = true;
-        vScreenOMSetDepthStencilStateRaw(ctx, mapDss, 0);
-        if (mapDepthIssue) {
-            g_draw.rsState = gameRs.Detach();
-            g_draw.rsStateSaved = true;
-            ctx->RSSetState(mapRs);
-        }
-    }
+    vScreenSetRenderTargetsRaw(ctx, 1, &target, layerDsv);
     // The ripple's t0: the game's HDR copy is held and the UV ramp bound in its place for this issue (raw: the binding shadow keeps describing the game's).
     if (rp) {
         ctx->PSGetShaderResources(0, 1, &g_draw.rippleSrv0);
@@ -3224,22 +2634,19 @@ bool beginInner(ID3D11DeviceContext* ctx, int which) {
     }
     // An original read-only view can mask its effect, while this private view
     // is writable. Preserve the raw state's potential without another query.
-    if (!mapIssue) {
-        g_privateDepthGuard.note(g_draw.seq, g_draw.rawDepthWritePotential);
-        if (g_draw.rawDepthWritePotential && !g_draw.counted) ++g_win.privateDepthPotentialBegins;
-    }
+    g_privateDepthGuard.note(g_draw.seq, g_draw.rawDepthWritePotential);
+    if (g_draw.rawDepthWritePotential && !g_draw.counted) ++g_win.privateDepthPotentialBegins;
     g_draw.active = true;
     if (which == 1) e.mIdle.touch(g_rip.frame);
     if (wl) e.wIdle.touch(g_rip.frame);
     if (gh) e.gIdle.touch(g_rip.frame);
     if (needsDs && g_draw.hdr && !gh) e.hdrDsIdle.touch(g_rip.frame);
-    if (mapDsv && mapDepthColour) mapui::g_depth.tested.fetch_add(1, std::memory_order_relaxed);
     // A multiply's second issue -- the game's draw again, into the
     // transmittance -- is the layer's own work: timed to uiLayerEnd. The
     // first HDR issue is moved game rendering, separately timed only when
     // diagnostics are armed. Both scopes close before state restoration.
     const UiDrawRouteStart timing = g_draw.drawRoute.begin(
-        !mapDepthIssue, g_draw.hdr, which, g_hdrDrawTimingOn, g_draw.eye, g_draw.seq,
+        true, g_draw.hdr, which, g_hdrDrawTimingOn, g_draw.eye, g_draw.seq,
         [&](UiRouteStage stage, int eye, uint64_t seq) { return routeBegin(ctx, stage, eye, seq); },
         [&](int eye, uint64_t seq) { routeMovedMissing(eye, seq); });
     // The canopy's own census span (AlteredLegacyGlass): the game's draw of it only, from here to uiLayerEnd, in either profile and whichever route (the VR "UI draws" scope times the same draw
@@ -3300,7 +2707,6 @@ bool beginInner(ID3D11DeviceContext* ctx, int which) {
         ++g_win.redirected;
         ++g_sessionRedirected;
         noteTaken(g_draw.family, g_draw.eye, layerW, layerH);
-        if (g_draw.family == UiLayerFamily::kScopeMark) scopeZoomNoteMark(static_cast<uint32_t>(g_draw.eye), g_draw.seq, g_draw.markPath);   // the press line's marks per eye and path
         // The on-foot maps gate gave the layer the 2D screen (a TAKE; the route's re-issue, where the game's own draw lands in
         // its eye, is not): this eye's picture is the layer's, and the door may run layer-only for it (uiLayerDoorLayerOnly).
         if (g_draw.family == UiLayerFamily::kScreen && !g_draw.hdr && !g_draw.reissue && detail::g_uiLayerMapsOn) {
@@ -3539,9 +2945,9 @@ ID3D11UnorderedAccessView* inPlaceUavFor(Eye& e, ID3D11Device* dev, ID3D11Textur
 // The layer's SMAA resources for this composite, or null: a creation that failed is said once per size (the stand-down line) and the composite reads the raw
 // layer; a creation that succeeded says so once (the ready line). Two profiles run it (2026-11-03): the flat lines keep their wording ("flat ui layer smaa:"), and
 // VR's name the eye ("ui layer smaa (left eye):"), each eye having its own resources.
-UiLayerSmaa* edgeSmoothingFor(Eye& e, uint32_t eye, ID3D11Device* dev) {
+UiLayerSmaa* edgeSmoothingFor(Eye& e, uint32_t, ID3D11Device* dev) {
     UiLayerSmaaFail fail;
-    const char* who = runtimeFlatProfile() ? "flat ui layer smaa" : eye == 0 ? "ui layer smaa (left eye)" : "ui layer smaa (right eye)";
+    const char* who = "flat ui layer smaa";
     switch (uiLayerSmaaEnsure(e.smaa, dev, e.w, e.h, &fail, e.layerFormat)) {
         case UiLayerSmaaState::kMade:
             Log::get().note("%s: ready at %ux%u -- edges R8G8, weights R8G8B8A8, output %s, %.1f MB", who, e.w, e.h,
@@ -3562,9 +2968,9 @@ UiLayerSmaa* edgeSmoothingFor(Eye& e, uint32_t eye, ID3D11Device* dev) {
 
 // The HUD edge smoothing's resources for this composite: FXAA's, or SMAA's (edgeSmoothingFor), or none. The other mode's
 // targets are released at once, so a switch keeps only what it uses. Same lifecycle and stand-down contract as SMAA's.
-UiLayerFxaa* fxaaSmoothingFor(Eye& e, uint32_t eye, ID3D11Device* dev) {
+UiLayerFxaa* fxaaSmoothingFor(Eye& e, uint32_t, ID3D11Device* dev) {
     UiLayerSmaaFail fail;
-    const char* who = runtimeFlatProfile() ? "flat ui layer fxaa" : eye == 0 ? "ui layer fxaa (left eye)" : "ui layer fxaa (right eye)";
+    const char* who = "flat ui layer fxaa";
     switch (uiLayerFxaaEnsure(e.fxaa, dev, e.w, e.h, &fail, e.layerFormat)) {
         case UiLayerSmaaState::kMade:
             Log::get().note("%s: ready at %ux%u -- output %s (the layer's format), %.1f MB", who, e.w, e.h, viewName(e.layerFormat),
@@ -3587,7 +2993,7 @@ ID3D11Texture2D* compositeInner(Eye& e, uint32_t eye, ID3D11Texture2D* frame,
                                 bool ownedFrame, const char** why, HudAaMode aaMode) {
     D3D11_TEXTURE2D_DESC fd{};
     frame->GetDesc(&fd);
-    const DXGI_FORMAT view = uiLayerFrameView(fd.Format, runtimeFlatProfile());
+    const DXGI_FORMAT view = uiLayerFrameView(fd.Format, true);
     if (view == DXGI_FORMAT_UNKNOWN) {
         *why = "the frame at the door is not a supported UI color family (the composite blends "
                "in the space the game's UI composites did, and refuses to guess another)";
@@ -3832,16 +3238,6 @@ ID3D11Texture2D* compositeInner(Eye& e, uint32_t eye, ID3D11Texture2D* frame,
     g_flatEdge.result.applied = smoothed ? aaMode : HudAaMode::kOff;
     g_flatEdge.result.w = e.w;
     g_flatEdge.result.h = e.h;
-    // VR's window (the flat profile counts the same outcome in its own, from uiLayerFlatEdgeSmoothingResult): both eyes' composites.
-    if (!runtimeFlatProfile()) {
-        if (aaMode == HudAaMode::kOff) ++g_win.hudRawKeyOff;
-        else if (smoothed) ++g_win.hudSmoothed;
-        else ++g_win.hudRawFault;
-        g_win.hudKeyOn = aaMode != HudAaMode::kOff;
-        g_win.hudKeyMode = aaMode;
-        g_win.hudW = e.w;
-        g_win.hudH = e.h;
-    }
     if (inPlaceUav) {
         ++g_win.compositesInPlace;
         if (!g_inPlaceNoted) {
@@ -3885,7 +3281,7 @@ ID3D11Texture2D* compositeInner(Eye& e, uint32_t eye, ID3D11Texture2D* frame,
 bool doorCanComposite(ID3D11Texture2D* source) {
     D3D11_TEXTURE2D_DESC d{};
     source->GetDesc(&d);
-    const DXGI_FORMAT view = uiLayerFrameView(d.Format, runtimeFlatProfile());
+    const DXGI_FORMAT view = uiLayerFrameView(d.Format, true);
     static bool formatNoted = false, uavNoted = false, shaderNoted = false;
     if (view == DXGI_FORMAT_UNKNOWN || d.SampleDesc.Count != 1 || d.ArraySize != 1 ||
         d.MipLevels != 1) {
@@ -4088,88 +3484,8 @@ bool mapsGate(uint64_t now, uint64_t gateFrame, bool today, bool known, bool onF
 // flip of the combined gate is one line, either way, never rate-limited,
 // naming which signal held and the count it judged by.
 void onFootGateTick() {
-    // The frame that is ending: a draw that names the screen's source attributes itself to this count (ui_layer.h).
     const uint64_t gateFrame = detail::g_uiLayerGateFrame++;
-    // A VR question: the flat profile's half takes no 2D screen, so its frames run the gate as a layer that is not live
-    // always has (no journal or depth reading, no lines).
-    if (runtimeFlatProfile()) {
-        mapsLayerNotLive(gateFrame);
-        return;
-    }
-    if (!detail::g_uiQualityLive) {
-        mapsLayerNotLive(gateFrame);
-        return;
-    }
-    const bool active = journalWatchActive();
-    const bool known = journalOnFootKnown(), onFoot = journalOnFoot();
-    const uint64_t now = GetTickCount64();
-    const bool byJournal = uiLayerOnFootStep(g_onFoot, known, onFoot, now);
-    uint32_t draws = 0, sw = 0, sh = 0;
-    const bool counted = screenDepthDraws(&draws, &sw, &sh);
-    const bool byDepth = uiLayerWorldScreenStep(g_world, counted, draws);
-    ++g_win.gateReads;
-    if (byJournal && byDepth) {
-        edvr::nativeOnFootCountGate(edvr::NativeOnFootGate::UiLayer);   // F0 gate counter (log only)
-        ++g_win.heldBoth;
-    } else if (byJournal) {
-        ++g_win.heldJournal;
-    } else if (byDepth) {
-        ++g_win.heldDepth;
-    }
-    if (counted) {
-        ++g_win.depthCounted;
-        if (draws > g_win.depthMax) g_win.depthMax = draws;
-        uint32_t focus = 0;
-        const size_t slot = !journalGuiFocus(&focus)                 ? Window::kFocusSlots - 1
-                            : focus < Window::kFocusSlots - 2 ? focus
-                                                              : Window::kFocusSlots - 2;
-        g_win.focusSeen[slot] = true;
-        if (draws > g_win.focusMax[slot]) g_win.focusMax[slot] = draws;
-    }
-    if (!active && !g_journalOffNoted) {
-        g_journalOffNoted = true;
-        Log::get().note("ui quality: layer: the journal watcher is not reading the game's Status.json "
-                        "(d3d11.journal_watch off, or the journal folder not found) -- %s.",
-                        counted ? "the 2D screen is told to be the world by its own depth alone"
-                                : "and the depth probe is not counting the screen's depth either: the "
-                                  "2D screen is taken on foot too, where it is the world");
-    }
-    const int8_t before = g_screenHeld;
-    // Today's verdict, unless screen motion runs: then the world camera's naming
-    // decides and says so in its own lines (mapsGate), and the lines below -- which speak of the journal and the depth -- stay quiet.
-    bool decidedByNaming = false;
-    const bool held = mapsGate(now, gateFrame, byJournal || byDepth, known, onFoot, &decidedByNaming);
-    g_screenHeld = held ? 1 : 0;
-    if (g_screenHeld == before || decidedByNaming) return;
-    char depth[128];
-    if (counted) {
-        _snprintf_s(depth, sizeof(depth), _TRUNCATE, "%u draws a frame into its %ux%u depth target",
-                    draws, sw, sh);
-    } else {
-        _snprintf_s(depth, sizeof(depth), _TRUNCATE,
-                    "not counted (the depth probe is off, or the screen's size is not known)");
-    }
-    const char* journal = journalReading(active, known, onFoot);
-    if (held) {
-        g_heldSinceMs = now;
-        Log::get().note(
-            "ui quality: layer: the 2D screen shows the world%s -- held by %s (the journal: %s; the "
-            "screen's depth: %s, over %u for %u frames holds it) -- it stays in the game's frame for "
-            "the temporal pass, the helmet HUD with it; the rest of the UI goes into the layer as before.",
-            before < 0 ? ", at the gate's first reading" : "",
-            byJournal && byDepth ? "both signals" : byJournal ? "the journal" : "the screen's own depth",
-            journal, depth, kUiWorldEnterDraws, kUiWorldEnterFrames);
-    } else if (before < 0) {
-        Log::get().note("ui quality: layer: the 2D screen is not the world at the gate's first reading "
-                        "(the journal: %s; the screen's depth: %s) -- it goes into the layer.",
-                        journal, depth);
-    } else {
-        Log::get().note("ui quality: layer: the 2D screen no longer shows the world after %.1f s (the "
-                        "journal: %s; the screen's depth: %s, under %u for %u frames lets go) -- it goes "
-                        "into the layer again.",
-                        static_cast<double>(now - g_heldSinceMs) / 1000.0, journal, depth,
-                        kUiWorldLeaveDraws, kUiWorldLeaveFrames);
-    }
+    mapsLayerNotLive(gateFrame);
 }
 
 // The 30 s line of the world-screen gate: its state, both signals, the frames
@@ -4195,8 +3511,7 @@ void logWorldScreen() {
         "ui quality: world screen: the gate %s (the journal: %s; the screen's depth: %u draws a frame "
         "now, %u at most this window, %llu frames counted; over %u for %u frames holds it, under %u for "
         "%u frames lets go); held %llu of %llu frames -- %llu by the journal alone, %llu by the depth "
-        "alone, %llu by both; %llu 2D screen draws asked, %llu left in the picture, %llu re-issued into the "
-        "layer by the VR world route; the screen's depth at most, by GuiFocus: %s%s.",
+        "alone, %llu by both; %llu 2D screen draws asked, %llu left in the picture; the screen's depth at most, by GuiFocus: %s%s.",
         g_screenHeld == 1 ? "holds" : g_screenHeld == 0 ? "is open" : "has never been read",
         journalReading(active, journalOnFootKnown(), journalOnFoot()), g_world.draws, g_win.depthMax,
         static_cast<unsigned long long>(g_win.depthCounted), kUiWorldEnterDraws, kUiWorldEnterFrames,
@@ -4210,43 +3525,10 @@ void logWorldScreen() {
         static_cast<unsigned long long>(
             g_win.decided[static_cast<size_t>(UiLayerFamily::kScreen)]
                          [static_cast<size_t>(UiLayerDecision::kWorldScreen)]),
-        static_cast<unsigned long long>(g_win.worldReissued),
         focus.empty() ? "nothing counted" : focus.c_str(),
         g_maps.active ? " -- the gate is decided by the world camera's naming, not by these two "
                         "signals; see the \"on foot maps sharp 5s:\" line"
                       : "");
-}
-
-// The VR world route's own line: the screen draws the layer re-issued and, for the ones it did not, why -- the
-// route's refusals by reason and the decision's own refusals of the screen family (decided[kScreen][...], the
-// same numbers the families line carries). Printed while the key is auto, zeros included: an absent line is what
-// "the route never reached the layer" looks like.
-void logWorldRoute(double seconds) {
-    std::string route, decision;
-    for (size_t r = 1; r < static_cast<size_t>(UiWorldRefuse::kCount); ++r) {
-        const uint64_t n = g_win.worldRefused[r];
-        if (!n) continue;
-        appendf(route, "%s%s=%llu", route.empty() ? "" : ", ", uiWorldRefuseKey(static_cast<UiWorldRefuse>(r)),
-                static_cast<unsigned long long>(n));
-    }
-    const size_t screen = static_cast<size_t>(UiLayerFamily::kScreen);
-    for (size_t d = 1; d < static_cast<size_t>(UiLayerDecision::kCount); ++d) {
-        if (d == static_cast<size_t>(UiLayerDecision::kWorldScreen)) continue;  // the eye route's frames
-        const uint64_t n = g_win.decided[screen][d];
-        if (!n) continue;
-        appendf(decision, "%s%s=%llu", decision.empty() ? "" : ", ", uiLayerDecisionKey(static_cast<UiLayerDecision>(d)),
-                static_cast<unsigned long long>(n));
-    }
-    Log::get().note(
-        "vr world route layer: %.0f s; %llu screen draws re-issued into the layer (%.2f a frame); refused by the "
-        "route's own checks: %s; refused by the decision's tests (every 2D screen draw this window, owned frames or "
-        "not): %s; %llu draws into a re-issued eye left in the game's frame (lost while the route owns that eye). "
-        "The first eight distinct reasons are named in full, once each, in the lines \"vr world route: layer did not "
-        "take the screen draw for eye N\".",
-        seconds, static_cast<unsigned long long>(g_win.worldReissued),
-        static_cast<double>(g_win.worldReissued) / (g_win.frames ? static_cast<double>(g_win.frames) : 1.0),
-        route.empty() ? "none" : route.c_str(), decision.empty() ? "none" : decision.c_str(),
-        static_cast<unsigned long long>(g_win.worldLeftDraws));
 }
 
 // ------------------------------------------------------------ the totals
@@ -4602,14 +3884,6 @@ void logTotals(double seconds) {
             static_cast<double>(g_win.hdrCoveragePasses) / frames,
             static_cast<unsigned long long>(g_win.hdrLost),
             declines.empty() ? "none" : declines.c_str());
-        {
-            // F26: the on-foot HUD family's redirects this window (the sharp on-foot HUD; its key is fix.native_on_foot_sharp_hud).
-            const uint64_t onFootRedirects = g_win.decided[static_cast<size_t>(UiLayerFamily::kOnFootHud)][static_cast<size_t>(UiLayerDecision::kRedirect)];
-            // F30: the key and the active state separately (the wanted test ANDs them; the line used to print that AND as the key).
-            Log::get().note("native on foot HUD (sharp): %.2f draws a frame redirected into the HDR layer (%llu this window); key %s, native stereo on foot %s",
-                            static_cast<double>(onFootRedirects) / frames, static_cast<unsigned long long>(onFootRedirects),
-                            g_nativeOnFootSharpHudKey.load(std::memory_order_relaxed) ? "on" : "off", nativeOnFootActive() ? "active" : "not active");
-        }
     }
     Log::get().note("ui quality: left in the game's frame: %s.",
                     left.empty() ? "nothing classified" : left.c_str());
@@ -4677,9 +3951,6 @@ void logTotals(double seconds) {
         static_cast<unsigned long long>(g_sessionRedirected),
         g_stoodDown ? " -- the layer STOOD DOWN (the line above says why)" : "");
     logWorldScreen();
-    bool worldRefused = false;
-    for (const uint64_t n : g_win.worldRefused) worldRefused = worldRefused || n != 0;
-    if (vrWorldRouteEnabled() || g_win.worldReissued || g_win.worldLeftDraws || worldRefused) logWorldRoute(seconds);
 }
 
 }  // namespace
@@ -4742,15 +4013,9 @@ void uiLayerConfigure(Config& cfg) {
             Log::get().note("ui quality: fix.ui_quality = 200 is above the 150%% ceiling and is read as 150%%.");
         }
     }
-    const bool temporalVr = temporalModeEnabledFor(cfg.getString("fix.temporal_aa", "off"), false);
-    // VR's half of the HUD edge smoothing (fix.hud_antialiasing, off by default, live; 2026-11-03): read on every configure and used by uiLayerComposite only while the
-    // profile is not flat (the flat adapter reads the key itself, a frame at a time). The layer's composite runs only while fix.ui_quality is not off and a temporal
-    // mode is on, so the key does nothing before then.
-    g_hudAaVr = runtimeFlatProfile() ? HudAaMode::kOff : hudAaParse(cfg.getString("fix.hud_antialiasing", "off").c_str());
-    // The flat profile reads its mode around the gate (fix.temporal_aa reads off there): its half of the layer -- the cockpit
-    // HUD families through the mono adapter, flat_ui_layer.cpp -- and its panel factor arm with the flat anti-aliasing.
-    const bool flatAa = runtimeFlatProfile() && temporalModeEnabledFor(cfg.activeTemporalMode(), true);
-    const bool temporal = runtimeFlatProfile() ? flatAa : temporalVr;
+    g_hudAaVr = HudAaMode::kOff;
+    const bool flatAa = temporalModeEnabledFor(cfg.activeTemporalMode(), true);
+    const bool temporal = flatAa;
     // The cancel follows the shipped jitter convention (as_is, no lag), always. The flat profile's jitter is the
     // flat phase machine's, read per draw from the camera rows (flat_ui_layer.cpp): as shipped by construction.
     const bool changed = !g_keyNoted || text != g_keyText || target != g_target ||
@@ -4797,15 +4062,9 @@ void uiLayerConfigure(Config& cfg) {
                 temporal ? "" : "; it waits: fix.temporal_aa is off, and the layer is composited at that pass's door");
         }
     }
-    // The panels follow the same key -- one setting, both halves -- and the
-    // instruments with them.
     uiSurfacesSetTarget(target);
-    // The panels' AA gate (2026-10-13): VR's temporal AA (the same reading as `temporal` here), set before the first
-    // configure with the key on can apply the patch.
-    if (!runtimeFlatProfile()) uiPanelScaleSetVrTemporal(temporalVr);
     uiPanelScaleSetTarget(target);
-    // The flat profile's panel factor (ui_panel_scale.cpp) needs its anti-aliasing on too.
-    if (runtimeFlatProfile()) uiPanelScaleSetFlatTemporal(flatAa);
+    uiPanelScaleSetFlatTemporal(flatAa);
     if (!changed) return;
     g_keyNoted = true;
     if (!recognized) {
@@ -4818,47 +4077,20 @@ void uiLayerConfigure(Config& cfg) {
                         "they always were.");
         return;
     }
-    if (runtimeFlatProfile()) {
-        Log::get().note(
-            "ui quality: %s (flat; the layer is %s) -- %s",
-            uiQualityLabel(target),
-            detail::g_uiLayerCrispOn ? "live" : uiLayerNotLiveReasonFor(g_target, g_temporal, g_jitterAsShipped, g_stoodDown)
-                                              ? uiLayerNotLiveReasonFor(g_target, g_temporal, g_jitterAsShipped, g_stoodDown)
-                                              : "not live: the HDR HUD path stood down",
-            flatAa ? "panels: the game's own panel formula makes every render-to-texture panel at the display's size "
-                     "times the target, whatever the render size, from the next panel init or view change (the \"ui "
-                     "quality: panels (flat)\" lines give the factor); cockpit HUD: the holo panels, the flight HUD and the "
-                     "target sprite (not the holograms, which stay in the frame) are drawn unjittered into an HDR layer at the display's size times "
-                     "the target, tonemapped by the game's own tonemap draw re-issued over it, and composited after the "
-                     "resolve and the sharpening, at the game's output copy (the \"flat ui layer\" lines count them)."
-                   : "waits: anti-aliasing is off, so the panels stay at the game's own size and the cockpit HUD in the "
-                     "game's frame until it is on.");
-        return;
-    }
-    float hmd = 0.0f;
-    const bool hmdKnown = deviceHookHmdQuality(&hmd) && hmd > 0.0f;
-    char hmdText[64] = "unknown";
-    if (hmdKnown) std::snprintf(hmdText, sizeof(hmdText), "%.2f", static_cast<double>(hmd));
     Log::get().note(
-        "ui quality: %s (HMD Quality %s) -- panels: the game's own panel formula makes every "
-        "render-to-texture panel at its untrimmed size at HMD Quality %.2f; layer: %s",
-        uiQualityLabel(target), hmdText, static_cast<double>(target),
-        !temporal ? "waits -- fix.temporal_aa is off, and the layer is composited at that "
-                    "pass's door."
-        : "the game's post-tonemap UI (the 2D screen, the menus, the loading screen) is drawn "
-              "by its own shaders into a per-eye layer at that size times the door's output, "
-              "unjittered, and composited after the upscale and RCAS, before ED-UP's menu -- "
-              "except the 2D screen while it shows the world -- on foot, or a 3D map -- where it "
-              "stays in the picture for the temporal pass (the game's Status.json says on foot, a "
-              "second or so late; the screen's own depth, busy with the world, says so within "
-              "two frames); the cockpit's holo panels, the flight HUD, the target sprite and the "
-              "holograms (the radar's icons and contacts -- the glass canopy stays) are drawn "
-              "into a per-eye HDR layer at the "
-              "same size and tonemapped over the finished eye by the game's own tonemap draw "
-              "re-issued with the layer as its HDR source (their bloom halo goes with the "
-              "upscaled frame; the \"crisp hud\" lines report it). Draws the layer takes get no "
-              "UI depth and no "
-              "reactive mask.");
+        "ui quality: %s (flat; the layer is %s) -- %s",
+        uiQualityLabel(target),
+        detail::g_uiLayerCrispOn ? "live" : uiLayerNotLiveReasonFor(g_target, g_temporal, g_jitterAsShipped, g_stoodDown)
+                                          ? uiLayerNotLiveReasonFor(g_target, g_temporal, g_jitterAsShipped, g_stoodDown)
+                                          : "not live: the HDR HUD path stood down",
+        flatAa ? "panels: the game's own panel formula makes every render-to-texture panel at the display's size "
+                 "times the target, whatever the render size, from the next panel init or view change (the \"ui "
+                 "quality: panels (flat)\" lines give the factor); cockpit HUD: the holo panels, the flight HUD and the "
+                 "target sprite (not the holograms, which stay in the frame) are drawn unjittered into an HDR layer at the display's size times "
+                 "the target, tonemapped by the game's own tonemap draw re-issued over it, and composited after the "
+                 "resolve and the sharpening, at the game's output copy (the \"flat ui layer\" lines count them)."
+               : "waits: anti-aliasing is off, so the panels stay at the game's own size and the cockpit HUD in the "
+                 "game's frame until it is on.");
 }
 
 int uiLayerTargetKind() {
@@ -4886,141 +4118,7 @@ int uiLayerTargetKind() {
     return detail::g_uiLayerTargetKindCache;
 }
 
-// --------------------------------- the VR world route's re-issue (ui_layer.h)
-//
-// On a frame the route owns the world, the 2D screen's composite is decided here in the route's mode
-// (ui_layer_math.h uiLayerWorldRouteMode): the decision's tests run as for any opaque, no-depth eye draw, and the
-// draw that passes them is NOT taken -- uiLayerDecide returns false, the game's own draw lands in its eye image as
-// it always did (the game's post pass copies that image on, and a refused re-issue leaves the eye whole for the
-// eye route), and vscreen.cpp then issues it once more into the eye's layer (worldScreenReissue ->
-// uiLayerWorldReissueBegin / End) with the route's mipped copy of the resolved screen at PS slot 0 and a
-// trilinear sampler like the game's. Everything the re-issue changes goes back at End; any refusal leaves the
-// game's state untouched, is counted by reason and named (the first eight distinct reasons, once each), and the
-// eye route serves that eye.
-
 namespace {
-
-// The decided draw, held from its decision until the re-issue right after the game's own issue. One at a time,
-// render thread only; a stale one (its draw was swallowed) is overwritten by the next decision or dropped by
-// vscreen's scope and never fires.
-struct WorldReissue {
-    bool pending = false;  // decided: the game's draw runs as it always did, then is issued once more into the layer
-    bool active = false;   // Begin bound the layer and the mipped screen; End puts everything back
-    bool changed = false;  // Begin took PS slot 0 off the game's draw (the saved pair below is what to put back)
-    int eye = -1;
-    uint64_t seq = 0;
-    const void* targetRes = nullptr;  // the game's eye image the draw writes (identity only)
-    uint32_t targetW = 0, targetH = 0;
-    float jx = 0.0f, jy = 0.0f;       // this frame's jitter, in the target's pixels (0 while the eye shift is off)
-    UiBlendShape shape = UiBlendShape::kOpaque;
-    void* screenRes = nullptr;                    // the draw's PS slot 0 texture at the decision (identity only)
-    ID3D11ShaderResourceView* mipsSrv = nullptr;  // vrWorldMipsScreen's, valid for this frame (no reference held)
-    ID3D11SamplerState* sampler = nullptr;        // vrWorldMipsSampler's, cached by the mips module (none held)
-    // What Begin took off the game's PS slot 0 (references held), put back at End.
-    ID3D11ShaderResourceView* savedSrv = nullptr;
-    ID3D11SamplerState* savedSampler = nullptr;
-};
-WorldReissue g_reissue;
-FaultBudget g_worldBudget("uiLayer.worldReissue", 4);
-UiWorldReasonLog g_worldReasons;
-bool g_worldReissueNoted[2] = {};
-
-void worldReleaseSaved(WorldReissue& r) {
-    if (r.savedSrv) r.savedSrv->Release();
-    if (r.savedSampler) r.savedSampler->Release();
-    r.savedSrv = nullptr;
-    r.savedSampler = nullptr;
-}
-
-// Forget a pending or active re-issue: the frame boundary, shutdown.
-void worldReissueReset() {
-    worldReleaseSaved(g_reissue);
-    g_reissue = WorldReissue{};
-    detail::g_uiLayerWorldReissue = false;
-}
-
-// One refusal: counted by reason (the decision's own refusals are counted in decided[kScreen][...] as for any
-// family) and, the first kUiWorldReasonLines distinct ones, named once each.
-void worldRefuse(int eye, uint16_t id) {
-    if (id < static_cast<uint16_t>(UiWorldRefuse::kCount)) ++g_win.worldRefused[id];
-    if (!g_worldReasons.first(id)) return;
-    char line[320];
-    uiWorldFormatRefusal(line, sizeof(line), eye, id);
-    Log::get().note("%s", line);
-}
-
-// PS slot 0 of the decided draw -- the screen texture and the game's sampler -> the route's mipped copy of the
-// screen and the trilinear sampler like the game's, or why not. The mips module copies and mips the screen once a
-// frame (a second eye's call is a cache hit).
-UiWorldRefuse worldReissueSources(ID3D11DeviceContext* ctx, uint64_t seq, WorldReissue* plan) {
-    Ptr<ID3D11ShaderResourceView> srv;
-    ctx->PSGetShaderResources(0, 1, &srv);
-    Ptr<ID3D11Resource> res;
-    if (srv) srv->GetResource(&res);
-    Ptr<ID3D11Texture2D> tex;
-    if (res) res.As(&tex);
-    if (!tex) return UiWorldRefuse::kNoSource;
-    Ptr<ID3D11SamplerState> smp;
-    ctx->PSGetSamplers(0, 1, &smp);
-    if (!smp) return UiWorldRefuse::kNoSampler;
-    ID3D11ShaderResourceView* mips = vrWorldMipsScreen(ctx, tex.Get(), seq);
-    if (!mips) return UiWorldRefuse::kMipsNull;
-    Ptr<ID3D11Device> dev;
-    ctx->GetDevice(&dev);
-    D3D11_SAMPLER_DESC sd{};
-    smp->GetDesc(&sd);
-    ID3D11SamplerState* mip = dev ? vrWorldMipsSampler(dev.Get(), sd) : nullptr;
-    if (!mip) return UiWorldRefuse::kSamplerNull;
-    plan->screenRes = res.Get();  // identity only: the game holds the texture
-    plan->mipsSrv = mips;
-    plan->sampler = mip;
-    return UiWorldRefuse::kNone;
-}
-
-// The route's screen draw passed every test of the decision: check what the re-issue needs from the draw's own
-// bindings and, when it has them, hold the draw for the re-issue that follows the game's own issue. Never a take.
-// A curved screen (fix.panel_curvature: the game's draw is substituted with the strip, vscreen.cpp) is planned like a flat one:
-// the re-issue repeats whatever the game's draw became (a quad, or the strip through panel_curve.h panelCurveReissue), and the
-// plan's checks are about bindings the two share (the depth state, the blend, the texture and the sampler at PS slot 0).
-void worldReissuePlan(ID3D11DeviceContext* ctx, const UiLayerDrawFacts& f, uint64_t seq,
-                      float jx, float jy) {
-    UiWorldRefuse why = UiWorldRefuse::kNone;
-    WorldReissue plan;
-    if (f.ds.tests() || f.ds.writes()) {
-        why = UiWorldRefuse::kDepthState;
-    } else if (f.blend != UiBlendShape::kOpaque) {
-        why = UiWorldRefuse::kNotOpaque;
-    } else {
-        // The mips' copy and every call below go through the hooked vtable: vscreen's hooks step aside for them.
-        // The scope is OUTSIDE the guard -- an SEH fault does not unwind a destructor inside it.
-        VrWorldInternalScope internal;
-        const bool ran = guardedBudget(g_worldBudget, [&] { why = worldReissueSources(ctx, seq, &plan); });
-        if (!ran) why = UiWorldRefuse::kFault;
-    }
-    if (why != UiWorldRefuse::kNone) {
-        worldRefuse(f.eye, uiWorldReasonId(why));
-        return;
-    }
-    plan.eye = f.eye;
-    plan.seq = seq;
-    plan.targetRes = g_tc.info.resource;
-    plan.targetW = g_tc.info.a;
-    plan.targetH = g_tc.info.b;
-    plan.jx = jx;
-    plan.jy = jy;
-    plan.shape = f.blend;
-    plan.pending = true;
-    g_reissue = plan;
-    detail::g_uiLayerWorldReissue = true;
-}
-
-// The game's PS slot 0, put back (raw: the binding shadow never saw the change).
-void worldRestoreSources(ID3D11DeviceContext* ctx, const WorldReissue& plan) {
-    ID3D11ShaderResourceView* srv = plan.savedSrv;
-    vScreenPSSetShaderResourcesRaw(ctx, 0, 1, &srv);
-    ID3D11SamplerState* smp = plan.savedSampler;
-    ctx->PSSetSamplers(0, 1, &smp);
-}
 
 // The scope mark's identification evidence for its first-seen line, whatever the decision came to (a decline's too): the readout atlas the family's key found, by size and PS slot (the
 // flight checks it against 3525x3133 in slot 2; no code depends on the size), the blend as the game states it with a note where the target's lack of alpha read destination alpha as
@@ -5062,11 +4160,6 @@ void appendScopeMarkIdentity(char* detail, size_t cap, const UiBlendRt* gameBlen
 
 }  // namespace
 
-static_assert(static_cast<uint32_t>(UiMarkDepth::kUntested) == scopezoom::kMarkPathUntested && static_cast<uint32_t>(UiMarkDepth::kSeeded) == scopezoom::kMarkPathSeeded &&
-                  static_cast<uint32_t>(UiMarkDepth::kSeededReadOnly) == scopezoom::kMarkPathSeededReadOnly && static_cast<uint32_t>(UiMarkDepth::kTestsOff) == scopezoom::kMarkPathTestsOff &&
-                  static_cast<uint32_t>(UiMarkDepth::kRefused) == scopezoom::kMarkPaths,
-              "the press line's mark depth paths are the layer's");
-
 bool uiLayerDecide(ID3D11DeviceContext* ctx, int familyInt, bool verdictForwards,
                    bool substituted, int knownEye) {
     g_lastDecision = 0;
@@ -5087,12 +4180,6 @@ bool uiLayerDecide(ID3D11DeviceContext* ctx, int familyInt, bool verdictForwards
     g_draw.ds = UiDsEffect{};
     g_draw.stencilRead = 0;
     g_draw.shape = UiBlendShape::kRefused;
-    if (familyInt != static_cast<int>(UiLayerFamily::kAfterUi)) {
-        // A decision of a real family forgets a re-issue still pending from an earlier draw. The after-UI retry's
-        // decisions run between a draw's own decision and its re-issue, and leave it alone.
-        g_reissue.pending = false;
-        detail::g_uiLayerWorldReissue = false;
-    }
     if (!ctx || familyInt <= 0 || familyInt >= static_cast<int>(UiLayerFamily::kCount)) return false;
     const UiLayerFamily family = static_cast<UiLayerFamily>(familyInt);
     // The on-foot maps gate's count of the 2D screen composites this decision SEES (ui_maps_math.h UiMapsWindow::screenDraws): every
@@ -5108,11 +4195,8 @@ bool uiLayerDecide(ID3D11DeviceContext* ctx, int familyInt, bool verdictForwards
     f.worldScreen = g_screenHeld == 1;
     // The VR world route owns this frame's world: the 2D screen composite is re-issued into the layer, not taken
     // (asked for that family alone).
-    f.worldRoute = family == UiLayerFamily::kScreen && vrWorldRouteLayerMayTake();
     // The two halves are independent: the weapons fire is its own, every other family fix.ui_quality's.
     f.familyEnabled = uiLayerFamilyEnabled(family, detail::g_uiQualityLive, g_weaponsLive, g_rippleLive);
-    // The scope's gunsight mark has a stand-down of its own beside the weapons half's, for the press of the sights it happened in: the mark goes back to the scene alone.
-    if (family == UiLayerFamily::kScopeMark && markStoodDown()) f.familyEnabled = false;
     // The ripple's first-draw checks (R1): until both pass the 820E draw stays in the scene, and a failure stands the ripple down to stock.
     if (family == UiLayerFamily::kShieldRipple && f.familyEnabled) f.familyEnabled = rippleR1Allows(ctx);
     if (family == UiLayerFamily::kScreen) ++g_win.screenAsked;
@@ -5160,7 +4244,7 @@ bool uiLayerDecide(ID3D11DeviceContext* ctx, int familyInt, bool verdictForwards
                 const UiLayerSize ls = uiLayerSize(g_eye[f.eye].door.fullW, g_eye[f.eye].door.fullH, layerTarget());
                 sceneLayerW = ls.w;
                 sceneLayerH = ls.h;
-                f.layerWider = uiLayerSceneLinesFit(ls.w, ls.h, g_tc.info.a, g_tc.info.b, runtimeFlatProfile());
+                f.layerWider = uiLayerSceneLinesFit(ls.w, ls.h, g_tc.info.a, g_tc.info.b, true);
             }
             // The crisp take's publication deadline (review crisp-hud-phase3-
             // 2026-09-28, the missing ship/target mesh holograms): the game's
@@ -5196,19 +4280,8 @@ bool uiLayerDecide(ID3D11DeviceContext* ctx, int familyInt, bool verdictForwards
         ID3D11RenderTargetView* rtvs[D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT] = {};
         ID3D11DepthStencilView* dsv = nullptr;
         ID3D11UnorderedAccessView* uavs[D3D11_PS_CS_UAV_REGISTER_COUNT] = {};
-        if (g_mapRun.core.held) {
-            // A run of map sprites is held: the context has the layer's one target and the eye's D16, and the game's are the run's (map_run_core.h). The decision reads the game's, as it
-            // did before the run existed; no UAV is bound on a held run.
-            for (int i = 0; i < D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT; ++i) {
-                rtvs[i] = g_mapRun.rtv[i];
-                if (rtvs[i]) rtvs[i]->AddRef();
-            }
-            dsv = g_mapRun.dsv;
-            if (dsv) dsv->AddRef();
-        } else {
-            ctx->OMGetRenderTargetsAndUnorderedAccessViews(D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT, rtvs,
-                                                           &dsv, 0, D3D11_PS_CS_UAV_REGISTER_COUNT, uavs);
-        }
+        ctx->OMGetRenderTargetsAndUnorderedAccessViews(D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT, rtvs,
+                                                       &dsv, 0, D3D11_PS_CS_UAV_REGISTER_COUNT, uavs);
         bool anyUav = false;
         for (auto* u : uavs) {
             if (u) {
@@ -5221,8 +4294,6 @@ bool uiLayerDecide(ID3D11DeviceContext* ctx, int familyInt, bool verdictForwards
         DXGI_FORMAT dsFmt = DXGI_FORMAT_UNKNOWN;
         dsState = dsStateOfNoted(ctx, dsv, &ref, &dsFmt);
         f.ds = uiLayerDsEffect(dsState, dsv != nullptr);
-        // The System Map's grid lies at viewport depth 0, drawn before most bodies: it takes no test in the layer, and the bodies are cut out of the layer after it (mapBodiesPunch).
-        if (family == UiLayerFamily::kMapGrid) f.ds.depthTest = f.ds.stencilTest = false;
         const bool markFamily = family == UiLayerFamily::kScopeMark;
         if (f.ds.tests()) {
             // The scope mark alone may test a view bound read-only, and only when the draw writes nothing (uiScopeMarkWritesNothing): its copy is then tested as the game's view was.
@@ -5373,19 +4444,6 @@ bool uiLayerDecide(ID3D11DeviceContext* ctx, int familyInt, bool verdictForwards
     g_lastDecision = static_cast<int>(d);
     ++g_decisionCount;
     if (family == UiLayerFamily::kWeaponsFire) noteWeaponPair(bindingShaderHash(BindSlot::Vs), bindingShaderHash(BindSlot::Ps), d);
-    if (uiLayerWorldRouteMode(family, f.worldScreen, f.worldRoute)) {
-        // The route's mode: never a take. A draw that passed every test is held for the re-issue after the game's
-        // own issue (counted when it lands, as a re-issue -- not as "redirected": the layer took nothing from the
-        // game's frame); one the tests refused is counted and named as any refusal, and the eye route serves it.
-        if (uiLayerWorldCount(d, true) == UiWorldCount::kReissue) {
-            worldReissuePlan(ctx, f, seq, jx, jy);
-        } else {
-            ++g_win.decided[static_cast<size_t>(family)][static_cast<size_t>(d)];
-            noteFamily(family, d, detail);
-            worldRefuse(f.eye, uiWorldReasonId(d));
-        }
-        return false;
-    }
     ++g_win.decided[static_cast<size_t>(family)][static_cast<size_t>(d)];
     noteFamily(family, d, detail);
     if (d != UiLayerDecision::kRedirect) return false;
@@ -5454,37 +4512,6 @@ void uiLayerEnd(ID3D11DeviceContext* ctx) {
     detail::g_uiLayerRedirecting = false;
 }
 
-void uiLayerMapRunEndSlow(ID3D11DeviceContext* ctx) {
-    if (!g_mapRun.core.held || g_mapRun.thread != GetCurrentThreadId()) return;
-    if (!ctx) ctx = g_mapRun.ctx;
-    if (ctx != g_mapRun.ctx) return;
-    g_mapRun.core.end();
-    mapRunRebind(ctx);
-    mapRunCount();
-}
-
-void uiLayerMapRunDrop() {
-    if (!g_mapRun.core.held) return;
-    g_mapRun.core.drop();
-    mapRunReleaseRefs();
-    mapRunCount();
-}
-
-bool uiLayerMapRunGameSet(ID3D11DeviceContext* ctx, uint32_t n, ID3D11RenderTargetView* const* rtvs, ID3D11DepthStencilView* dsv, bool hasUav) {
-    if (!g_mapRun.core.held || ctx != g_mapRun.ctx || g_mapRun.thread != GetCurrentThreadId()) return false;
-    const maprun::GameSet r = g_mapRun.core.onGameSet(n, reinterpret_cast<const void* const*>(rtvs), dsv, hasUav);
-    if (r == maprun::GameSet::kDrop) mapRunReleaseRefs();   // the game's call replaces the targets; nothing is bound back
-    mapRunCount();
-    return r == maprun::GameSet::kKeep;
-}
-
-bool uiLayerMapRunGameSetsOwn(ID3D11DeviceContext* ctx, uint32_t n, ID3D11RenderTargetView* const* rtvs, ID3D11DepthStencilView* dsv) {
-    if (!g_mapRun.core.held || ctx != g_mapRun.ctx || g_mapRun.thread != GetCurrentThreadId()) return false;
-    if (!g_mapRun.core.onOwnSet(n, reinterpret_cast<const void* const*>(rtvs), dsv)) return false;
-    mapRunCount();
-    return true;
-}
-
 bool uiLayerMultiplyBegin(ID3D11DeviceContext* ctx) {
     if (!g_draw.decided || g_draw.shape != UiBlendShape::kMultiply) return false;
     return beginGuarded(ctx, 1);
@@ -5496,19 +4523,6 @@ bool uiLayerWriteBackBegin(ID3D11DeviceContext* ctx) {
     if (!g_draw.holoRestoreOk) return false;
     if (!g_draw.decided || !g_draw.counted || !g_draw.ds.writes() || g_draw.active || !ctx)
         return false;
-    // The Galaxy Map's sprites and canvases write the stencil's bit 0x04 and nothing reads it: in the census of all three captured frames the only draws that test stencil are
-    // FC1193AFFC596F74 at #1 and #2, and each eye's depth-stencil is cleared with depth and stencil immediately before them. Going back to the game's buffer for a sprite would end the run of sprites (map_run_core.h), whose single bind is what keeps the private D16 and the game's depth-stencil from alternating; the write-backs' own alternation was one of two, the other was restore() (docs/galaxy-map-vr-2026-11-03.md, "After the fifth flight").
-    // Flat keeps its write-backs.
-    if (mapui::vrOpen() && (g_draw.family == UiLayerFamily::kMapCanvas || g_draw.family == UiLayerFamily::kMapSprite)) {
-        static bool said = false;
-        if (!said) {
-            said = true;
-            Log::get().note("galaxy map: the stencil write-backs of the map's sprites and canvases are off while the map is open in VR (nothing reads the bit they write; the 30 s line counts them)");
-        }
-        mapui::g_writeBackDeclined.fetch_add(1, std::memory_order_relaxed);
-        return false;
-    }
-    uiLayerMapRunEnd(ctx);   // the colourless re-issue reads the context's targets as the game's: a held run is over (the sprites' own are declined above)
     bool ok = false;
     guarded("uiLayer.writeBack", [&] {
         ctx->OMGetRenderTargets(D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT, g_draw.wbRtv, &g_draw.wbDsv);
@@ -5550,43 +4564,6 @@ void uiLayerWriteBackEnd(ID3D11DeviceContext* ctx) {
     if (g_draw.wbDsv) g_draw.wbDsv->Release();
     g_draw.wbDsv = nullptr;
     g_draw.wbActive = false;
-}
-
-// The Galaxy Map's second issues (galaxy_map_ui.h): the decided draw is one the layer took, in the layer's bracket for this issue (closed by uiLayerEnd).
-UiMapBegin uiLayerMapMaskBegin(ID3D11DeviceContext* ctx, UiMapIssue* out) {
-    if (!mapui::pointerOpen() || !ctx || !out || !g_draw.decided || g_draw.hdr || !g_draw.counted || g_draw.active || !mapui::isPanelVs(g_draw.vsHash)) return UiMapBegin::kNotMine;
-    if (!prepareMapMask(ctx, g_draw.eye, g_draw.seq)) return UiMapBegin::kNoMask;
-    if (!beginGuarded(ctx, 2)) return UiMapBegin::kNotMine;
-    out->mask = g_eye[g_draw.eye].maskSrv.Get();
-    out->vs = g_draw.vsHash;
-    out->eye = g_draw.eye;
-    out->seq = g_draw.seq;
-    return UiMapBegin::kBound;
-}
-
-UiMapBegin uiLayerMapDepthBegin(ID3D11DeviceContext* ctx, UiMapIssue* out) {
-    if (!mapui::vrOpen() || !ctx || !out || !g_draw.decided || !g_draw.hdr || g_draw.weapons || g_draw.ripple || !g_draw.counted || g_draw.active || !mapDepthWrites(g_draw.family)) return UiMapBegin::kNotMine;
-    const uint64_t ps = bindingShaderHash(BindSlot::Ps);
-    if (ps != mapui::kPsSprite && ps != mapui::kPsCanvas) return UiMapBegin::kNotMine;
-    if (!prepareMapDepth(ctx, g_draw.eye, g_draw.seq)) return UiMapBegin::kNoDepth;
-    if (!beginGuarded(ctx, 4)) return UiMapBegin::kNoDepth;
-    out->vs = g_draw.vsHash;
-    out->ps = ps;
-    out->eye = g_draw.eye;
-    out->seq = g_draw.seq;
-    return UiMapBegin::kBound;
-}
-
-UiMapBegin uiLayerMapProbeBegin(ID3D11DeviceContext* ctx, UiMapIssue* out) {
-    if (!mapui::pointerOpen() || !ctx || !out || !g_draw.decided || g_draw.hdr || !g_draw.counted || g_draw.active || g_draw.vsHash != mapui::kVsArrow) return UiMapBegin::kNotMine;
-    // A frame with no panel draw in this eye has a mask not cleared yet: the probe clears it, so it reads clear rather than last frame's.
-    if (!prepareMapMask(ctx, g_draw.eye, g_draw.seq)) return UiMapBegin::kNoMask;
-    if (!beginGuarded(ctx, 3)) return UiMapBegin::kNotMine;
-    out->mask = g_eye[g_draw.eye].maskSrv.Get();
-    out->vs = g_draw.vsHash;
-    out->eye = g_draw.eye;
-    out->seq = g_draw.seq;
-    return UiMapBegin::kBound;
 }
 
 // ------------------------------------- the crisp-HUD half of fix.ui_quality: the tonemap re-issue
@@ -5901,7 +4878,7 @@ ID3D11ShaderResourceView* uiLayerGlowFeed(ID3D11DeviceContext* ctx, uint64_t fra
     UiGlowFeed v = UiGlowFeed::kNotReady;
     ID3D11ShaderResourceView* out = nullptr;
     do {
-        if (!ctx || !hdr || slot >= D3D11_COMMONSHADER_INPUT_RESOURCE_SLOT_COUNT || !runtimeFlatProfile()) break;
+        if (!ctx || !hdr || slot >= D3D11_COMMONSHADER_INPUT_RESOURCE_SLOT_COUNT) break;
         const Eye& e = g_eye[0];
         const bool hudLive = e.hdrSeq == frame && e.hdrDraws && e.hdrSrv;
         if (!hudLive && !(star && star->srv)) {
@@ -5953,7 +4930,6 @@ static bool g_mergeNoted = false;
 static uint64_t g_mergeCount = 0, g_mergeDeclines = 0;
 
 static const char* hudMergeTry(ID3D11DeviceContext* ctx, ID3D11ShaderResourceView** original) {
-    if (!runtimeFlatProfile()) return "not the flat profile";
     if (!g_crispPending.pending) return "no tone admitted";
     const CrispTonePending p = g_crispPending;
     if (p.eye != 0 || p.hdrSlot < 0 || p.hdrSlot > 3) return "not eye 0's tone";
@@ -6128,51 +5104,18 @@ uint64_t uiLayerHudMergeDeclines() { return g_mergeDeclines; }
 // re-issue with the scene's bloom zeroed (uiLayerCrispToneBegin: its t2 reads zero, "M with the scene's bloom zeroed"), and composited over the frame.
 // The HUD's light is therefore in the picture twice by design and never tonemapped twice: once as its own body, once, spread by the bloom, as the halo
 // the scene's tonemap adds to the scene.
-ID3D11ShaderResourceView* uiLayerHeadsetGlowFeed(ID3D11DeviceContext* ctx, uint32_t slot, const void* hdr, UiGlowStar* star, UiHeadsetGlow* out) {
-    UiGlowFeed v = UiGlowFeed::kNotReady;
-    ID3D11ShaderResourceView* fed = nullptr;
-    UiHeadsetHud pick = UiHeadsetHud::kNoLayer;
-    int eye = -1;
-    bool hudIn = false;
-    if (ctx && hdr && slot < D3D11_COMMONSHADER_INPUT_RESOURCE_SLOT_COUNT && !runtimeFlatProfile()) {
-        uint64_t seq = 0;
-        const bool haveSeq = layerDrawJitter(0, &seq, nullptr, nullptr, nullptr, nullptr);
-        UiHeadsetHudEye facts[2];
-        for (int e = 0; e < 2; ++e) {
-            const Eye& c = g_eye[e];
-            facts[e].drawnFromH = c.hdrTarget == hdr;
-            facts[e].fresh = haveSeq && c.hdrSeq == seq && c.hdrDraws && c.hdrSrv;
-            facts[e].toned = c.hdrToneSeq == c.hdrSeq;
-            facts[e].claimed = c.hdrGlowSeq == c.hdrSeq;
-        }
-        pick = uiHeadsetHudPick(facts, &eye);
-        Eye* hud = nullptr;
-        if (pick == UiHeadsetHud::kFeed) {
-            hud = &g_eye[eye];
-            hud->hdrGlowSeq = hud->hdrSeq;
-            // The eye is claimed: the hook stops asking once no eye still waits for its first level.
-            facts[eye].claimed = true;
-            detail::g_uiLayerHudGlowPending = uiHeadsetHudWaiting(facts);
-        }
-        if (!hud && !(star && star->srv)) {
-            v = UiGlowFeed::kNoHud;
-        } else if (!guardedBudget(g_glowBudget, [&] { fed = glowFeedPass(ctx, hud, slot, hdr, v, star); })) {
-            v = UiGlowFeed::kFault;
-            fed = nullptr;
-        }
-        hudIn = fed && hud;
-    }
+ID3D11ShaderResourceView* uiLayerHeadsetGlowFeed(ID3D11DeviceContext*, uint32_t, const void*, UiGlowStar* star, UiHeadsetGlow* out) {
     if (star) {
-        if (!fed) star->applied = false;
-        star->verdict = static_cast<int>(v);
+        star->applied = false;
+        star->verdict = static_cast<int>(UiGlowFeed::kNotReady);
     }
     if (out) {
-        out->hud = static_cast<int>(pick);
-        out->eye = eye;
-        out->hudIncluded = hudIn;
-        out->verdict = static_cast<int>(v);
+        out->hud = static_cast<int>(UiHeadsetHud::kNoLayer);
+        out->eye = -1;
+        out->hudIncluded = false;
+        out->verdict = static_cast<int>(UiGlowFeed::kNotReady);
     }
-    return fed;
+    return nullptr;
 }
 
 uint64_t uiLayerHudEyeFrames(int eye) { return eye >= 0 && eye < 2 ? g_eye[eye].hdrEyeFrames : 0; }
@@ -6215,11 +5158,8 @@ bool crispTakeReady(ID3D11DeviceContext* ctx, int eye) {
 }
 
 bool weaponsTakeReady(ID3D11DeviceContext* ctx, int eye, bool forMark) {
-    // A creation failure belongs to the family that asked: the weapons fire's stands the weapons half down for the session, as it always did; the mark's stands the mark down alone, for the
-    // press (markStandDown), and leaves the weapons half untouched, so the weapons fire tries for itself at its next draw.
     const auto fail = [&](const char* why) {
-        if (forMark) markStandDown(eye, g_eye[eye].wMarkMissStreak, why);
-        else weaponsStandDown(why);
+        if (!forMark) weaponsStandDown(why);
         return false;
     };
     if (!ensureWeaponsLayerFor(ctx, eye, forMark ? "the scope's gunsight mark" : "the weapons fire")) return fail("the weapons layer could not be created");
@@ -6667,7 +5607,7 @@ bool crispToneSeenBefore(uint8_t reason, uint64_t vs, uint64_t ps) {
 
 void crispToneDecline(CrispToneDecline d, uint64_t vs, uint64_t ps) {
     ++g_win.hdrDeclined[static_cast<size_t>(d)];
-    if (runtimeFlatProfile()) flatUiTrailNoteReissue(g_draw.seq, FlatUiTrailReissue::kDeclined, static_cast<uint8_t>(d), 0);
+    flatUiTrailNoteReissue(g_draw.seq, FlatUiTrailReissue::kDeclined, static_cast<uint8_t>(d), 0);
     if (crispToneSeenBefore(static_cast<uint8_t>(d), vs, ps)) return;
     Log::get().note("crisp hud: tonemap re-issue declined (vs %016llX ps %016llX): %s. The game's "
                     "own draw ran untouched.",
@@ -6870,7 +5810,7 @@ int uiLayerCrispAdmitFlat(ID3D11DeviceContext* ctx, int hdrSlot, const void* ali
         if (why && whyN) _snprintf_s(why, whyN, _TRUNCATE, "%s", text);
         return 0;
     };
-    if (!runtimeFlatProfile() || !ctx) return say("not the flat profile");
+    if (!ctx) return say("no context");
     if (!detail::g_uiLayerCrispOn) return say("the HDR HUD path is not live");
     if (hdrSlot < 0 || hdrSlot > 3) return say("the tone pair names no HDR slot");
     uint64_t seq = 0;
@@ -7127,31 +6067,15 @@ bool uiLayerCrispToneBegin(ID3D11DeviceContext* ctx) {
         // The bindings must still be the admitted draw's own: nothing ran
         // between its admission and here but its verdict's Begin (kNone for
         // the tonemap) and the draw itself, which changes no state.
-        bool drift = false;
-        if (runtimeFlatProfile()) {
-            // The flat profile reads the context itself: on the HDR route its resolve runs inside the tone draw's own
-            // scope (treatHdr, under FlatComputeInternalScope), and the binding shadow no longer names the draw's
-            // bindings afterwards -- the 12:31 flight's "bindings ... not the admitted draw's" with vs/ps 0 every time.
-            Ptr<ID3D11RenderTargetView> rtvNow;
-            ctx->OMGetRenderTargets(1, &rtvNow, nullptr);
-            Ptr<ID3D11Resource> outNow;
-            if (rtvNow) rtvNow->GetResource(&outNow);
-            Ptr<ID3D11ShaderResourceView> srvNow;
-            ctx->PSGetShaderResources(static_cast<UINT>(p.hdrSlot), 1, &srvNow);
-            Ptr<ID3D11Resource> hdrNow;
-            if (srvNow) srvNow->GetResource(&hdrNow);
-            drift = !outNow || outNow.Get() != p.rtvRes || !hdrNow || hdrNow.Get() != p.hdrRes;
-        } else {
-            void* rtv = bindingGet(BindSlot::Rtv0);
-            ResourceInfo ri;
-            drift = !rtv || !bindingResolve(rtv, &ri) || ri.resource != p.rtvRes;
-            if (!drift) {
-                void* srv = bindingGet(static_cast<BindSlot>(static_cast<uint32_t>(BindSlot::PsSrv0) +
-                                                             static_cast<uint32_t>(p.hdrSlot)));
-                ResourceInfo si;
-                drift = !srv || !bindingResolve(srv, &si) || si.resource != p.hdrRes;
-            }
-        }
+        Ptr<ID3D11RenderTargetView> rtvNow;
+        ctx->OMGetRenderTargets(1, &rtvNow, nullptr);
+        Ptr<ID3D11Resource> outNow;
+        if (rtvNow) rtvNow->GetResource(&outNow);
+        Ptr<ID3D11ShaderResourceView> srvNow;
+        ctx->PSGetShaderResources(static_cast<UINT>(p.hdrSlot), 1, &srvNow);
+        Ptr<ID3D11Resource> hdrNow;
+        if (srvNow) srvNow->GetResource(&hdrNow);
+        const bool drift = !outNow || outNow.Get() != p.rtvRes || !hdrNow || hdrNow.Get() != p.hdrRes;
         if (drift) {
             crispToneDecline(CrispToneDecline::kStateDrift, p.vs, p.ps);
             return;
@@ -7307,23 +6231,10 @@ bool uiLayerCrispToneBegin(ID3D11DeviceContext* ctx) {
                 Log::get().note("ui layer dump: the game's scene target was not copied (%s).", why);
         }
         crispBindStep(ctx, plan.steps[0]);
-        if (p.ps == kUiPsMapTone && !runtimeFlatProfile()) {
-            const char* b2Why = "";
-            const bool patched = crispMapToneBindB2(ctx, &b2Why);
-            if (patched && !g_mapTone.onNoted) {
-                g_mapTone.onNoted = true;
-                Log::get().note("crisp hud: the map tonemap (vs %016llX ps %016llX, PS b2 %u bytes): the re-issue binds a copy of the game's b2 with cb2[1].w = -1, the additive bloom branch, "
-                                "so the zeroed bloom leaves the layer's light as the tone gives it (said once).",
-                                static_cast<unsigned long long>(p.vs), static_cast<unsigned long long>(p.ps), g_mapTone.width);
-            } else if (!patched && !g_mapTone.declineNoted) {
-                g_mapTone.declineNoted = true;
-                Log::get().note("crisp hud: the map tonemap's b2 patch declined (%s): the plain re-issue, so the layer is scaled by 1 - cb2[1].w when the game's w is not negative (said once).", b2Why);
-            }
-        }
         g_crispSave.routeSlot = routeBegin(ctx, UiRouteStage::kHdrTonemap, p.eye, p.seq);
         g_crispSave.active = true;
         ok = true;
-        if (runtimeFlatProfile()) flatUiTrailNoteReissue(p.seq, FlatUiTrailReissue::kBegun, 0, 0);
+        flatUiTrailNoteReissue(p.seq, FlatUiTrailReissue::kBegun, 0, 0);
     });
     if (!ran) {
         // A fault mid-bind: put back whatever was saved, and stand the HDR
@@ -7492,7 +6403,7 @@ void uiLayerCrispToneEnd(ID3D11DeviceContext* ctx) {
     e.chainOpen = true;
     e.hdrToneSeq = seq;
     e.wToneSeq = seq;
-    if (runtimeFlatProfile()) flatUiTrailNoteReissue(seq, FlatUiTrailReissue::kPublished, 0, seq);
+    flatUiTrailNoteReissue(seq, FlatUiTrailReissue::kPublished, 0, seq);
     e.hdrMissStreak = 0;  // a publication landed: the R1 deadline's streak resets
     if (hadWeapons) {
         // Stamped ONLY by a bracket that carried the weapons layer's content: the drop test (weaponsLayerDropped) compares it with the content's frame. The streaks reset by kind: the
@@ -7536,25 +6447,6 @@ void uiLayerCrispToneEnd(ID3D11DeviceContext* ctx) {
                             eye == 0 ? "left" : "right", plan.sourcePass ? "by tonemap difference, T(F_up + L) - T(F_up) through the game's own tonemap draw" : "by the plain add", e.w, e.h);
         }
     }
-    if (hadWeapons && e.wMarks) {
-        // The scope's gunsight mark has lines of its own, for a frame that held a mark whether or not weapons fire was in the layer too (the composite is the layer's, and the weapons
-        // lines above say it for the fire): the first eye-frame it was carried by the tonemap difference, and, at most once a press of the sights, why a frame was composited plain.
-        // The press line counts both (composites matched/plain/none).
-        static bool markEngagedNoted = false;
-        static uint32_t markPlainPress = ~0u;
-        if (plan.sourcePass && !markEngagedNoted) {
-            markEngagedNoted = true;
-            Log::get().note("scope zoom: the gunsight mark in the %s eye's weapons layer was composited by tonemap difference -- T(F_up + M) - T(F_up) through the game's own tonemap draw, "
-                            "%ux%u, the stock brightness.",
-                            eye == 0 ? "left" : "right", e.w, e.h);
-        }
-        if (!plan.sourcePass && markPlainPress != scopeZoomPressId()) {
-            markPlainPress = scopeZoomPressId();
-            Log::get().note("scope zoom: the gunsight mark in the %s eye's weapons layer was composited by the plain add in press %u of the sights (brighter than stock) -- %s; counted in the "
-                            "press line (composites matched/plain/none), one line a press.",
-                            eye == 0 ? "left" : "right", markPlainPress, plainWhy ? plainWhy : "the matched composite was not planned for the frame");
-        }
-    }
     if (!crispToneSeenBefore(static_cast<uint8_t>(CrispToneDecline::kCount), vs, ps)) {
         Log::get().note("crisp hud: tonemap re-issue engaged (%s, vs %016llX ps %016llX) -- the %s "
                         "eye's HDR HUD layer (%ux%u) is tonemapped into its 8-bit layer at ps t%d, "
@@ -7565,27 +6457,11 @@ void uiLayerCrispToneEnd(ID3D11DeviceContext* ctx) {
     }
 }
 
-// ------------------------------- the VR world route's re-issue: Begin, End, the door's preflight (ui_layer.h)
-
-UiLayerWorldStats uiLayerWorldStats() {
-    UiLayerWorldStats s;
-    s.screenAsked = g_win.screenAsked;
-    const size_t screen = static_cast<size_t>(UiLayerFamily::kScreen);
-    static_assert(static_cast<size_t>(UiLayerDecision::kCount) <= 24, "UiLayerWorldStats::screenDecided is 24 wide");
-    static_assert(static_cast<size_t>(UiWorldRefuse::kCount) <= 16, "UiLayerWorldStats::refused is 16 wide");
-    for (size_t d = 0; d < static_cast<size_t>(UiLayerDecision::kCount); ++d) s.screenDecided[d] = g_win.decided[screen][d];
-    s.reissued = g_win.worldReissued;
-    s.lostDraws = g_win.worldLeftDraws;
-    for (size_t r = 0; r < static_cast<size_t>(UiWorldRefuse::kCount); ++r) s.refused[r] = g_win.worldRefused[r];
-    return s;
-}
-
 bool uiLayerWeaponsLive() { return g_weaponsLive; }
 bool uiLayerRippleLive() { return g_rippleLive; }
 
 bool uiLayerWorldScreenHeld() { return g_screenHeld == 1; }
 
-bool uiLayerLiveForWorldRoute() { return detail::g_uiQualityLive; }
 
 const char* uiLayerNotLiveReason() {
     return uiLayerNotLiveReasonFor(g_target, g_temporal, g_jitterAsShipped, g_stoodDown);
@@ -7593,180 +6469,14 @@ const char* uiLayerNotLiveReason() {
 
 void uiLayerSetMapsGateForTest(bool on) { g_maps.keyCfg = on ? UiMapsKey::On : UiMapsKey::Off; }
 
-void uiLayerWorldReissueAbandon() {
-    g_reissue.pending = false;
-    detail::g_uiLayerWorldReissue = false;
-}
-
-// Right after the game's own issue of the decided screen draw (vscreen.cpp, worldScreenReissue): the layer
-// bound for one more issue of it. The game's draw is never touched; false leaves the game's state exactly as it
-// was and the eye to the eye route.
-bool uiLayerWorldReissueBegin(ID3D11DeviceContext* ctx) {
-    detail::g_uiLayerWorldReissue = false;
-    if (!g_reissue.pending || !ctx) return false;
-    WorldReissue plan = g_reissue;
-    g_reissue = WorldReissue{};
-    if (plan.eye < 0 || plan.eye > 1) return false;
-    UiWorldRefuse why = UiWorldRefuse::kNone;
-    {
-        // Every call below goes through the hooked vtable or a raw entry: vscreen's hooks step aside. The scope is
-        // OUTSIDE every guard -- an SEH fault does not unwind a destructor inside one.
-        VrWorldInternalScope internal;
-        if (!detail::g_uiQualityLive || uiLayerIssueBlocked()) {
-            why = UiWorldRefuse::kBeginRefused;
-        } else if (uiLayerTargetKind() == 0 || g_tc.info.resource != plan.targetRes) {
-            // Nothing ran between the decision and here but the game's own draw and its verdict's state.
-            why = UiWorldRefuse::kStateChanged;
-        } else {
-            bool same = false;
-            const bool ran = guardedBudget(g_worldBudget, [&] {
-                Ptr<ID3D11ShaderResourceView> srv;
-                ctx->PSGetShaderResources(0, 1, &srv);
-                Ptr<ID3D11Resource> res;
-                if (srv) srv->GetResource(&res);
-                same = res.Get() == plan.screenRes;
-            });
-            if (!ran) why = UiWorldRefuse::kFault;
-            else if (!same) why = UiWorldRefuse::kStateChanged;
-        }
-        if (why == UiWorldRefuse::kNone) {
-            // The decided draw, as beginInner reads it: the eye's layer, the map and the jitter cancel, the opaque
-            // conversion of the game's own blend, no depth target. beginGuarded saves the game's targets,
-            // viewports, scissor and blend and puts them back itself on a refusal or a fault.
-            g_draw.decided = true;
-            g_draw.counted = false;
-            g_draw.hdr = false;
-            g_draw.weapons = false;
-            g_draw.ripple = false;
-            g_draw.reissue = true;  // the route's: the game's own draw lands in its eye image, this one is not a take
-            g_draw.holoPsHash = 0;
-            g_draw.holoOriginal = nullptr;
-            g_draw.holoPatched = nullptr;
-            g_draw.holoRestoreOk = true;
-            g_draw.ds = UiDsEffect{};
-            g_draw.stencilRead = 0;
-            g_draw.rawDepthWritePotential = false;
-            g_draw.rawStencilWritePotential = false;
-            g_draw.eye = plan.eye;
-            g_draw.family = UiLayerFamily::kScreen;
-            g_draw.seq = plan.seq;
-            g_draw.targetRes = plan.targetRes;
-            g_draw.targetW = plan.targetW;
-            g_draw.targetH = plan.targetH;
-            g_draw.shape = plan.shape;
-            g_draw.jx = plan.jx;
-            g_draw.jy = plan.jy;
-            if (!beginGuarded(ctx, 0)) {
-                g_draw.decided = false;
-                why = UiWorldRefuse::kBeginRefused;
-            } else {
-                // Then the two bindings that make it the route's draw: the mipped screen and the trilinear
-                // sampler, both at PS slot 0. The game's own pair is held and put back at End.
-                const bool bound = guardedBudget(g_worldBudget, [&] {
-                    ctx->PSGetShaderResources(0, 1, &plan.savedSrv);
-                    ctx->PSGetSamplers(0, 1, &plan.savedSampler);
-                    plan.changed = true;
-                    ID3D11ShaderResourceView* mips = plan.mipsSrv;
-                    vScreenPSSetShaderResourcesRaw(ctx, 0, 1, &mips);
-                    ID3D11SamplerState* sampler = plan.sampler;
-                    ctx->PSSetSamplers(0, 1, &sampler);
-                });
-                if (!bound) {
-                    // Put back what was changed, the layer's own state included, and leave the eye alone.
-                    if (plan.changed) guarded("uiLayer.worldUnbind", [&] { worldRestoreSources(ctx, plan); });
-                    uiLayerEnd(ctx);
-                    g_draw.decided = false;
-                    why = UiWorldRefuse::kFault;
-                } else {
-                    plan.active = true;
-                }
-            }
-        }
-    }
-    if (why != UiWorldRefuse::kNone) {
-        worldReleaseSaved(plan);
-        worldRefuse(plan.eye, uiWorldReasonId(why));
-        return false;
-    }
-    plan.pending = false;  // decided -> active: a second Begin without a new decision finds nothing to do
-    g_reissue = plan;
-    return true;
-}
-
-// The game's draw has been issued once more: every binding Begin changed goes back, and the route is told which
-// eye the layer took. Safe without a Begin.
-void uiLayerWorldReissueEnd(ID3D11DeviceContext* ctx, bool landed) {
-    if (!g_reissue.active || !ctx) return;
-    WorldReissue plan = g_reissue;
-    g_reissue = WorldReissue{};
-    const bool wasDown = g_stoodDown;
-    bool putBack = true;
-    {
-        VrWorldInternalScope internal;
-        putBack = guarded("uiLayer.worldEnd", [&] {
-            if (plan.changed) worldRestoreSources(ctx, plan);
-        });
-        uiLayerEnd(ctx);  // the layer's own: the game's targets, viewports, scissor and blend back, references released
-    }
-    worldReleaseSaved(plan);
-    g_draw.decided = false;
-    g_draw.counted = false;
-    g_draw.reissue = false;
-    if (!putBack) standDown("a fault while putting the game's texture and sampler back after the world route's re-issue");
-    if (!putBack || (g_stoodDown && !wasDown)) {
-        // The state could not be trusted back: the eye is not the layer's (the eye route serves it, or the layer
-        // stood down and the route lets go at the boundary).
-        worldRefuse(plan.eye, uiWorldReasonId(UiWorldRefuse::kFault));
-        return;
-    }
-    if (!landed) {
-        // The draw between Begin and End did not happen (a fault in the curved screen's strip): nothing is in the layer for this
-        // eye, so it is not the route's.
-        worldRefuse(plan.eye, uiWorldReasonId(UiWorldRefuse::kFault));
-        return;
-    }
-    ++g_win.worldReissued;
-    g_eye[plan.eye].worldSeq = plan.seq;
-    vrWorldRouteNoteEyeTaken(static_cast<uint32_t>(plan.eye), plan.seq);
-    if (!g_worldReissueNoted[plan.eye]) {
-        g_worldReissueNoted[plan.eye] = true;
-        Log::get().note(
-            "vr world route: the layer re-issued the %s eye's 2D screen draw into its %ux%u layer from the mipped, "
-            "resolved screen (sequence %llu) -- the game's own draw still lands in its eye image, and the door runs "
-            "layer-only for this eye while the route owns the world.",
-            plan.eye == 0 ? "left" : "right", g_eye[plan.eye].w, g_eye[plan.eye].h,
-            static_cast<unsigned long long>(plan.seq));
-    }
-}
-
-// The door's preflight (native_temporal.cpp treat(), before it commits an eye to layer-only): would the composite
-// certainly run over `frame` for this eye? 0 when it would, else a UiWorldDoorGap.
-int uiLayerWorldDoorGap(uint64_t sequence, uint32_t eye, ID3D11Texture2D* frame) {
-    if (eye > 1 || !frame) return static_cast<int>(UiWorldDoorGap::kNoLayer);
-    const Eye& e = g_eye[eye];
-    UiWorldDoorFacts f;
-    f.live = detail::g_uiQualityLive;
-    f.layerMade = e.srv && e.rtv && e.w && e.h;
-    f.holdsContent = e.seq == sequence && e.draws != 0;
-    f.alreadyComposited = e.compositedSeq == sequence;
-    f.runtimeDisabled = graphicsRuntimeDisabled();
-    f.canComposite = f.live && doorCanComposite(frame);
-    D3D11_TEXTURE2D_DESC d{};
-    frame->GetDesc(&d);
-    const float whole[4] = {0.0f, 0.0f, 1.0f, 1.0f};
-    f.aspectMatches = uiLayerRegionMatches(d.Width, d.Height, whole, e.w, e.h);
-    return static_cast<int>(uiWorldDoorGap(f));
-}
-
 // ---- the on-foot maps gate: what the door and the draw path ask (ui_layer.h; ui_maps_math.h)
 
 void uiLayerMapsNoteRecognised() { ++g_maps.win.recognised; }
 
-// The layer holds the eye's whole picture for this sequence. The route's re-issued world first (unchanged); then, with the key on
+// The layer holds the eye's whole picture for this sequence. With the key on
 // and the naming deciding the gate, a 2D screen the layer TOOK while nothing else went into an eye-sized target. Asked by the
 // temporal door and again by the sharpen door, so each eye and sequence is counted once.
 bool uiLayerDoorLayerOnly(uint32_t eye, uint64_t sequence) {
-    if (vrWorldRouteDoorLayerOnly(eye, sequence)) return true;
     if (!detail::g_uiLayerMapsOn || eye > 1) return false;
     Maps& m = g_maps;
     const uint32_t eyeDraws = vScreenEyeDrawsThisFrame();
@@ -7969,8 +6679,6 @@ bool uiLayerNoteOther(ID3D11DeviceContext* ctx, uint32_t count, bool verdictForw
         // and the held world-screen identity -- which the kAfterUi family
         // alone never saw.
         if (!uiLayerAfterWritePreserved(excluded, g_screenHeld == 1, panelSized)) {
-            // Left in the game's frame: lost while the VR world route owns this eye (the layer is the whole eye).
-            if (g_eye[takenEye].worldSeq == g_lastRedirectSeq) ++g_win.worldLeftDraws;
             return false;
         }
     }
@@ -8000,7 +6708,6 @@ bool uiLayerNoteOther(ID3D11DeviceContext* ctx, uint32_t count, bool verdictForw
     }
     if (uiLayerAfterWriteDecide(eyeSizedInput) == UiAfterWriteDecision::kPostPass) {
         ++g_win.afterPostPass;
-        if (g_eye[takenEye].worldSeq == g_lastRedirectSeq) ++g_win.worldLeftDraws;
         for (uint32_t i = 0; i < g_afterSeenCount; ++i) {
             if (g_afterSeen[i].kind == 'P' && g_afterSeen[i].vs == vs && g_afterSeen[i].ps == ps) return false;
         }
@@ -8025,7 +6732,6 @@ bool uiLayerNoteOther(ID3D11DeviceContext* ctx, uint32_t count, bool verdictForw
                                     substituted, takenEye);
     if (!took) {
         ++g_win.afterDeclined;
-        if (g_eye[takenEye].worldSeq == g_lastRedirectSeq) ++g_win.worldLeftDraws;  // lost under the route, as above
     }
     return took;
 }
@@ -8098,7 +6804,7 @@ void uiLayerDoorSeen(uint64_t sequence, uint32_t eye, ID3D11Texture2D* source) {
         }
         D3D11_TEXTURE2D_DESC d{};
         source->GetDesc(&d);
-        e.doorFormat = uiLayerFrameView(d.Format, runtimeFlatProfile());
+        e.doorFormat = uiLayerFrameView(d.Format, true);
         if (d.Width != e.door.fullW || d.Height != e.door.fullH) {
             if (e.door.fullW && e.door.fullH) openSizeChange(e.door.fullW, e.door.fullH, d.Width, d.Height);
             if (detail::g_uiLayerLive) {
@@ -8136,60 +6842,19 @@ const void* uiLayerSubmittedTarget(uint32_t eye) {
     return eye <= 1 ? g_eye[eye].submitted : nullptr;
 }
 
-// F198: the submitted textures with their sizes, for the eye source 'S' (submitted_eye.h). Plain state: treat (which insists on the render thread) writes it and the
-// draws on that thread read it. The edge token is the render-mode and the on-foot edge counters together.
-namespace {
-submittedeye::Tracker g_submittedEyes;
-}  // namespace
-
-void uiLayerNoteSubmittedSized(uint32_t eye, const void* submitted, uint32_t width, uint32_t height) {
-    if (eye > 1) return;
-    const uint64_t edge = (static_cast<uint64_t>(g_nativeModeEdges.load(std::memory_order_relaxed)) << 32) | nativeOnFootEdges();
-    g_submittedEyes.note(static_cast<int>(eye), submitted, width, height, edge);
-}
-
-int uiLayerEyeOfSubmitted(const void* res) {
-    return g_submittedEyes.eyeOf(res);
-}
-
 bool uiLayerDoorFromPass(uint32_t eye) {
     return eye <= 1 && g_eye[eye].doorFromPass;
 }
 
-// F26: the eye check's re-arm on a native on-foot mode change. The eye tables are reset on each change; a mismatch is tolerated for
-// kEyeSwapPersist composites after it (kEyeRearmWindow composites counts the window), and only a mismatch that persists stands down.
-uint32_t g_eyeEdgeSeen = 0;             // nativeOnFootEdges() at the last composite
-uint32_t g_eyeSinceRearm = 1u << 30;    // composites since the last re-arm (huge: none in force)
-uint32_t g_eyeSwapStreak = 0;           // consecutive swapped composites (F30: at every composite, re-arm or not)
-uint32_t g_eyeRearmSeen = 0;            // F30: g_nativeModeEdges at the last frame boundary
-constexpr uint32_t kEyeRearmWindow = 2000, kEyeSwapPersist = 30;
 ID3D11Texture2D* uiLayerComposite(uint64_t sequence, uint32_t eye, ID3D11Texture2D* frame,
                                   const uint32_t region[4], const float layerUv[4], bool ownedFrame, bool resolved) {
     // The flat adapter's ask for this composite (uiLayerFlatSetEdgeSmoothing), taken whatever happens below so it never carries to another call.
-    const HudAaMode aaMode = !runtimeFlatProfile() ? g_hudAaVr   // VR: the key's, both eyes
-                                                    : (g_flatEdge.ask ? g_flatEdge.mode : HudAaMode::kOff);
+    const HudAaMode aaMode = g_flatEdge.ask ? g_flatEdge.mode : HudAaMode::kOff;
     g_flatEdge.ask = false;
     g_flatEdge.result = UiLayerEdgeSmoothingResult{};
     if (eye > 1 || !frame || !region || !layerUv) return nullptr;
     g_seedCensus.door(eye, sequence);
     Eye& e = g_eye[eye];
-    // C1a (crisp_reticle.h): while the crisp arming is up, each eye-frame reaching the composite is counted for the press line, with whether a gunsight quad had been taken into the eye's
-    // weapons layer in that frame (the test the mark's composite count below makes). Outside a press of the sights the arming is down: one relaxed load.
-    if (scopeZoomCrispArmed()) scopeZoomNoteCrispFrame(eye, e.wMarks != 0 && e.wSeq == sequence);
-    // The scope's gunsight mark (A3): an eye-frame whose weapons layer held a mark is counted once, as the composite below served it -- the tonemap difference, the plain add, or not
-    // at all (the layer's content never reached the picture) -- whichever way this function returns. The press line states the three counts.
-    struct MarkFrame {
-        Eye& e;
-        uint64_t sequence;
-        bool composited = false;
-        ~MarkFrame() {
-            if (!e.wMarks || e.wSeq != sequence || e.wMarkNotedSeq == sequence) return;
-            e.wMarkNotedSeq = sequence;
-            scopeZoomNoteMarkComposite(!composited || e.wPubSeq != sequence ? scopezoom::kMarkCompositeNone
-                                       : e.wPubMatched                      ? scopezoom::kMarkCompositeMatched
-                                                                            : scopezoom::kMarkCompositePlain);
-        }
-    } markFrame{e, sequence};
     // The shield ripple: the picture is rewritten over the bubble's coverage BEFORE the weapons/HUD composite below (the ripple must not touch them). A frame
     // that is not EDVR's own comes back rewritten in EDVR's copy of it, which stands in for it from here on.
     Ptr<ID3D11Texture2D> rewritten;
@@ -8203,100 +6868,10 @@ ID3D11Texture2D* uiLayerComposite(uint64_t sequence, uint32_t eye, ID3D11Texture
         frame = rewritten.Get();
         ownedFrame = false;
     }
-    // The scope lens (scope_zoom.h): the aiming (right) eye's picture inside the scope's frame, magnified by the game's zoom, after the upscaler and RCAS and before the weapons/HUD
-    // composite (which must not be magnified). A frame EDVR rewrites in full every frame, or the ripple's private copy of one, is written in place; any other comes back as the lens's
-    // own copy, which stands in for it from here on. The frame must be the upscaler's picture (e.doorFromPass): the lens reads its c unjittered. F202: with no temporal mode running
-    // (g_temporal false: fix.temporal_aa, the gate temporalPassWantsFssChrome reads) the game's own picture is that picture, unjittered, and the lens takes it (scopezoom::lensPictureResolved;
-    // with a mode running the answer is e.doorFromPass, as before). The gunsight mark (C1a) rides the weapons layer, which is not live then: it stays in the scene and is magnified with
-    // the picture. A frame that is not EDVR's own comes back as the lens's copy, and the share the runtime makes of the right eye's finished picture to the left (F106) is taken after this.
-    // B3: the left eye's picture, copied for that lens before the left eye's own UI composite (the part of it the lens may read, when the left eye is drawn as the zoomed view).
-    if (eye == 0 && scopeZoomWanted()) {
-        guarded("scopeZoom.leftDoor", [&] {
-            ScopeZoomLeftArgs leftArgs;
-            leftArgs.sequence = sequence;
-            leftArgs.frame = frame;
-            leftArgs.region = region;
-            leftArgs.resolved = e.doorFromPass;
-            scopeZoomLeftDoor(leftArgs);
-        });
-    }
-    if (eye == 1 && scopeZoomWanted()) {
-        guarded("scopeZoom.door", [&] {
-            ScopeZoomDoorArgs lensArgs;
-            lensArgs.eye = eye;
-            lensArgs.sequence = sequence;
-            lensArgs.frame = frame;
-            lensArgs.region = region;
-            lensArgs.inPlace = ownedFrame || rewritten;
-            lensArgs.resolved = scopezoom::lensPictureResolved(e.doorFromPass, g_temporal);
-            lensArgs.gameOwn = lensArgs.resolved && !e.doorFromPass;
-            Ptr<ID3D11Texture2D> lensCopy;
-            scopeZoomDoor(lensArgs, &lensCopy);
-            if (lensCopy) {
-                rewritten = lensCopy;
-                frame = rewritten.Get();
-                ownedFrame = false;
-            }
-        });
-    }
     if (!e.srv || !e.rtv || e.compositedSeq == sequence) return handOn();
     const bool hasUi = e.seq == sequence && e.draws;
     if (!hasUi) return handOn();
     e.compositedSeq = sequence;
-    {
-        // The eye check: did the UI this layer holds leave the target the
-        // game submitted (or copied into what it submitted) for THIS eye?
-        // F26: a native on-foot enter or leave re-arms it: the submitted tables are reset, and a mismatch is tolerated for
-        // kEyeSwapPersist composites after the change. A mismatch that persists through that window stands down, and the log says which.
-        const uint32_t edges = g_nativeModeEdges.load(std::memory_order_relaxed);   // F27: the setter's render-mode edges
-        if (edges != g_eyeEdgeSeen) {
-            g_eyeEdgeSeen = edges;
-            g_eyeSinceRearm = 0;
-            g_eyeSwapStreak = 0;
-            for (Eye& x : g_eye) {
-                x.submitted = nullptr;
-                x.copiedTo = nullptr;
-            }
-            Log::get().note("ui quality: layer: native on-foot mode change (edge %u): the eye check is re-armed; a mismatch is tolerated for %u "
-                            "composites after it, and one that persists still stands down", static_cast<unsigned>(edges), static_cast<unsigned>(kEyeSwapPersist));
-        }
-        ++g_eyeSinceRearm;
-        const void* mine = e.submittedSeq == sequence ? e.submitted : nullptr;
-        const void* theirs = g_eye[1 - eye].submitted;  // this frame's or last: stable textures
-        const void* copied = e.copiedSeq == sequence ? e.copiedTo : nullptr;
-        if (!mine || mine == theirs) {
-            ++g_win.eyeUntold;
-        } else if (e.target == mine || copied == mine) {
-            ++g_win.eyeMatched;
-            g_eyeSwapStreak = 0;
-        } else if (theirs && (e.target == theirs || copied == theirs)) {
-            // The game's Submit says this UI belongs to the other eye. Inside a re-arm window the mismatch is tolerated for
-            // kEyeSwapPersist composites (this eye's composite is skipped); a mismatch that persists stands down.
-            // F30: the swap is skipped and counted at every composite, re-arm or not. The layer stands down only after kEyeSwapPersist
-            // consecutive swapped composites; a matched composite resets the streak (above).
-            ++g_win.eyeSwapped;
-            const bool rearmed = g_eyeSinceRearm <= kEyeRearmWindow;
-            if (++g_eyeSwapStreak < kEyeSwapPersist) {
-                if (g_eyeSwapStreak == 1) {
-                    Log::get().note("ui quality: layer: the %s eye's layer holds UI from the other eye's target (mine %p, theirs %p, target %p, "
-                                    "copied %p): skipped, streak 1 of %u (a native on-foot re-arm %s in force)",
-                                    eye == 0 ? "left" : "right", mine, theirs, e.target, copied, static_cast<unsigned>(kEyeSwapPersist),
-                                    rearmed ? "is" : "is not");
-                }
-                return nullptr;
-            }
-            Log::get().note(
-                "ui quality: layer: the %s eye's layer holds UI from the target the game submitted for the %s eye (mine %p, theirs %p, target %p, "
-                "copied %p) -- %u composites in a row. The eye rule (first target of a frame = left) is backwards on this rig.",
-                eye == 0 ? "left" : "right", eye == 0 ? "right" : "left", mine, theirs, e.target, copied, static_cast<unsigned>(g_eyeSwapStreak));
-            g_eyeStoodDown = true;   // F30: the frame boundary re-arms it on the next native render-mode edge
-            standDown(rearmed ? "the eye check found the layer's eyes swapped after a native on-foot re-arm (persistent)"
-                              : "the eye check found the layer's eyes swapped");
-            return nullptr;
-        } else {
-            ++g_win.eyeUntold;
-        }
-    }
     if (graphicsRuntimeDisabled()) return nullptr;
     const bool useMult = e.mSrv && e.mSeq == sequence;
     ID3D11Texture2D* result = nullptr;
@@ -8304,7 +6879,6 @@ ID3D11Texture2D* uiLayerComposite(uint64_t sequence, uint32_t eye, ID3D11Texture
     const bool ran = guardedBudget(g_compositeBudget, [&] {
         result = compositeInner(e, eye, frame, region, layerUv, useMult, ownedFrame, &why, aaMode);
     });
-    markFrame.composited = result != nullptr;
     if (!result) {
         ++g_win.compositeRefused;
         // The UI of this frame is in the layer and will not reach the eye:
@@ -8351,8 +6925,6 @@ void settleIssueFence(ID3D11DeviceContext* ctx) {
 
 void uiLayerFrameBoundary(ID3D11DeviceContext* ctx) {
     uiBlendShapeCacheEnable(true);
-    // A run of map sprites never outlives a frame: its references are let go and the game's targets are on the context for everything the boundary and the next frame do.
-    uiLayerMapRunEnd(ctx);
     settleIssueFence(ctx);
     // F6's layer dump: written once the frame that copied it is over; re-armed when the census is.
     if (g_dumpWrite) {
@@ -8375,33 +6947,11 @@ void uiLayerFrameBoundary(ID3D11DeviceContext* ctx) {
         }
     }
     if (g_dumpTaken && !drawCensusArmed()) g_dumpTaken = false;
-    // The Galaxy Map's sprite depth (40.6 MB for both eyes at 4508x4510) is let go once the map is shut.
-    if (!mapui::vrOpen() && (g_eye[0].mapDepthTex || g_eye[1].mapDepthTex)) {
-        for (Eye& e : g_eye) {
-            e.mapDepthTex.Reset();
-            e.mapDepthDsv.Reset();
-            e.mapDepthW = e.mapDepthH = 0;
-            e.mapDepthSeq = 0;
-            e.mapDepthFailW = e.mapDepthFailH = 0;
-        }
-        Log::get().note("galaxy map: the sprite depths are let go: the map is shut");
-    }
-    // The Galaxy Map's panel mask (40 MB for both eyes at 4508x4510) is let go once the map is shut.
-    if (!mapui::pointerOpen() && (g_eye[0].maskTex || g_eye[1].maskTex)) {
-        for (Eye& e : g_eye) {
-            e.maskTex.Reset();
-            e.maskRtv.Reset();
-            e.maskSrv.Reset();
-            e.maskW = e.maskH = 0;
-            e.maskSeq = 0;
-        }
-        Log::get().note("galaxy map: the panel masks are let go: the map is shut");
-    }
     // The shield ripple's idle clock (D released after kShieldRippleIdleFrames).
     rippleIdleTick();
     layerIdleTick();
     // The flat profile's back-off (flatBackOff) lifts itself here.
-    if (runtimeFlatProfile() && g_flatBackOffUntilMs && !detail::g_uiLayerIssueBlocked &&
+    if (g_flatBackOffUntilMs && !detail::g_uiLayerIssueBlocked &&
         backOffNowMs() >= g_flatBackOffUntilMs) {
         g_flatBackOffUntilMs = 0;
         g_stoodDown = false;
@@ -8451,22 +7001,8 @@ void uiLayerFrameBoundary(ID3D11DeviceContext* ctx) {
                             "again from the next frame.", g_rippleBackOffNo);
         }
     }
-    // F30: the eye check's stand-down is re-armed on the next native render-mode edge (the setter's count), logged. A stand-down by
-    // anything else is left alone, and a re-arm by fix.ui_quality (g_stoodDown cleared) clears the flag.
-    {
-        const uint32_t edges = g_nativeModeEdges.load(std::memory_order_relaxed);
-        if (edges != g_eyeRearmSeen) {
-            g_eyeRearmSeen = edges;
-            if (g_eyeStoodDown && g_stoodDown && !detail::g_uiLayerIssueBlocked) {
-                g_eyeStoodDown = false;
-                g_stoodDown = false;
-                refreshLive();
-                Log::get().note("ui quality: layer: re-armed at native render-mode edge %u: the eye check had stood it down; the eye tables are reset "
-                                "and a swap is skipped again (30 in a row stand it down)", static_cast<unsigned>(edges));
-            }
-        }
-        if (!g_stoodDown) g_eyeStoodDown = false;
-    }
+    // A re-arm by fix.ui_quality (g_stoodDown cleared) clears the eye check's stand-down flag.
+    if (!g_stoodDown) g_eyeStoodDown = false;
     detail::g_uiLayerWatching = false;
     g_watchBudget = kWatchPerFrame;
     // A tonemap admission whose draw never issued (swallowed) does not
@@ -8476,7 +7012,6 @@ void uiLayerFrameBoundary(ID3D11DeviceContext* ctx) {
     // ...nor does a headset eye's wait for its first level (the next frame's first HUD draw sets it again).
     detail::g_uiLayerHudGlowPending = false;
     // ...nor does the VR world route's pending re-issue (a screen draw the game's frame never issued).
-    worldReissueReset();
     ++g_win.frames;
     if (detail::g_uiQualityLive) ++g_win.scene.framesLive;  // the frames the composite census could run in
     g_frameTakenDraws = 0;  // the door's emptiness test (uiLayerDoorLayerOnly) counts this frame's takes alone
@@ -8520,22 +7055,8 @@ void uiLayerFrameBoundary(ID3D11DeviceContext* ctx) {
     const uint64_t now = GetTickCount64();
     if (!g_winStartMs) g_winStartMs = now;
     if (now - g_winStartMs < kTotalsMs) return;
-    const bool anything = g_win.redirected || g_win.composites || g_win.compositeRefused;
-    if (runtimeFlatProfile()) {
-        // The flat profile: this file's per-eye layer is never live there (fix.temporal_aa reads off through the flat
-        // gate), so its totals would only say so. The panel half's line is the key's 30 s account in flat. The scene draws still run
-        // seedWritersCheck there, so the depth-view memo's counts are reported here, before g_win is cleared below. Only while the
-        // layer is live (or the window counted something before it stood down): flatUiLayerNoteSceneDraw returns early unless the
-        // layer took a draw this frame, so with the layer off nothing can reach the memo and the line would be zeros every 30 s. A
-        // live layer that nothing reached still logs its zeros.
-        uiPanelScaleLog();
-        if (detail::g_uiLayerLive || g_win.dsvMemoHits || g_win.dsvMemoMisses) logDsvMemo();
-    } else if (g_target > 0.0f || anything) {
-        uint64_t samples = 0;  // what logTotals is about to sort
-        for (const RouteStats& r : g_routeStats) samples += r.n;
-        PeriodicWorkScope timing(g_workTotals, samples);
-        logTotals(static_cast<double>(now - g_winStartMs) / 1000.0);
-    }
+    uiPanelScaleLog();
+    if (detail::g_uiLayerLive || g_win.dsvMemoHits || g_win.dsvMemoMisses) logDsvMemo();
     logSharpWeapons();
     logLegacyGlass();
     logShieldRipple();
@@ -8643,12 +7164,10 @@ void releaseDeviceObjects() {
     }
     g_rip.csTried = false;
     g_rip.stage.Reset();
-    scopeZoomRelease();   // the scope lens's passes, buffers and copies (scope_zoom.cpp)
     g_rip.check = 0;
     g_rip.filter = 0;
     g_rip.gainZ = g_rip.gainY = 0.0f;
     g_seeder.reset();
-    g_mapPunch = MapPunch{};
     g_deferred.Reset();
     g_seederTried = false;
     g_crispDeferred.Reset();
@@ -8693,14 +7212,7 @@ void releaseDeviceObjects() {
         g_csInPlace = nullptr;
     }
     g_csTried = false;
-    // The Galaxy Map's states and the tone's buffers (the per-eye mask and depth textures went with releaseLayers): states of the old device must not meet the new context.
-    for (int i = 0; i < 2; ++i) {
-        g_mapDss[i].Reset();
-        g_mapDssTried[i] = false;
-        g_mapBlend[i].Reset();
-    }
-    g_mapRsBias.Reset();
-    g_mapRsGame.Reset();
+    // The map tone's buffers: they belong to the old device.
     g_mapTone.copy.Reset();
     g_mapTone.patch.Reset();
     g_mapTone.width = 0;
@@ -8741,7 +7253,6 @@ void uiLayerShutdown() {
     g_crispPending = CrispTonePending{};
     g_crispSave = CrispToneSave{};
     detail::g_uiLayerCrispPending = false;
-    worldReissueReset();
     g_maps = Maps{};
     g_frameTakenDraws = 0;
     detail::g_uiLayerMapsOn = false;

@@ -17,14 +17,11 @@
 #include <vector>
 
 #include "../common/config.h"
-#include "../common/frame_flag.h"      // TEMPORARY (the concourse VR probe): requestSubmitHold
-#include "../common/native_frame.h"    // nativeFrameHeldLatches
 #include "../common/hotkey.h"
 #include "../common/log.h"
 #include "../common/runtime_profile.h"
 #include "concourse_cull_core.h"
 #include "concourse_pane.h"
-#include "concourse_vr_bake_core.h"   // TEMPORARY (the concourse cull's VR bake): the aim's pure half
 #include "journal_watch.h"
 #include "kinematic_eval_hook.h"
 #include "concourse_camera_test.h"   // TEMPORARY (docs\concourse-cull-2026-11-05.md): the camera test
@@ -36,19 +33,11 @@
 #include "pad_state_probe.h"
 #include "store_hook.h"
 #include "view_source.h"
-#include "binding_shadow.h"        // TEMPORARY (the concourse VR probe): the tone draw's bound shaders and targets
-#include "depth_probe.h"
 #include "engine_velocity.h"
-#include "native_preview_camera.h"
-#include "temporal_pass.h"
-#include "tonemap_admit.h"
-#include "ui_depth.h"
-#include "vr_camera_census.h"         // TEMPORARY (the VR bake): nativeTemporalHeadPose and nativeTemporalEyeGeometry, the head and the frusta the game is given
 
 namespace edvr {
 namespace detail {
 std::atomic<bool> g_sunOff{false};   // the sun skip is on; optimized_station.h reads it inline
-std::atomic<bool> g_vrProbeToneArmed{false};   // TEMPORARY (the concourse VR probe): the camera probe's tone-draw lines are wanted; optimized_station.h reads it inline
 }  // namespace detail
 namespace {
 
@@ -2008,297 +1997,6 @@ cc::Judge concourseJudgeHere(const PadSnapshot& s, bool nameReadable, const Node
     return j;
 }
 
-// ---- TEMPORARY (H62 instrument, Flight 56): the VR bake's record diff ------------------------------------------------------------------------------------------------------
-// Observe only. During the VR bake's aim frames that write (the frames the draw diff compares) every record the concourse judge sees whose sphere comes within 60 m of the room's centre,
-// or whose sphere is unreadable, is noted with its name, sphere, verdict and the reason (the rule that decided it). Both judges note: the store's (afterStoreConcourse, path S) and the
-// producer's (concourseProducerVeto, path P). The key is the name plus the sphere's centre rounded to 0.5 m plus the path: the record's address is shown beside each frame's verdict ("rec"),
-// so a reader sees whether it is stable, but is not the key (a store record may be rewritten in another slot from frame to frame).
-// Frames: the window of a frame opens in the aim tick (vrBakeAimTick, present thread) and closes at the next one, whatever thread judged in between; the number printed is the aim's frame,
-// the one the capture and aim lines carry, with g_frameStamp (the judge's own counter, advanced at the top of every tick) read as the window opened beside it. A judge that runs a frame late
-// lands in the next window. The judges only append under g_recMutex (when g_vrRecOn); the present thread's ticks sort and log, off the lock.
-std::atomic<bool> g_vrRecOn{false};
-// The room's centre in the store's world (the bake's origin), set as each window opens. The judges' own distance is from the store's camera, which in VR is the real head, not the
-// centre (the world check: "the store's camera" is where the commander stands), so the band 20 to 50 m from the centre could be past 60 m from it; nearness is measured from here.
-std::atomic<float> g_recCentre[3] = {};
-constexpr float kRecNearM = 60.0f, kRecKeptNearM = 50.0f;
-constexpr size_t kRecKeyCap = 4096, kRecDiffLines = 40, kRecKeptLines = 40;
-struct RecEntry {
-    float r = 0.0f, nearest = 0.0f;   // nearest: the sphere's surface from the centre, negative when the sphere is unreadable
-    uint32_t kept = 0, culled = 0;
-    const char* keptWhy = nullptr;
-    const char* cullWhy = nullptr;
-    uintptr_t rec = 0;                // the first record of the key this frame
-};
-struct RecWin {
-    uint32_t aimFrame = 0, stamp = 0, face = 0, dwell = 0, total = 0, dropped = 0;
-    std::unordered_map<std::string, RecEntry> m;
-};
-struct RecKeptNear {
-    float r = 0.0f, nearest = 0.0f;
-    uint32_t frames = 0;
-    const char* why[2] = {nullptr, nullptr};
-};
-struct RecState {
-    std::mutex m;
-    bool open = false;
-    RecWin cur;                                         // under m
-    std::vector<RecWin> group;                          // present thread only: the face's finished windows
-    std::unordered_map<std::string, RecKeptNear> kept;  // present thread only: the bake's records kept near
-    uint32_t frames = 0;                                // present thread only: windows finished this bake
-};
-RecState& recState() {
-    static RecState* s = new RecState;   // never destroyed: a callback may still be inside it at unload
-    return *s;
-}
-
-const char* recReason(const PadSnapshot& s, cc::Judge j, bool slabbed, const NodeInfo& ni, bool nameReadable) noexcept {
-    const bool allowed = (ni.flags & sealed::kNodeConcourseAllow) != 0;
-    if (slabbed) return "door slab (the rule kept it)";
-    if (s.roomOnly && !s.lift && !s.look) return "room only";
-    if (s.look) {
-        switch (j) {
-            case cc::Judge::kKeepName: return "look: outside the room, kept";
-            case cc::Judge::kKeepUnreadableName: return "look: unreadable-name outside, kept";
-            default: return allowed ? "look: the room's name, culled" : "look: small and in reach, culled";
-        }
-    }
-    switch (j) {
-        case cc::Judge::kKeepName: return "name rule: allowed name";
-        case cc::Judge::kKeepUnreadableName: return "unreadable-name";
-        case cc::Judge::kKeepUnreadableSphere: return "unreadable-sphere";
-        case cc::Judge::kKeepSmallClose: return "small-close";
-        default: break;
-    }
-    if (s.lift) return "lift: not small and near";
-    if (!nameReadable) return "unreadable name past 200 m";
-    return allowed ? "allowed name past 200 m" : "name not allowed, not small-close";
-}
-
-// The judge's side: one record. Cheap when off (the callers test g_vrRecOn first).
-void recNote(const PadSnapshot& s, uintptr_t record, uintptr_t node, const NodeInfo& ni, bool nameReadable, bool sphere, const float c[3], float d, float r, cc::Judge j,
-             bool slabbed, char path) noexcept {
-    try {
-        const bool ok = sphere && std::isfinite(d) && std::isfinite(r) && std::isfinite(c[0]) && std::isfinite(c[1]) && std::isfinite(c[2]);
-        // From the room's centre (g_recCentre), not the judge's d (from the store's camera, the real head in VR).
-        float dc = 0.0f;
-        if (ok) {
-            const float dx = c[0] - g_recCentre[0].load(std::memory_order_relaxed), dy = c[1] - g_recCentre[1].load(std::memory_order_relaxed),
-                        dz = c[2] - g_recCentre[2].load(std::memory_order_relaxed);
-            dc = std::sqrt(dx * dx + dy * dy + dz * dz);
-        }
-        const float nearest = ok ? (dc - r > 0.0f ? dc - r : 0.0f) : -1.0f;
-        if (ok && !(nearest <= kRecNearM)) return;
-        char nm[64] = {};
-        if (!(nameReadable && cachedNameOfNode(node, nm, sizeof(nm), &ni.validator))) std::snprintf(nm, sizeof(nm), "<unreadable>");
-        char key[160];
-        if (ok)
-            std::snprintf(key, sizeof(key), "%s@(%.1f %.1f %.1f)[%c]", nm, std::floor(static_cast<double>(c[0]) * 2.0 + 0.5) / 2.0, std::floor(static_cast<double>(c[1]) * 2.0 + 0.5) / 2.0,
-                          std::floor(static_cast<double>(c[2]) * 2.0 + 0.5) / 2.0, path);
-        else
-            std::snprintf(key, sizeof(key), "%s@(no sphere)[%c]", nm, path);
-        const char* why = recReason(s, j, slabbed, ni, nameReadable);
-        RecState& st = recState();
-        std::lock_guard<std::mutex> lock(st.m);
-        if (!st.open) return;
-        ++st.cur.total;
-        auto it = st.cur.m.find(key);
-        if (it == st.cur.m.end()) {
-            if (st.cur.m.size() >= kRecKeyCap) {
-                ++st.cur.dropped;
-                return;
-            }
-            it = st.cur.m.emplace(key, RecEntry()).first;
-            it->second.r = ok ? r : 0.0f;
-            it->second.nearest = nearest;
-            it->second.rec = record;
-        }
-        RecEntry& e = it->second;
-        if (cc::judgeKeeps(j)) {
-            ++e.kept;
-            e.keptWhy = why;
-        } else {
-            ++e.culled;
-            e.cullWhy = why;
-        }
-    } catch (...) {
-    }
-}
-
-// The present thread's side. A frame's text for one key: absent, or what the judge said of its records.
-std::string recStateText(const RecEntry* e, bool withRec) {
-    if (!e) return "absent";
-    char b[200];
-    std::string t;
-    if (e->kept) {
-        if (e->kept > 1) std::snprintf(b, sizeof(b), "kept x%u (%s)", e->kept, e->keptWhy ? e->keptWhy : "?");
-        else std::snprintf(b, sizeof(b), "kept (%s)", e->keptWhy ? e->keptWhy : "?");
-        t += b;
-    }
-    if (e->culled) {
-        if (!t.empty()) t += ", ";
-        if (e->culled > 1) std::snprintf(b, sizeof(b), "culled x%u (%s)", e->culled, e->cullWhy ? e->cullWhy : "?");
-        else std::snprintf(b, sizeof(b), "culled (%s)", e->cullWhy ? e->cullWhy : "?");
-        t += b;
-    }
-    if (withRec) {
-        std::snprintf(b, sizeof(b), " rec %llX", static_cast<unsigned long long>(e->rec));
-        t += b;
-    }
-    return t;
-}
-
-void recLogGroup(std::vector<RecWin>& g) noexcept {
-    try {
-        if (g.empty()) return;
-        const size_t n = g.size();
-        std::vector<std::string> keys;
-        for (const RecWin& w : g)
-            for (const auto& kv : w.m) keys.push_back(kv.first);
-        std::sort(keys.begin(), keys.end());
-        keys.erase(std::unique(keys.begin(), keys.end()), keys.end());
-        uint32_t within[3] = {}, keptN[3] = {}, dropped = 0, frames[3] = {}, stamps[3] = {};
-        for (size_t f = 0; f < n && f < 3; ++f) {
-            frames[f] = g[f].aimFrame;
-            stamps[f] = g[f].stamp;
-            dropped += g[f].dropped;
-            for (const auto& kv : g[f].m) {
-                within[f] += kv.second.kept + kv.second.culled;
-                keptN[f] += kv.second.kept;
-            }
-        }
-        struct Diff {
-            std::string key;
-            float r, nearest;
-        };
-        std::vector<Diff> diffs;
-        for (const std::string& k : keys) {
-            std::string first;
-            bool differ = false;
-            float r = 0.0f, nearest = 1.0e9f;
-            for (size_t f = 0; f < n; ++f) {
-                auto it = g[f].m.find(k);
-                const std::string t = recStateText(it == g[f].m.end() ? nullptr : &it->second, false);
-                if (f == 0) first = t;
-                else if (t != first) differ = true;
-                if (it != g[f].m.end()) {
-                    if (r == 0.0f) r = it->second.r;
-                    if (it->second.nearest < nearest) nearest = it->second.nearest;
-                }
-            }
-            if (differ) diffs.push_back(Diff{k, r, nearest});
-        }
-        std::stable_sort(diffs.begin(), diffs.end(), [](const Diff& a, const Diff& b) { return a.nearest < b.nearest; });
-        Log::get().note("concourse bake: vr record diff: face %u, frames %u %u %u (the judge's numbering): records within 60 m %u %u %u, kept %u %u %u, keys that differ %u (dropped %u) "
-                        "[the frames are the aim's; the judge's stamps %u %u %u]",
-                        g[0].face, frames[0], frames[1], frames[2], within[0], within[1], within[2], keptN[0], keptN[1], keptN[2], static_cast<unsigned>(diffs.size()), dropped,
-                        stamps[0], stamps[1], stamps[2]);
-        for (size_t i = 0; i < diffs.size() && i < kRecDiffLines; ++i) {
-            std::string line;
-            for (size_t f = 0; f < n; ++f) {
-                auto it = g[f].m.find(diffs[i].key);
-                char b[40];
-                std::snprintf(b, sizeof(b), "%sframe %u ", f ? " | " : "", g[f].aimFrame);
-                line += b;
-                line += recStateText(it == g[f].m.end() ? nullptr : &it->second, true);
-            }
-            Log::get().note("concourse bake: vr record diff: face %u: %s r %.1f nearest %.1f m: %s", g[0].face, diffs[i].key.c_str(), static_cast<double>(diffs[i].r),
-                            static_cast<double>(diffs[i].nearest), line.c_str());
-        }
-    } catch (...) {
-    }
-}
-
-// A window's records into the bake's kept-near table and the face's group (logged when the next face begins).
-void recAccept(RecWin&& w) noexcept {
-    try {
-        RecState& st = recState();
-        ++st.frames;
-        for (const auto& kv : w.m) {
-            if (kv.second.kept == 0 || !(kv.second.nearest <= kRecKeptNearM)) continue;   // an unreadable sphere (nearest -1) is kept in the table
-            RecKeptNear& k = st.kept[kv.first];
-            ++k.frames;
-            k.r = kv.second.r;
-            k.nearest = kv.second.nearest;
-            const char* why = kv.second.keptWhy;
-            if (why != k.why[0] && why != k.why[1]) k.why[k.why[0] ? 1 : 0] = why;
-        }
-        if (!st.group.empty() && (st.group[0].face != w.face || w.dwell == 0 || st.group.size() >= 3)) {
-            recLogGroup(st.group);
-            st.group.clear();
-        }
-        st.group.push_back(std::move(w));
-    } catch (...) {
-    }
-}
-
-// The open window ends: taken out under the lock, handled outside it. Present thread.
-void recClose() noexcept {
-    try {
-        RecState& st = recState();
-        RecWin w;
-        bool had = false;
-        {
-            std::lock_guard<std::mutex> lock(st.m);
-            if (st.open) {
-                g_vrRecOn.store(false, std::memory_order_relaxed);
-                st.open = false;
-                w = std::move(st.cur);
-                st.cur = RecWin();
-                had = true;
-            }
-        }
-        if (had) recAccept(std::move(w));
-    } catch (...) {
-    }
-}
-
-// An aim that writes opens its window; the judge numbering is g_frameStamp as it stands now.
-void recOpen(uint32_t aimFrame, uint32_t face, uint32_t dwell, const float centre[3]) noexcept {
-    try {
-        for (int k = 0; k < 3; ++k) g_recCentre[k].store(centre[k], std::memory_order_relaxed);
-        RecState& st = recState();
-        std::lock_guard<std::mutex> lock(st.m);
-        st.cur = RecWin();
-        st.cur.aimFrame = aimFrame;
-        st.cur.stamp = g_frameStamp.load(std::memory_order_relaxed);
-        st.cur.face = face;
-        st.cur.dwell = dwell;
-        st.open = true;
-        g_vrRecOn.store(true, std::memory_order_relaxed);
-    } catch (...) {
-    }
-}
-
-// The bake's end (and its start, to clear): the last window, the last face, then once the records kept near the centre on any aim frame.
-void recFlush(bool log) noexcept {
-    try {
-        recClose();
-        RecState& st = recState();
-        if (log) {
-            recLogGroup(st.group);
-            struct Row {
-                std::string key;
-                RecKeptNear k;
-            };
-            std::vector<Row> rows;
-            for (const auto& kv : st.kept) rows.push_back(Row{kv.first, kv.second});
-            std::stable_sort(rows.begin(), rows.end(), [](const Row& a, const Row& b) { return a.k.nearest < b.k.nearest; });
-            for (size_t i = 0; i < rows.size() && i < kRecKeptLines; ++i) {
-                char why[160];
-                std::snprintf(why, sizeof(why), "%s%s%s", rows[i].k.why[0] ? rows[i].k.why[0] : "?", rows[i].k.why[1] ? ", " : "", rows[i].k.why[1] ? rows[i].k.why[1] : "");
-                Log::get().note("concourse bake: vr record kept near: %s r %.1f nearest %.1f m: kept on %u of %u frames (%s)", rows[i].key.c_str(), static_cast<double>(rows[i].k.r),
-                                static_cast<double>(rows[i].k.nearest), rows[i].k.frames, st.frames, why);
-            }
-            if (rows.size() > kRecKeptLines)
-                Log::get().note("concourse bake: vr record kept near: %u more not listed", static_cast<unsigned>(rows.size() - kRecKeptLines));
-        }
-        st.group.clear();
-        st.kept.clear();
-        st.frames = 0;
-    } catch (...) {
-    }
-}
-
 bool concourseProducerVeto(uintptr_t rec) noexcept {
     SnapshotPin pin;
     const PadSnapshot& s = pin.get();
@@ -2315,7 +2013,6 @@ bool concourseProducerVeto(uintptr_t rec) noexcept {
     bool slabbed = false;
     const cc::Judge j = concourseJudgeHere(s, nameReadable, ni, sphere, centre, d, radius, &slabbed);
     if (slabbed) ++tc.concRoomProd;
-    if (g_vrRecOn.load(std::memory_order_relaxed)) recNote(s, rec, node, ni, nameReadable, sphere, centre, d, radius, j, slabbed, 'P');   // TEMPORARY (H62 instrument, Flight 56)
     if (cc::judgeKeeps(j)) {
         ++tc.concProdKept;
         concourseCountKept(tc, j);
@@ -2446,7 +2143,6 @@ void buildBoxFor(sealed::OwnCell& cell, const float target[3]) {
     sealed::buildBox(cell.centre, target, axes[li], halfLen, halfWid, g_margin, belowFor(cell.size), &cell);
 }
 
-// The promote: the frame's first record. The pad pick, the pad's heights, the capsule and box, the engage, the hangar-change drops.
 // ---- Built v14.26: the tick applies the gathered entries of the previous pass, in the order the callbacks wrote them ------------------------------
 
 // The rig note of one judged record: the rig, its bounds, and its name the first time. The job path's rig is the bucket's collection, resolved here with
@@ -3324,7 +3020,6 @@ void afterStoreConcourse(uintptr_t bucket, uintptr_t record) noexcept {
     bool slabbed = false;
     const cc::Judge j = concourseJudgeHere(s, nameReadable, ni, sphere, wr.world, d, sphere ? wr.radius : 0.0f, &slabbed);
     if (slabbed) ++tc.concRoomStore;
-    if (g_vrRecOn.load(std::memory_order_relaxed)) recNote(s, record, node, ni, nameReadable, sphere, wr.world, d, sphere ? wr.radius : 0.0f, j, slabbed, 'S');   // TEMPORARY (H62 instrument, Flight 56)
     const bool keep = cc::judgeKeeps(j);
     // The door rule culls the record, but by default its rig's tally counts it kept, so the rule never vetoes a whole rig: a rig can draw what the store never judges (Flight 44's bridge
     // floor, INFERRED), and its other records here say nothing of where that is.
@@ -3560,14 +3255,6 @@ bool g_camHotkeyBound = false;
 Hotkey* g_roomHotkey = nullptr;
 std::string g_roomHotkeyText;
 bool g_roomHotkeyBound = false;
-// TEMPORARY (the VR proving build, docs\concourse-cull-2026-11-05.md "VR, next"): two probe hotkeys, VR only, log only: hotkey.concourse_vr_hold_probe (the frame hold) and
-// hotkey.concourse_vr_camera_probe (the eye camera, and the tone draw's lines on its frames). Bound by concoursePoll like the room key; read by concourseVrProbeTick.
-struct VrProbeKey {
-    Hotkey* hk = nullptr;
-    std::string text;
-    bool bound = false;
-};
-VrProbeKey g_vrHoldKey, g_vrCameraKey;
 cc::DoorRuleMode g_doorMode = cc::DoorRuleMode::kRecords;
 bool g_doorsSetting = true;      // fix.skip_rooms_behind_doors, read in concoursePoll
 bool g_doorsSettingSeen = false;
@@ -3667,144 +3354,9 @@ bool g_concAuto = false;
 journal_station::Kind g_concKind = journal_station::Kind::kUnknown;
 bool g_concKindSeen = false;
 
-// ---- The VR bake (TEMPORARY, docs\concourse-cull-2026-11-05.md "Flight 51 results"; the conventions, each read in the code, are in concourse_vr_bake_core.h) ------------------
-// The same feature as flat's bake: a ride up, or the room in view with no bake, opens the window (g_camTimer), the cull waits for the bake, and the windows show it. The camera is
-// the eye stub's (native_preview_camera.cpp): its base, written so that each eye sits at the room's centre looking along a face. The phases, one tick a frame:
-//   measure  nothing is aimed or held. Each eye's b1 rows are copied at its first scene draw (concourse_pane.cpp) and, once read back, the eyes' row 275 is set against the
-//            store's camera of the same frame (the world check): past kWorldOffsetM the aim and the cube's origin move by render less store. No rows in kVrMeasureMaxTicks: the
-//            store's centre, said so.
-//   aim      each tick the next face not yet covered (cvb::AimPlan), B = G(H)^-1 * D from the latest head (concourse_vr_bake_core.h), the near value raised, and the runtime asked
-//            to withhold kVrHoldLag frames (each tick, so the hold runs until kVrHoldLag frames after the last aim). Each eye's tonemap draw captures with that eye's own rows on
-//            the GPU; the counts that come back mark a face covered, or have it aimed at again, up to cvb::kAimsPerFace times. A face never filled ends the bake anyway, said so.
-// Every line starts "concourse bake: vr". What a piece that never ran leaves: no "vr: the bake is available" line (the stub, or the tone draw never seen); a begin and no "vr rows"
-// lines and the finish line's "rows copied 0 0" (no scene draw's rows copied); "vr stub" lines with 0 calls (the stub never ran) or written 0x0 (it ran and wrote nothing); the
-// finish line's "tone draws 0" (no tonemap draw while capturing), or its frames "not at the centre" (the aim did not land); the hold's line "NONE taken"; the near's line "not
-// available"; and no "vr world check" line before the aims (said instead as "could not be made").
-namespace cvb = concourse_vr;
-enum class VrBakePhase : uint8_t { kIdle, kMeasure, kAim };
-constexpr uint32_t kVrMeasureMaxTicks = 10;   // no rows back by then: the world check is not made
-// Aimed ticks in a row whose every tone draw lacked the frame's rows, past which the aims stop (the headset is held for each aim, so a bake that sees nothing only freezes it: Flight
-// 53 held 969 ms for 66 rowless tone draws of 94). Six is two faces' dwell (kVrBakeDwell is 3): a lull that long is not the one or two late frames a working bake shows.
-constexpr uint32_t kVrRowlessAimsMax = 6;
-// The same for aimed windows in which the stub wrote nothing: the eyes stay where Elite put them, so no frame is at the centre and the hold only freezes the headset. Flight 54
-// held three bakes of 656 to 1234 ms this way, every call refused by the fence, while the rows came back as usual. The same six.
-constexpr uint32_t kVrUnwrittenAimsMax = kVrRowlessAimsMax;
-constexpr uint32_t kVrBakeTicksMax = 96;     // the measure, three rounds of aims (each held kVrBakeDwell ticks) and their read-backs, with room to spare
-constexpr uint32_t kVrHoldLag = 3;            // frames withheld after each aim's tick: the frames still in flight after the last
-constexpr uint32_t kVrHoldFollowTicks = 8;    // the hold's line, this many ticks after the end
-constexpr uint32_t kVrLogLines = 640;         // per bake: the stub, rows, capture and aim lines together (TEMPORARY, H58-H61 instrument, Flight 53: every capture line of every aim frame)
-constexpr uint32_t kVrRing = 16;
-struct VrBakeState {
-    VrBakePhase phase = VrBakePhase::kIdle;
-    bool stubTried = false, stubOk = false, nearTried = false, nearOk = false, toneSaid = false, availSaid = false;
-    uint32_t tick = 0, startFrame = 0, aimTicks = 0, headMissing = 0, logLines = 0;
-    uint64_t beginMs = 0;
-    float centreStore[3] = {}, centre[3] = {}, offset[3] = {};
-    bool worldChecked = false;
-    cvb::Face faces[cvb::kFaces];
-    uint32_t faceMask = 0;
-    float pitch = 0.0f, handed = 1.0f;
-    cvb::AimPlan plan;
-    uint64_t heldBase = 0, written[2] = {}, taken = 0, status[5] = {};
-    bool nearRaised = false;
-    uint32_t camFrame[kVrRing] = {};
-    float cam[kVrRing][3] = {};
-    bool camValid[kVrRing] = {};
-    uint32_t baseFrame[kVrRing] = {};
-    float base[kVrRing][16] = {};
-    bool baseValid[kVrRing] = {};
-    bool baseStack[kVrRing] = {};          // the window's first call was at a stack address, so its pose is Elite's base (not a heap call's identity)
-    uint32_t rowlessRun = 0;               // aimed ticks in a row whose tone draws all lacked the frame's rows (kVrRowlessAimsMax)
-    uint32_t unwrittenRun = 0;             // aimed windows in a row in which the stub wrote no call (kVrUnwrittenAimsMax)
-    bool stoppedUnwritten = false;         // the aims stopped on unwrittenRun, not rowlessRun (the stop line says which)
-    uint64_t lastToneDraws = 0, lastNoRows = 0;
-    uint32_t aimFrame[kVrRing] = {}, aimFace[kVrRing] = {}, aimDwell[kVrRing] = {};   // aimDwell: TEMPORARY (H58-H61 instrument, Flight 53)
-    bool aimWrite[kVrRing] = {};                                                    // the frame writes the cube (the hold's last frame); the rest only count
-    float aimPred[kVrRing][2][3] = {};
-    bool aimValid[kVrRing] = {};
-    ConcourseVrBakeRows rows[kVrRing][2];
-    bool rowsValid[kVrRing][2] = {};
-    bool holdFollow = false;
-    uint32_t holdFollowFrame = 0, holdAims = 0;
-    uint64_t holdBase = 0;
-};
-VrBakeState g_vr;
-
-// VR's bake can run: the eye stub is in, and the game's tonemap draw has been seen with an eye and its depth.
-bool vrBakeAvail() noexcept { return g_vr.stubOk && concoursePaneVrToneSeen(nullptr); }
-bool vrLogTake() noexcept {
-    if (g_vr.logLines >= kVrLogLines) return false;
-    ++g_vr.logLines;
-    return true;
-}
-void vrPoseText(const float* v, char* out, size_t n) {
-    std::snprintf(out, n, "x(%.3f %.3f %.3f) y(%.3f %.3f %.3f) z(%.3f %.3f %.3f) t(%.3f %.3f %.3f)", static_cast<double>(v[0]), static_cast<double>(v[1]), static_cast<double>(v[2]),
-                  static_cast<double>(v[4]), static_cast<double>(v[5]), static_cast<double>(v[6]), static_cast<double>(v[8]), static_cast<double>(v[9]), static_cast<double>(v[10]),
-                  static_cast<double>(v[12]), static_cast<double>(v[13]), static_cast<double>(v[14]));
-}
-// Nothing is written into the stub any more, and the near value is put back.
-void vrBakeStopAim() noexcept {
-    nativeCameraBakeStopWriting();
-    if (g_vr.nearRaised) {
-        g_vr.nearRaised = false;
-        const bool was = concourseNearValueRestore();
-        Log::get().note("concourse bake: vr near: put back %.3f m%s", static_cast<double>(concourseNearValueRestoredTo()), was ? "" : " (it was no longer raised)");
-    }
-}
-// The end, whichever way: the stub let go, the near put back, and the cube published when `publish` and something was written. The finish line names each face's coverage.
-void vrBakeEnd(bool publish, const char* why, uint64_t now, uint32_t frame) {
-    if (g_vr.phase == VrBakePhase::kIdle) return;
-    const bool aimed = g_vr.phase == VrBakePhase::kAim;
-    vrBakeStopAim();
-    recFlush(true);   // TEMPORARY (H62 instrument, Flight 56): the last window, the last face and the kept-near table
-    nativeCameraBakeObserve(false);
-    const bool any =g_vr.written[0] + g_vr.written[1] > 0;
-    char faces[260] = {};
-    size_t at = 0;
-    for (uint32_t f = 0; f < cvb::kFaces && at + 48 < sizeof(faces); ++f) {
-        if ((g_vr.plan.want() & (1u << f)) == 0) continue;
-        const bool covered = (g_vr.plan.covered() & (1u << f)) != 0;
-        const float best = g_vr.plan.best(f);
-        at += static_cast<size_t>(std::snprintf(faces + at, sizeof(faces) - at, "%s%u %.1f%% (%u aim%s)%s", at ? ", " : "", f, static_cast<double>(best) * 100.0, g_vr.plan.aims(f),
-                                                g_vr.plan.aims(f) == 1 ? "" : "s", covered ? "" : best > 0.0f ? " SHORT" : " NEVER FILLED"));
-    }
-    const ConcourseVrBakeStats st = concoursePaneVrBakeStats();
-    char line[1100];
-    std::snprintf(line, sizeof(line),
-                  "vr: finished after %llu ms (%s): faces covered 0x%X of 0x%X [%s]; frames taken %llu (dispatches eye 0 %llu, eye 1 %llu; tone draws %llu, without the frame's rows %llu, "
-                  "without depth %llu, refused %llu; rows copied %llu %llu, no b1 %llu; read-backs lost %llu); frames not at the centre %llu, with no face in view %llu, with rows that "
-                  "do not invert %llu; texels written eye 0 %llu, eye 1 %llu; the last frame's order: rows 0 #%u, tone 0 #%u, rows 1 #%u, tone 1 #%u; aims %u, head missing %u%s",
-                  static_cast<unsigned long long>(now - g_vr.beginMs), why, g_vr.plan.covered(), g_vr.plan.want(), faces[0] ? faces : "no aims", static_cast<unsigned long long>(g_vr.taken),
-                  static_cast<unsigned long long>(st.dispatches[0]), static_cast<unsigned long long>(st.dispatches[1]), static_cast<unsigned long long>(st.toneDraws),
-                  static_cast<unsigned long long>(st.noRows), static_cast<unsigned long long>(st.noDepth), static_cast<unsigned long long>(st.refused),
-                  static_cast<unsigned long long>(st.snaps[0]), static_cast<unsigned long long>(st.snaps[1]), static_cast<unsigned long long>(st.snapNoCb),
-                  static_cast<unsigned long long>(st.lost), static_cast<unsigned long long>(g_vr.status[2]), static_cast<unsigned long long>(g_vr.status[3]),
-                  static_cast<unsigned long long>(g_vr.status[4]), static_cast<unsigned long long>(g_vr.written[0]), static_cast<unsigned long long>(g_vr.written[1]), st.firstOrder[0],
-                  st.firstOrder[1], st.firstOrder[2], st.firstOrder[3], g_vr.aimTicks, g_vr.headMissing,
-                  !aimed ? "; it never aimed" : any ? "" : "; NOTHING CAPTURED, the cube is as it was");
-    concoursePaneVrBakeEnd(publish && aimed && any, line);
-    if (g_vr.aimTicks > 0) {
-        g_vr.holdFollow = true;
-        g_vr.holdFollowFrame = frame + kVrHoldFollowTicks;
-        g_vr.holdAims = g_vr.aimTicks;
-        g_vr.holdBase = g_vr.heldBase;
-    }
-    g_vr.phase = VrBakePhase::kIdle;
-}
-// fix.optimized_stations went off (or the profile is not VR): nothing of the VR bake goes on.
-void vrBakeShutdown(uint64_t now) {
-    concoursePaneVrBakeDiscover(false);
-    concoursePaneVrBakeArm(false);
-    if (g_vr.phase == VrBakePhase::kIdle) return;
-    vrBakeEnd(false, "fix.optimized_stations is off", now, 0);
-    g_vr.holdFollow = false;   // the setting tick has no frame to count from; the hold's line is not said
-}
-
-// In VR, by auto, a type on the list runs once VR's bake is available (vrBakeAvail), and the carrier (cc::runsWithoutBake) always: its windows take no bake. Until then the
-// type stays the game's own, as before the VR bake. Flat: unchanged.
 bool concourseStationOk() noexcept {
     if (!g_concAuto || g_concOverride != ConcOverride::kNone) return true;
-    return cc::bakePlanFor(g_concKind).run && (runtimeFlatProfile() || cc::runsWithoutBake(g_concKind) || vrBakeAvail());
+    return cc::bakePlanFor(g_concKind).run;
 }
 bool concourseEffective() noexcept {
     if (!concourseStationOk()) return false;
@@ -3822,10 +3374,6 @@ const char* concourseKeyText() noexcept {
 // TEMPORARY (docs\concourse-cull-2026-11-05.md): the camera test's hook, installed when it is wanted. One line says why not.
 bool camTestInstall(const char* wher) {
     if (g_camHooked) return true;
-    if (!runtimeFlatProfile()) {
-        Log::get().note("concourse camera test: %s: not installed: flat only for now, and this is the VR profile", wher);
-        return false;
-    }
     const char* why = nullptr;
     if (concourseCameraTestInstall(&why)) {
         g_camHooked = true;
@@ -3886,16 +3434,6 @@ void camTestPress() {
 // and concourseStationOk lets a type that needs a bake run only once the VR bake is available (the carrier needs none).
 bool concourseAutoOn() {
     if (!g_setting.load(std::memory_order_acquire)) return false;
-    if (!runtimeFlatProfile()) {
-        if (!g_vr.stubTried) {
-            g_vr.stubTried = true;
-            const char* why = nullptr;
-            g_vr.stubOk = nativeCameraBakeAvailable(&why);
-            Log::get().note("concourse bake: vr: the eye stub %s%s", g_vr.stubOk ? "is installed: the VR bake can aim once the game's tonemap draw is seen" :
-                            "is NOT available, so VR has no bake and a station that needs one stays the game's own: ", g_vr.stubOk ? "" : (why ? why : "no reason given"));
-        }
-        return true;
-    }
     if (!g_camHooked && !g_camAutoTried) {
         g_camAutoTried = true;
         camTestInstall("automatic");
@@ -3923,7 +3461,7 @@ void concoursePoll(uint64_t now) {
         g_concKeyOn = on;
     }
     // How much of the view a window fills when it clears: the shipped share at fix.station_window_distance's 100, unless diag.concourse_clear_share names a number.
-    float clearPct = cc::windowClearPercent(runtimeFlatProfile() ? 20.0f : 12.0f,
+    float clearPct = cc::windowClearPercent(20.0f,
                                             cfg.getIntInRange("fix.station_window_distance", cc::kWindowDistanceDefault, cc::kWindowDistanceMin, cc::kWindowDistanceMax));
     {
         const std::string clearText = cfg.getString("diag.concourse_clear_share", "auto");
@@ -4007,22 +3545,6 @@ void concoursePoll(uint64_t now) {
             if (!camKey.empty()) Log::get().note("concourse camera test: hotkey.concourse_camera_test = \"%s\" bound nothing", camKey.c_str());
             else if (!first) Log::get().note("concourse camera test: hotkey.concourse_camera_test cleared (the mode is off; an installed hook stays, shut)");
         }
-    }
-    {   // TEMPORARY (the VR proving build): the two probe keys.
-        const auto bindProbe = [](VrProbeKey& key, const char* name, const std::string& text, const char* what) {
-            if (key.bound && text == key.text) return;
-            const bool first = !key.bound;
-            if (!key.hk) key.hk = new Hotkey();
-            key.bound = true;
-            key.text = text;
-            key.hk->setBinding(text.c_str());
-            if (key.hk->bound()) Log::get().note("concourse vr probe: %s = \"%s\" bound (TEMPORARY, VR only, log only: %s)", name, text.c_str(), what);
-            else if (!text.empty()) Log::get().note("concourse vr probe: %s = \"%s\" bound nothing", name, text.c_str());
-            else if (!first) Log::get().note("concourse vr probe: %s cleared", name);
-        };
-        bindProbe(g_vrHoldKey, "hotkey.concourse_vr_hold_probe", cfg.getString("hotkey.concourse_vr_hold_probe", ""), "each press asks the runtime to hold 10 frames");
-        bindProbe(g_vrCameraKey, "hotkey.concourse_vr_camera_probe", cfg.getString("hotkey.concourse_vr_camera_probe", ""),
-                  "each press raises the rendered head 30 m for 5 frames and logs the tone draws");
     }
     const std::string roomKey = cfg.getString("hotkey.concourse_room_test", "");
     if (!g_roomHotkeyBound || roomKey != g_roomHotkeyText) {
@@ -4138,7 +3660,6 @@ void concourseSettingOffTick(uint64_t now) {
     if (g_camTimer.stop()) concoursePaneBakeCancel();
     concoursePaneBakeArm(false);
     concoursePaneBakeRelease();
-    if (!runtimeFlatProfile()) vrBakeShutdown(now);   // TEMPORARY (the VR bake): the stub let go and the near put back
     g_bakeRoomSinceMs = 0;
     g_bakeNoRideTries = 0;
     g_camLookOn.store(false, std::memory_order_release);
@@ -4807,144 +4328,6 @@ void walkSurveyTick(uint64_t now, bool camIn) {
 // TEMPORARY (the VR proving build, docs\concourse-cull-2026-11-05.md "VR, next"): the two probes. VR only, log only. Every line starts "concourse vr probe:".
 // What the log shows if the code never ran: no "bound" line at the poll (the key is empty), no "requested" line at a press (the press was not seen: the tick did not run, or fix.optimized_stations
 // is off); a "requested" line with no later lines means the follow-ups never ran. A probe that ran says what it found in its last line.
-std::atomic<uint32_t> g_vrProbeFrame{0};          // the tick's frame, for the tone draw's lines
-std::atomic<uint32_t> g_vrProbeToneLines{0};
-constexpr uint32_t kVrProbeToneCap = 40;
-uint32_t g_vrHoldFrame = 0;                       // the frame of the hold press (0: none)
-uint64_t g_vrHoldBase = 0;                        // nativeFrameHeldLatches() at the press
-uint32_t g_vrHoldStep = 0;                        // follow-ups written
-constexpr uint32_t kVrHoldFrames = 10;
-constexpr uint32_t kVrCameraFrames = 5;
-constexpr float kVrCameraRaiseM = 30.0f;
-constexpr uint32_t kVrHoldFollow[] = {3, 12, 30};
-
-void concourseVrProbeTick(uint32_t frame) {
-    g_vrProbeFrame.store(frame, std::memory_order_relaxed);
-    nativeCameraProbeTick(frame);
-    if (detail::g_vrProbeToneArmed.load(std::memory_order_relaxed) && !nativeCameraProbeRunning()) {
-        detail::g_vrProbeToneArmed.store(false, std::memory_order_release);
-        Log::get().note("concourse vr probe: tone: %u line(s) written for the probe's frames (zero means no tonemap draw was admitted: the lines of the camera probe say whether the stub ran)",
-                        g_vrProbeToneLines.load(std::memory_order_relaxed));
-    }
-    if (g_vrHoldFrame && g_vrHoldStep < sizeof(kVrHoldFollow) / sizeof(kVrHoldFollow[0]) && frame - g_vrHoldFrame >= kVrHoldFollow[g_vrHoldStep]) {
-        const unsigned long long taken = static_cast<unsigned long long>(nativeFrameHeldLatches() - g_vrHoldBase);
-        Log::get().note("concourse vr probe: hold: frame %u (%u after the request): the runtime's latch took %llu held frame(s) of the %u requested%s", frame, frame - g_vrHoldFrame, taken,
-                        kVrHoldFrames, ++g_vrHoldStep == sizeof(kVrHoldFollow) / sizeof(kVrHoldFollow[0])
-                            ? (taken ? "; last report (the runtime's withheld, replayed and empty counts are in the trace at the session's close)" : "; last report: NONE taken, so the request never reached the runtime's latch")
-                            : "");
-    }
-    const bool holdPressed = g_vrHoldKey.hk && g_vrHoldKey.hk->pressed();
-    const bool cameraPressed = g_vrCameraKey.hk && g_vrCameraKey.hk->pressed();
-    if (holdPressed) {
-        if (runtimeFlatProfile()) {
-            Log::get().note("concourse vr probe: hold: not in VR (this is the flat profile); nothing done");
-        } else {
-            g_vrHoldFrame = frame;
-            g_vrHoldStep = 0;
-            g_vrHoldBase = nativeFrameHeldLatches();
-            requestSubmitHold(kVrHoldFrames);
-            Log::get().note("concourse vr probe: hold: requested %u frames at frame %u (the runtime's latch has taken %llu held frame(s) so far; follow-ups at +%u, +%u and +%u frames say how many it took now)",
-                            kVrHoldFrames, frame, static_cast<unsigned long long>(g_vrHoldBase), kVrHoldFollow[0], kVrHoldFollow[1], kVrHoldFollow[2]);
-        }
-    }
-    if (cameraPressed) {
-        if (runtimeFlatProfile()) {
-            Log::get().note("concourse vr probe: camera: not in VR (this is the flat profile); nothing done");
-        } else if (nativeCameraProbeRunning()) {
-            Log::get().note("concourse vr probe: camera: refused at frame %u: the last probe is still running", frame);
-        } else {
-            float centre[3] = {}, axes[3][3] = {};
-            const bool anchored = concourseAnchorFrame(centre, axes);
-            const float up[3] = {anchored ? axes[1][0] : 0.0f, anchored ? axes[1][1] : 1.0f, anchored ? axes[1][2] : 0.0f};
-            const float offset[3] = {up[0] * kVrCameraRaiseM, up[1] * kVrCameraRaiseM, up[2] * kVrCameraRaiseM};
-            const char* why = nullptr;
-            if (nativeCameraProbeArm(offset, kVrCameraFrames, frame, &why)) {
-                g_vrProbeToneLines.store(0, std::memory_order_relaxed);
-                detail::g_vrProbeToneArmed.store(true, std::memory_order_release);
-                Log::get().note("concourse vr probe: camera: requested at frame %u: the head pose raised %.0f m along %s up (%.3f %.3f %.3f) for the %u frames after it, then one more is watched; "
-                                "the press's own frame is the one before",
-                                frame, static_cast<double>(kVrCameraRaiseM), anchored ? "the concourse anchor's" : "world +Y (no anchor read)", static_cast<double>(up[0]),
-                                static_cast<double>(up[1]), static_cast<double>(up[2]), kVrCameraFrames);
-            } else {
-                Log::get().note("concourse vr probe: camera: refused at frame %u: %s", frame, why ? why : "no reason given");
-            }
-        }
-    }
-}
-
-// The camera each eye was drawn with, for the tone line: the temporal pass's per-eye rows (the eye's first recognised scene draw this frame; view->world [R | c], three float4
-// rows: the position is the fourth column, the view's z axis the third), else the engine-velocity watch's one source camera (no eye). Text into `out`.
-void vrProbeCameraText(int eye, char* out, size_t n) {
-    float r[12] = {};
-    const void* res = nullptr;
-    uint64_t vs = 0;
-    if (eye >= 0 && temporalPassEyeRows(eye, r, &res, &vs)) {
-        std::snprintf(out, n, "temporal eye rows: pos (%.3f %.3f %.3f) view z axis (%.4f %.4f %.4f) view x axis (%.4f %.4f %.4f)", static_cast<double>(r[3]), static_cast<double>(r[7]),
-                      static_cast<double>(r[11]), static_cast<double>(r[2]), static_cast<double>(r[6]), static_cast<double>(r[10]), static_cast<double>(r[0]), static_cast<double>(r[4]),
-                      static_cast<double>(r[8]));
-        return;
-    }
-    float rows[6][4] = {};
-    uint32_t rf = 0, now = 0;
-    if (engineVelocityLastSourceCameraRows(rows, &rf, &now)) {
-        std::snprintf(out, n, "no per-eye rows (the temporal pass is not wanted, or the eye has no scene draw yet); engine-velocity source camera (one, not per eye; frame %u, now %u): "
-                              "row 275 (%.3f %.3f %.3f), row 270 (%.4f %.4f %.4f)",
-                      rf, now, static_cast<double>(rows[5][0]), static_cast<double>(rows[5][1]), static_cast<double>(rows[5][2]), static_cast<double>(rows[0][0]),
-                      static_cast<double>(rows[0][1]), static_cast<double>(rows[0][2]));
-        return;
-    }
-    std::snprintf(out, n, "no camera reader answered (no temporal rows for this eye, no engine-velocity source camera)");
-}
-
-}  // namespace
-
-// The VR eye draw path hands over each draw while the camera probe runs: the game's tonemap, once per eye per frame of the probe (the frame before, the frames that write, the one after).
-void concourseVrProbeToneDraw(ID3D11DeviceContext* ctx, char kind, uint32_t count, uint32_t instances, uint32_t startInstance) {
-    if (!ctx || (kind != 'D' && kind != 'N') || count != 3 || instances != 1 || startInstance != 0) return;
-    const uint32_t frame = g_vrProbeFrame.load(std::memory_order_relaxed);
-    const uint32_t phase = nativeCameraProbePhase(frame);
-    if (!phase || g_vrProbeToneLines.load(std::memory_order_relaxed) >= kVrProbeToneCap) return;
-    ToneAdmit ta;
-    if (!tonemapAdmitStructure(ctx, bindingShaderHash(BindSlot::Ps), ta) || !tonemapAdmitFull(ta, bindingShaderHash(BindSlot::Vs))) return;
-    int eye = -1;
-    ResourceInfo ri;
-    const void* rt = nullptr;
-    if (ta.rtvRes && bindingResolveResourceProbe(ta.rtvRes, &ri) && ri.isTexture2D) {
-        rt = ri.resource;
-        eye = uiDepthEyeOfTargetReadOnly(ri.resource);
-    }
-    // Flight 50: the eye table had not seen the tone's target (eye -1 on all 28 lines), so the depth and the rows were never asked for. Two tone draws a frame were admitted;
-    // the eye is then taken from their order in the frame (the first eye 0), and the line says which way it was told, with the target, so the order can be checked.
-    static uint32_t orderFrame = ~0u, orderNext = 0;   // the render thread only
-    if (orderFrame != frame) {
-        orderFrame = frame;
-        orderNext = 0;
-    }
-    const int byOrder = static_cast<int>(orderNext++);
-    const bool eyeByOrder = eye < 0 && byOrder < 2;
-    if (eyeByOrder) eye = byOrder;
-    static uint32_t doneFrame[2] = {~0u, ~0u};   // one line per eye per frame (the render thread only)
-    if (eye >= 0 && eye < 2) {
-        if (doneFrame[eye] == frame) return;
-        doneFrame[eye] = frame;
-    }
-    ID3D11Texture2D* depth = nullptr;
-    D3D11_TEXTURE2D_DESC dd{};
-    const bool depthOk = eye >= 0 && depthProbeSceneDepth(ta.hdrW, ta.hdrH, eye, &depth) && depth;
-    if (depthOk) depth->GetDesc(&dd);
-    char depthText[96];
-    if (depthOk) std::snprintf(depthText, sizeof(depthText), "available (format %u, %ux%u)", static_cast<unsigned>(dd.Format), dd.Width, dd.Height);
-    else std::snprintf(depthText, sizeof(depthText), "NOT available (%s)", eye < 0 ? "the eye is unknown" : "the depth probe has no scene pair of H's size, or is not watching");
-    char cam[300];
-    vrProbeCameraText(eye, cam, sizeof(cam));
-    g_vrProbeToneLines.fetch_add(1, std::memory_order_relaxed);
-    Log::get().note("concourse vr probe: tone: frame %u [%s%s] eye %d (%s, target %p): H (PS t1) format %u %ux%u; depth %s; %s",
-                    frame, phase == 1 ? "before" : phase == 2 ? "probe frame" : "after", phase == 2 ? (nativeCameraProbeWrote(frame) ? ", the stub wrote" : ", the stub did NOT write") : "", eye,
-                    eyeByOrder ? "by the draw's order in the frame" : eye >= 0 ? "by the eye table" : "not told", rt, static_cast<unsigned>(ta.hdrFmt), ta.hdrW, ta.hdrH, depthText, cam);
-}
-
-namespace {
-
 // TEMPORARY (the bake): where direction d looks, along the room's axes: 0 +a2, 1 -a2, 2 +a0, 3 -a0, 4 up.
 void bakeForward(const float axes[3][3], uint32_t d, float out[3]) noexcept {
     const float* a = axes[d < 2 ? 2 : d < 4 ? 0 : 1];
@@ -4952,485 +4335,10 @@ void bakeForward(const float axes[3][3], uint32_t d, float out[3]) noexcept {
     for (int k = 0; k < 3; ++k) out[k] = a[k] * sign;
 }
 
-// ---- The VR bake's tick (TEMPORARY; the state, the phases and the end are above concourseStationOk) ---------------------------------------------------------------------------
-const char* vrStatusName(uint32_t s) noexcept {
-    switch (s) {
-        case 1: return "taken";
-        case 2: return "NOT TAKEN: its eye is not within 0.5 m of the origin";
-        case 3: return "NOT TAKEN: no wanted face near where it looks";
-        case 4: return "NOT TAKEN: its rows do not invert";
-        default: return "no status (the shader wrote none)";
-    }
-}
-
-// The world check, once, in the measure phase: the newest frame with both eyes' rows read back (or one eye's, a tick later), its eyes' row 275 against the store's camera of the
-// tick after it (the store resolves one frame behind its callbacks), and the game's own base of that frame, from the stub.
-void vrBakeTryWorldCheck(uint32_t frame) {
-    if (g_vr.phase != VrBakePhase::kMeasure || g_vr.worldChecked) return;
-    int pick = -1;
-    bool both = false;
-    uint32_t pickFrame = 0;
-    for (uint32_t i = 0; i < kVrRing; ++i) {
-        const bool v0 = g_vr.rowsValid[i][0], v1 = g_vr.rowsValid[i][1];
-        if (!v0 && !v1) continue;
-        const uint32_t f = v0 ? g_vr.rows[i][0].frame : g_vr.rows[i][1].frame;
-        const bool b = v0 && v1 && g_vr.rows[i][0].frame == g_vr.rows[i][1].frame;
-        if (!b && frame - f < 2) continue;   // the other eye's may still be on its way
-        if (pick < 0 || (b && !both) || (b == both && f - pickFrame < 0x80000000u)) {
-            pick = static_cast<int>(i);
-            both = b;
-            pickFrame = f;
-        }
-    }
-    if (pick < 0) return;
-    float mid[3] = {}, eyePos[2][3] = {};
-    bool have[2] = {};
-    int n = 0;
-    for (int e = 0; e < 2; ++e) {
-        if (!g_vr.rowsValid[pick][e] || g_vr.rows[pick][e].frame != pickFrame) continue;
-        have[e] = true;
-        ++n;
-        for (int k = 0; k < 3; ++k) {
-            eyePos[e][k] = g_vr.rows[pick][e].rows[5][k];
-            mid[k] += eyePos[e][k];
-        }
-    }
-    for (int k = 0; k < 3; ++k) mid[k] /= static_cast<float>(n > 0 ? n : 1);
-    int camAt = -1;
-    for (uint32_t want : {pickFrame + 1, pickFrame}) {
-        const uint32_t i = want % kVrRing;
-        if (camAt < 0 && g_vr.camValid[i] && g_vr.camFrame[i] == want) camAt = static_cast<int>(i);
-    }
-    const int baseAt = g_vr.baseValid[pickFrame % kVrRing] && g_vr.baseFrame[pickFrame % kVrRing] == pickFrame ? static_cast<int>(pickFrame % kVrRing) : -1;
-    float off[3] = {}, dist = 0.0f;
-    bool apply = false;
-    if (camAt >= 0) apply = cvb::worldOffset(g_vr.cam[camAt], mid, off, &dist);
-    float baseT[3] = {}, det = 0.0f, headOff = 0.0f;
-    if (baseAt >= 0) {
-        cvb::Pose b;
-        std::memcpy(b.v, g_vr.base[baseAt], sizeof(b.v));
-        det = cvb::det3(b);
-        if (std::isfinite(det) && std::fabs(det) > 0.5f) g_vr.handed = det < 0.0f ? -1.0f : 1.0f;
-        for (int k = 0; k < 3; ++k) baseT[k] = b.v[12 + k];
-        const float d[3] = {mid[0] - baseT[0], mid[1] - baseT[1], mid[2] - baseT[2]};
-        headOff = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
-    }
-    if (apply)
-        for (int k = 0; k < 3; ++k) {
-            g_vr.offset[k] = off[k];
-            g_vr.centre[k] = g_vr.centreStore[k] + off[k];
-        }
-    char e0[64] = "not read", e1[64] = "not read", camText[96] = "NOT RECORDED for that frame", baseText[120] = "NOT READ for that frame";
-    if (have[0]) std::snprintf(e0, sizeof(e0), "%.3f %.3f %.3f", static_cast<double>(eyePos[0][0]), static_cast<double>(eyePos[0][1]), static_cast<double>(eyePos[0][2]));
-    if (have[1]) std::snprintf(e1, sizeof(e1), "%.3f %.3f %.3f", static_cast<double>(eyePos[1][0]), static_cast<double>(eyePos[1][1]), static_cast<double>(eyePos[1][2]));
-    if (camAt >= 0)
-        std::snprintf(camText, sizeof(camText), "%.3f %.3f %.3f at tick %u%s", static_cast<double>(g_vr.cam[camAt][0]), static_cast<double>(g_vr.cam[camAt][1]),
-                      static_cast<double>(g_vr.cam[camAt][2]), g_vr.camFrame[camAt], g_vr.camFrame[camAt] == pickFrame + 1 ? "" : " (the same tick, not the one after)");
-    if (baseAt >= 0)
-        std::snprintf(baseText, sizeof(baseText), "t(%.3f %.3f %.3f), determinant %.3f, the eyes' midpoint %.3f m from it", static_cast<double>(baseT[0]), static_cast<double>(baseT[1]),
-                      static_cast<double>(baseT[2]), static_cast<double>(det), static_cast<double>(headOff));
-    Log::get().note("concourse bake: vr world check: frame %u: the store's camera %s; the eyes' row 275 %s %.3f %.3f %.3f [eye 0 %s; eye 1 %s]; the game's base %s; render less store "
-                    "%.3f %.3f %.3f = %.2f m: %s; the aim's handedness %+.0f",
-                    pickFrame, camText, n == 2 ? "midpoint" : "(one eye)", static_cast<double>(mid[0]), static_cast<double>(mid[1]), static_cast<double>(mid[2]), e0, e1, baseText,
-                    static_cast<double>(off[0]), static_cast<double>(off[1]), static_cast<double>(off[2]), static_cast<double>(dist),
-                    camAt < 0 ? "NOT MADE (no store camera for that frame): the aim is at the store's centre"
-                    : apply   ? "past 0.5 m: the aim and the cube's origin move by it"
-                              : "within 0.5 m: one world, the aim is at the store's centre",
-                    static_cast<double>(g_vr.handed));
-    g_vr.worldChecked = true;
-}
-
-// Each tick in VR, before the cull's own decisions: the tone draw looked for, the stub's window and the read-backs taken, the world check tried, the counts into the plan.
-void vrBakeEveryTick(uint32_t frame, bool social) {
-    const bool vr = !runtimeFlatProfile();
-    concoursePaneVrBakeDiscover(vr && g_setting.load(std::memory_order_acquire) && social && g_vr.stubOk && cc::bakePlanFor(g_concKind).run);
-    if (!vr) return;
-    ConcourseVrToneSeen tone;
-    if (!g_vr.toneSaid && concoursePaneVrToneSeen(&tone)) {
-        g_vr.toneSaid = true;
-        Log::get().note("concourse bake: vr: the game's tonemap draw is seen with an eye and its depth: H format %u %ux%u, the scene depth format %u", tone.hdrFmt, tone.hdrW, tone.hdrH,
-                        tone.depthFmt);
-    }
-    if (!g_vr.availSaid && vrBakeAvail()) {
-        g_vr.availSaid = true;
-        Log::get().note("concourse bake: vr: the bake is available (the eye stub is in, and the tonemap draw was seen): a station of type %s %s", journal_station::kindName(g_concKind),
-                        cc::bakePlanFor(g_concKind).run ? "runs the cull and its bake" : "is not on the list, so it stays the game's own");
-    }
-    if (g_vr.holdFollow && frame - g_vr.holdFollowFrame < 0x80000000u) {
-        g_vr.holdFollow = false;
-        const unsigned long long taken = static_cast<unsigned long long>(nativeFrameHeldLatches() - g_vr.holdBase);
-        Log::get().note("concourse bake: vr hold: the runtime's latch took %llu held frame(s) over the bake (%u frames asked for at each of %u aims; the runtime's withheld, replayed and "
-                        "empty counts are in its trace at the session's close)%s",
-                        taken, kVrHoldLag, g_vr.holdAims, taken ? "" : "; NONE taken: the request never reached the runtime's latch");
-    }
-    if (g_vr.phase == VrBakePhase::kIdle) return;
-    {
-        const uint32_t i = frame % kVrRing;
-        g_vr.camFrame[i] = frame;
-        g_vr.camValid[i] = g_frameCamValid;
-        for (int k = 0; k < 3; ++k) g_vr.cam[i][k] = g_frameCam[k];
-    }
-    // The stub's window that ended: the calls made since the last tick, the camera of the frame drawn since then (labelled with the last tick's frame, as its draws are).
-    NativeCameraBakeWindow w;
-    nativeCameraBakeTick(&w);
-    const uint32_t wf = frame - 1;
-    if (w.firstSeen && w.firstReadable) {
-        const uint32_t i = wf % kVrRing;
-        g_vr.baseFrame[i] = wf;
-        std::memcpy(g_vr.base[i], w.firstBefore, sizeof(g_vr.base[i]));
-        g_vr.baseValid[i] = true;
-        g_vr.baseStack[i] = w.firstStack;
-    }
-    // The window an aim covered (the aim made at tick wf, closed by this tick): did the stub write it? A window with no stub call at all counts as unwritten too.
-    if (g_vr.phase == VrBakePhase::kAim) {
-        const uint32_t a = wf % kVrRing;
-        if (g_vr.aimValid[a] && g_vr.aimFrame[a] == wf) g_vr.unwrittenRun = w.wroteMask != 0 ? 0 : g_vr.unwrittenRun + 1;
-    }
-    if ((g_vr.phase == VrBakePhase::kAim || w.wroteMask != 0 || wf == g_vr.startFrame) && vrLogTake()) {
-        char before[200] = "unreadable";
-        if (w.firstSeen && w.firstReadable) {
-            vrPoseText(w.firstBefore, before, sizeof(before));
-            // The fourth lanes, which the game does not set and the fence no longer reads (Flight 54): shown so a flight confirms what they hold.
-            const size_t at = std::strlen(before);
-            std::snprintf(before + at, sizeof(before) - at, " pads %g %g %g %g", static_cast<double>(w.firstBefore[3]), static_cast<double>(w.firstBefore[7]),
-                          static_cast<double>(w.firstBefore[11]), static_cast<double>(w.firstBefore[15]));
-        }
-        Log::get().note("concourse bake: vr stub: frame %u: %u calls (%u at a stack address, stack mask 0x%X), written 0x%X%s, %u torn reads, %u foreign (a call whose own pose was not the "
-                        "base Elite is using, so not written); the first call before: %s%s", wf, w.calls, w.stackCalls, w.stackMask, w.wroteMask,
-                        w.calls == 0 ? " (THE STUB DID NOT RUN)" : "", w.torn, w.foreign, before, w.firstSeen && !w.firstStack ? " (not on a stack)" : "");
-    }
-    ConcourseVrBakeRows rr[32];
-    const uint32_t nr = concoursePaneVrBakeTakeRows(rr, 32);
-    for (uint32_t k = 0; k < nr; ++k) {
-        const ConcourseVrBakeRows& r = rr[k];
-        if (r.eye < 0 || r.eye > 1 || r.frame - g_vr.startFrame >= 0x80000000u) continue;
-        const uint32_t i = r.frame % kVrRing;
-        if (g_vr.rowsValid[i][1 - r.eye] && g_vr.rows[i][1 - r.eye].frame != r.frame) g_vr.rowsValid[i][1 - r.eye] = false;
-        g_vr.rows[i][r.eye] = r;
-        g_vr.rowsValid[i][r.eye] = true;
-        if (!vrLogTake()) continue;
-        // The aim of this frame or the one before (which lag the game has is not known): the nearer prediction.
-        float best = -1.0f, pred[3] = {};
-        uint32_t bestFrame = 0, bestFace = 0;
-        for (uint32_t lag = 0; lag < 2; ++lag) {
-            const uint32_t f = r.frame - lag, a = f % kVrRing;
-            if (!g_vr.aimValid[a] || g_vr.aimFrame[a] != f) continue;
-            const float* p = g_vr.aimPred[a][r.eye];
-            const float dx = r.rows[5][0] - p[0], dy = r.rows[5][1] - p[1], dz = r.rows[5][2] - p[2];
-            const float d = std::sqrt(dx * dx + dy * dy + dz * dz);
-            if (best < 0.0f || d < best) {
-                best = d;
-                bestFrame = f;
-                bestFace = g_vr.aimFace[a];
-                for (int c = 0; c < 3; ++c) pred[c] = p[c];
-            }
-        }
-        char tail[160] = "no aim for this frame (the world check's, or before the aims)";
-        if (best >= 0.0f)
-            std::snprintf(tail, sizeof(tail), "against the aim of frame %u (face %u): predicted %.3f %.3f %.3f, %.3f m off", bestFrame, bestFace, static_cast<double>(pred[0]),
-                          static_cast<double>(pred[1]), static_cast<double>(pred[2]), static_cast<double>(best));
-        Log::get().note("concourse bake: vr rows: frame %u eye %d: row 275 %.3f %.3f %.3f, row 279 %.4f %.4f %.4f, clip w row %.4f %.4f %.4f, near (row 273 z) %.3f; %s", r.frame, r.eye,
-                        static_cast<double>(r.rows[5][0]), static_cast<double>(r.rows[5][1]), static_cast<double>(r.rows[5][2]), static_cast<double>(r.rows[9][0]),
-                        static_cast<double>(r.rows[9][1]), static_cast<double>(r.rows[9][2]), static_cast<double>(r.rows[0][3]), static_cast<double>(r.rows[1][3]),
-                        static_cast<double>(r.rows[2][3]), static_cast<double>(r.rows[3][2]), tail);
-    }
-    vrBakeTryWorldCheck(frame);
-    ConcourseVrBakeCount cs[32];
-    const uint32_t nc = concoursePaneVrBakeTakeCounts(cs, 32);
-    for (uint32_t k = 0; k < nc; ++k) {
-        const ConcourseVrBakeCount& c = cs[k];
-        for (int e = 0; e < 2; ++e) {
-            if (!c.dispatched[e]) continue;
-            const uint32_t st = c.status[e] < 5 ? c.status[e] : 0;
-            ++g_vr.status[st];
-            float frac = 0.0f;
-            // The frame's aim entry says whether it was a write frame (every aimed dwell frame is); a frame with none only counts.
-            const uint32_t ai = c.frame % kVrRing;
-            const bool haveAim = g_vr.aimValid[ai] && g_vr.aimFrame[ai] == c.frame;
-            const bool writeFrame = haveAim && g_vr.aimWrite[ai];
-            if (st == 1 && c.face[e] >= 0 && c.face[e] < static_cast<int>(cvb::kFaces) && c.onFace[e] > 0) {
-                frac = static_cast<float>(c.both[e] ? c.eitherView[e] : c.inView[e]) / static_cast<float>(c.onFace[e]);
-                if (writeFrame) g_vr.plan.noteCoverage(static_cast<uint32_t>(c.face[e]), frac);
-                g_vr.written[e] += c.written[e];
-                ++g_vr.taken;
-            }
-            if (vrLogTake()) {
-                char dwellText[40];
-                if (haveAim && g_vr.aimDwell[ai] < cvb::kVrBakeDwell)
-                    std::snprintf(dwellText, sizeof(dwellText), "dwell %u of %u", g_vr.aimDwell[ai], cvb::kVrBakeDwell);
-                else
-                    std::snprintf(dwellText, sizeof(dwellText), "%s", haveAim ? "past the dwell, the last face stays" : "no aim for this frame");
-                Log::get().note("concourse bake: vr capture: frame %u eye %d: %s; face %d; %s; %s; %u texels on it, %u in this eye's view, %u past the cut, %u written, %u nothing drawn; "
-                                "cut by distance <5 %u, 5-20 %u, 20-50 %u, >=50 %u; drawn by distance <50 %u, 50-200 %u, 200-1000 %u, 1000-4000 %u, >=4000 %u; %u in either eye's view (%.1f%% covered%s)",
-                                c.frame, e, vrStatusName(st), c.face[e], dwellText, writeFrame ? "writes" : "counts only", c.onFace[e], c.inView[e], c.pastCut[e], c.written[e],
-                                c.nothingDrawn[e], c.cutBy[e][0], c.cutBy[e][1], c.cutBy[e][2], c.cutBy[e][3], c.drawnBy[e][0], c.drawnBy[e][1], c.drawnBy[e][2], c.drawnBy[e][3],
-                                c.drawnBy[e][4], c.eitherView[e], static_cast<double>(frac) * 100.0,
-                                c.both[e] ? "" : "; the other eye's rows were not this frame's, so this eye alone");
-            }
-        }
-    }
-}
-
-// The window opens: the measure phase begins. False (and the window is closed by the caller) when the cube or the VR shader is not ready.
-bool vrBakeBegin(uint32_t frame, uint64_t now) {
-    if (!concoursePaneVrBakeBegin()) return false;
-    recFlush(false);   // TEMPORARY (H62 instrument, Flight 56): nothing of an earlier bake carries over
-    g_vr.tick = 0;
-    g_vr.startFrame = frame;
-    g_vr.aimTicks = g_vr.headMissing = g_vr.logLines = 0;
-    g_vr.beginMs = now;
-    g_vr.worldChecked = false;
-    g_vr.handed = 1.0f;
-    g_vr.taken = 0;
-    g_vr.written[0] = g_vr.written[1] = 0;
-    for (uint64_t& s : g_vr.status) s = 0;
-    for (uint32_t i = 0; i < kVrRing; ++i) {
-        g_vr.camValid[i] = g_vr.baseValid[i] = g_vr.aimValid[i] = false;
-        g_vr.rowsValid[i][0] = g_vr.rowsValid[i][1] = false;
-    }
-    for (int k = 0; k < 3; ++k) {
-        g_vr.centreStore[k] = g_vr.centre[k] = g_camLookCentre[k];
-        g_vr.offset[k] = 0.0f;
-    }
-    g_vr.plan.reset(0);
-    g_vr.nearRaised = false;
-    nativeCameraBakeObserve(true);
-    g_vr.phase = VrBakePhase::kMeasure;
-    Log::get().note("concourse bake: vr: begin at frame %u: the room's centre %.2f %.2f %.2f (the store's world), up %.3f %.3f %.3f; the world check first: each eye's rows are copied and "
-                    "read back, nothing aimed or held",
-                    frame, static_cast<double>(g_camLookCentre[0]), static_cast<double>(g_camLookCentre[1]), static_cast<double>(g_camLookCentre[2]),
-                    static_cast<double>(g_camLookAxes[1][0]), static_cast<double>(g_camLookAxes[1][1]), static_cast<double>(g_camLookAxes[1][2]));
-    return true;
-}
-
-// The aims begin: the faces, the pitch that centres a face in the two eyes' frusta, the capture armed with the origin (the centre, moved by the world check's offset), the near
-// value resolved once a session.
-void vrBakeAimStart(uint32_t frame) {
-    // Only called once the world check was made from rows that came back: with none, the bake ends before this (vrBakeTickBlock), and nothing is aimed or held.
-    g_vr.faceMask = 0;
-    {
-        const ConcourseVrBakeStats st = concoursePaneVrBakeStats();
-        g_vr.rowlessRun = 0;
-        g_vr.unwrittenRun = 0;
-        g_vr.stoppedUnwritten = false;
-        g_vr.lastToneDraws = st.toneDraws;
-        g_vr.lastNoRows = st.noRows;
-    }
-    float faces9[cvb::kFaces][9] = {};
-    for (uint32_t d = 0; d < cvb::kFaces; ++d) {
-        if (!cvb::faceOf(g_camLookAxes, d, &g_vr.faces[d])) continue;
-        g_vr.faceMask |= 1u << d;
-        for (int k = 0; k < 3; ++k) {
-            faces9[d][k] = g_vr.faces[d].r[k];
-            faces9[d][3 + k] = g_vr.faces[d].u[k];
-            faces9[d][6 + k] = g_vr.faces[d].f[k];
-        }
-    }
-    float frusta[2][4] = {}, shift[2] = {}, head[12] = {}, eyeToHead[2][12] = {};
-    bool haveF[2] = {};
-    uint64_t seq = 0;
-    for (uint32_t e = 0; e < 2; ++e) haveF[e] = nativeTemporalEyeGeometry(e, &seq, frusta[e], shift);
-    const bool haveE = nativeTemporalHeadPose(&seq, head, eyeToHead);
-    g_vr.pitch = cvb::pitchForFrusta(frusta, haveF);
-    const bool haveBoth[2] = {haveF[0] && haveE, haveF[1] && haveE};
-    const float spare = cvb::faceSpare(frusta, eyeToHead, haveBoth, g_vr.pitch), spareLevel = cvb::faceSpare(frusta, eyeToHead, haveBoth, 0.0f);
-    g_vr.plan.reset(g_camBakeMask & g_vr.faceMask);
-    concoursePaneVrBakeCapture(g_vr.centre, faces9, g_vr.plan.want(), g_camBakeNear, g_camBakeNear > cc::kBakeRoomCutM ? g_camBakeNear : cc::kBakeRoomCutM);
-    if (!g_vr.nearTried) {
-        g_vr.nearTried = true;
-        const char* why = nullptr;
-        g_vr.nearOk = concourseNearValueResolve(&why);
-        Log::get().note("concourse bake: vr near: the value at 0x5F4AE34 %s%s", g_vr.nearOk ? "is resolved: the bake's frames take the bake's near" : "is NOT available, so the frames keep the game's near: ",
-                        g_vr.nearOk ? "" : (why ? why : "no reason given"));
-    }
-    g_vr.heldBase = nativeFrameHeldLatches();
-    g_vr.phase = VrBakePhase::kAim;
-    const auto deg = [](float tangent) { return std::atan(static_cast<double>(tangent)) * 57.29578; };
-    Log::get().note("concourse bake: vr aim begins at frame %u: origin %.2f %.2f %.2f (the store's centre %s), faces 0x%X of 0x%X wanted, pitch %+.1f degrees (eye 0 %s l %.1f r %.1f d %.1f "
-                    "u %.1f, eye 1 %s l %.1f r %.1f d %.1f u %.1f degrees; the union's least margin %.3f at that pitch, %.3f level, positive is covered), near %.0f m; the runtime "
-                    "withholds %u frames past each aim; the latch has taken %llu held frame(s) so far",
-                    frame, static_cast<double>(g_vr.centre[0]), static_cast<double>(g_vr.centre[1]), static_cast<double>(g_vr.centre[2]),
-                    g_vr.offset[0] != 0.0f || g_vr.offset[1] != 0.0f || g_vr.offset[2] != 0.0f ? "plus the world check's offset" : "as it is", g_vr.plan.want(), g_camBakeMask,
-                    static_cast<double>(g_vr.pitch) * 57.29578, haveF[0] ? "" : "(NOT READ)", deg(frusta[0][0]), deg(frusta[0][1]), deg(frusta[0][2]), deg(frusta[0][3]),
-                    haveF[1] ? "" : "(NOT READ)", deg(frusta[1][0]), deg(frusta[1][1]), deg(frusta[1][2]), deg(frusta[1][3]), static_cast<double>(spare), static_cast<double>(spareLevel),
-                    static_cast<double>(g_camBakeNear), kVrHoldLag, static_cast<unsigned long long>(g_vr.heldBase));
-}
-
-// The base Elite is using, for the stub's fence: the newest window's first call before (read before any write of ours, so Elite's own), when that call was at a stack address.
-const float* vrLatestBase() noexcept {
-    int best = -1;
-    uint32_t bestFrame = 0;
-    for (uint32_t i = 0; i < kVrRing; ++i) {
-        if (!g_vr.baseValid[i] || !g_vr.baseStack[i]) continue;
-        if (best < 0 || g_vr.baseFrame[i] - bestFrame < 0x80000000u) {
-            best = static_cast<int>(i);
-            bestFrame = g_vr.baseFrame[i];
-        }
-    }
-    return best >= 0 ? g_vr.base[best] : nullptr;
-}
-
-// One aim: the next face, the base from the latest head, the hold, the near value. What the eyes should show is kept for the rows' lines. False, with nothing aimed or held this
-// tick, when the tone draws have gone kVrRowlessAimsMax aimed ticks in a row without the frame's rows: the caller ends the bake.
-bool vrBakeAimTick(uint32_t frame) {
-    recClose();   // TEMPORARY (H62 instrument, Flight 56): the previous aim's window ends with this tick, whatever this tick does
-    {
-        const ConcourseVrBakeStats st = concoursePaneVrBakeStats();
-        const uint64_t dTone = st.toneDraws - g_vr.lastToneDraws, dNo = st.noRows - g_vr.lastNoRows;
-        g_vr.lastToneDraws = st.toneDraws;
-        g_vr.lastNoRows = st.noRows;
-        if (dTone > 0) g_vr.rowlessRun = dNo >= dTone ? g_vr.rowlessRun + 1 : 0;   // a tick with no tone draw at all is a stalled game, not missing rows
-        if (g_vr.rowlessRun >= kVrRowlessAimsMax) {
-            nativeCameraBakeStopWriting();
-            return false;
-        }
-        if (g_vr.unwrittenRun >= kVrUnwrittenAimsMax) {
-            nativeCameraBakeStopWriting();
-            g_vr.stoppedUnwritten = true;
-            return false;
-        }
-    }
-    bool fresh = false;
-    uint32_t dwell = 0;   // this tick's place in the face's hold; every held frame writes (the cube keeps the union of a face's frames)
-    const uint32_t d = g_vr.plan.next(g_vr.tick, &fresh, &dwell);
-    const bool writes = dwell < cvb::kVrBakeDwell;
-    uint64_t seq = 0;
-    float head[12] = {}, eyeToHead[2][12] = {};
-    if ((g_vr.faceMask & (1u << d)) == 0 || !nativeTemporalHeadPose(&seq, head, eyeToHead)) {
-        ++g_vr.headMissing;
-        nativeCameraBakeStopWriting();
-        return true;
-    }
-    const cvb::Pose hg = cvb::gameFromOpenVr(head);
-    const cvb::Face pitched = cvb::pitchFace(g_vr.faces[d], g_vr.pitch);
-    const cvb::Pose rows = cvb::faceRows(pitched, g_vr.centre, g_vr.handed);
-    const cvb::Pose b = cvb::aimBase(hg, rows);
-    // The lease: this aim is valid for the one window that follows (the next nativeCameraBakeTick, in vrBakeEveryTick, ends it, and this tick comes after that one). With no base read
-    // yet the stub is given none to match, so it writes nothing and counts the calls as foreign.
-    nativeCameraBakeAim(b.v, vrLatestBase());
-    requestSubmitHold(kVrHoldLag);
-    if (g_vr.nearOk) {
-        float before = 0.0f;
-        const bool raised = concourseNearValueRaise(g_camBakeNear, &before);
-        if (!g_vr.nearRaised)
-            Log::get().note("concourse bake: vr near: read %.3f m, wrote %.1f m%s", static_cast<double>(before), static_cast<double>(g_camBakeNear), raised ? "" : " (THE WRITE FAILED)");
-        g_vr.nearRaised = g_vr.nearRaised || raised;
-    }
-    const uint32_t a = frame % kVrRing;
-    g_vr.aimFrame[a] = frame;
-    g_vr.aimFace[a] = d;
-    g_vr.aimDwell[a] = dwell;
-    g_vr.aimWrite[a] = writes;
-    concoursePaneVrBakeAimFrame(frame, static_cast<int>(d), dwell, writes);
-    if (writes) recOpen(frame, d, dwell, g_vr.centre);   // TEMPORARY (H62 instrument, Flight 56): the judges' records of this aim's window
-    for (int e = 0; e < 2; ++e) cvb::eyeAt(eyeToHead[e], rows, g_vr.aimPred[a][e]);
-    g_vr.aimValid[a] = true;
-    ++g_vr.aimTicks;
-    if (vrLogTake()) {
-        char hText[200], bText[200], holdText[72];
-        if (dwell < cvb::kVrBakeDwell)
-            std::snprintf(holdText, sizeof(holdText), "%s, dwell %u of %u, %s", fresh ? "a new aim" : "held", dwell, cvb::kVrBakeDwell, "writes");
-        else
-            std::snprintf(holdText, sizeof(holdText), "the last face stays, counts only");
-        vrPoseText(hg.v, hText, sizeof(hText));
-        vrPoseText(b.v, bText, sizeof(bText));
-        Log::get().note("concourse bake: vr aim: frame %u, tick %u: face %u (%s, aim %u), the head as the game composes it %s; B %s; predicted eye 0 %.3f %.3f %.3f, eye 1 %.3f %.3f %.3f", frame,
-                        g_vr.tick, d, holdText, g_vr.plan.aims(d), hText, bText, static_cast<double>(g_vr.aimPred[a][0][0]),
-                        static_cast<double>(g_vr.aimPred[a][0][1]), static_cast<double>(g_vr.aimPred[a][0][2]), static_cast<double>(g_vr.aimPred[a][1][0]),
-                        static_cast<double>(g_vr.aimPred[a][1][1]), static_cast<double>(g_vr.aimPred[a][1][2]));
-    }
-    return true;
-}
-
-// The VR part of the tick: what flat's camera-test block does for flat's camera, for the eye stub's. Returns lookOn (the store judges as the look does, from the centre) while it
-// aims. camEnd may be set here (kDone, kTime, kModeOff) and every end is acted on.
-bool vrBakeTickBlock(uint64_t now, uint32_t frame, bool anchor, bool camWasActive, bool camWasArmed, cc::CamTestEnd& camEnd, const char* armedWhy, const cc::LiftReading& liftRead) {
-    if (g_camTimer.active() && camWasActive && g_vr.phase == VrBakePhase::kAim) {
-        if (g_vr.plan.finished(g_vr.tick)) {
-            g_camTimer.stop();
-            camEnd = cc::CamTestEnd::kDone;
-        } else if (g_vr.tick >= kVrBakeTicksMax) {
-            g_camTimer.stop();
-            camEnd = cc::CamTestEnd::kTime;
-        }
-    }
-    bool acting = g_camTimer.active();
-    const char* endWhy = nullptr;   // an end this block decided on (not the timer's): its finish-line reason
-    bool endPublish = false;
-    if (g_camTimer.armed() && !camWasArmed) {
-        const std::string dirsT = Config::get().getString("diag.concourse_bake_dirs", "");
-        g_camBakeMask = dirsT.empty() ? cc::bakePlanFor(g_concKind).dirs : cc::bakeParseDirs(dirsT.c_str());
-        const std::string nearT = Config::get().getString("diag.concourse_bake_near", "");
-        const float nearM = nearT.empty() ? cc::kBakeNearDefaultM : static_cast<float>(std::atof(nearT.c_str()));
-        g_camBakeNear = nearM >= cc::kBakeNearMinM && nearM <= cc::kBakeNearMaxM ? nearM : cc::kBakeNearDefaultM;
-        Log::get().note("concourse bake: vr: armed: %s (cabin %.2f m, camera %.2f %.2f %.2f); waiting for the anchor; directions 0x%X, near %.0f m", armedWhy,
-                        static_cast<double>(liftRead.cabinDistM), static_cast<double>(g_frameCam[0]), static_cast<double>(g_frameCam[1]), static_cast<double>(g_frameCam[2]), g_camBakeMask,
-                        static_cast<double>(g_camBakeNear));
-    }
-    concoursePaneVrBakeArm(g_camTimer.armed() || acting);
-    if (!acting) {
-        g_camLookValid = false;
-    } else if (!camWasActive) {
-        g_camLookValid = anchor && concourseAnchorFrame(g_camLookCentre, g_camLookAxes);
-        g_camBakeTick = 0;
-        if (!g_camLookValid || !vrBakeBegin(frame, now)) {
-            Log::get().note("concourse bake: vr: the window closes at once: %s", g_camLookValid ? "the cube or the VR shader is not ready" : "THE ANCHOR COULD NOT BE READ");
-            g_camTimer.stop();
-            acting = false;
-            g_camLookValid = false;
-            camEnd = cc::CamTestEnd::kModeOff;
-        }
-    }
-    if (acting && g_camLookValid && g_vr.phase != VrBakePhase::kIdle) {
-        ++g_vr.tick;
-        if (g_vr.phase == VrBakePhase::kMeasure) {
-            if (g_vr.worldChecked) {
-                vrBakeAimStart(frame);
-            } else if (g_vr.tick > kVrMeasureMaxTicks) {
-                // No eye's rows came back: nothing was aimed or held, and the bake ends unpublished like any refused one (the retry logic counts it).
-                Log::get().note("concourse bake: vr: ended before aiming: no eye's rows came back in %u ticks, so nothing was aimed or held (the finish line's \"rows copied\" says whether any "
-                                "were copied)",
-                                g_vr.tick - 1);
-                g_camTimer.stop();
-                acting = false;
-                camEnd = cc::CamTestEnd::kModeOff;
-                endWhy = "no eye's rows came back, so nothing was aimed";
-            }
-        }
-        if (acting && g_vr.phase == VrBakePhase::kAim && !vrBakeAimTick(frame)) {
-            // The rows stopped, or the stub wrote nothing: the aims and the hold stop with them. Published only when every wanted face was covered before they did.
-            if (g_vr.stoppedUnwritten)
-                Log::get().note("concourse bake: vr: aiming stopped at frame %u: the stub wrote no call for %u aimed windows in a row (the stub lines' \"foreign\" and \"written\" say "
-                                "why), so the eyes never reached the centre; faces covered 0x%X of 0x%X",
-                                frame, g_vr.unwrittenRun, g_vr.plan.covered(), g_vr.plan.want());
-            else
-                Log::get().note("concourse bake: vr: aiming stopped at frame %u: the tone draws had no frame's rows for %u aimed ticks in a row; faces covered 0x%X of 0x%X", frame,
-                                g_vr.rowlessRun, g_vr.plan.covered(), g_vr.plan.want());
-            g_camTimer.stop();
-            acting = false;
-            camEnd = (g_vr.plan.covered() & g_vr.plan.want()) == g_vr.plan.want() ? cc::CamTestEnd::kDone : cc::CamTestEnd::kModeOff;
-            endWhy = g_vr.stoppedUnwritten ? "the stub wrote nothing" : "the rows stopped arriving";
-            endPublish = camEnd == cc::CamTestEnd::kDone;
-        }
-    }
-    const bool lookOn = acting && g_camLookValid && g_vr.phase == VrBakePhase::kAim;
-    if (!lookOn) vrBakeStopAim();   // the stub let go and the near put back, on every path that does not go on aiming
-    if (endWhy)
-        vrBakeEnd(endPublish, endWhy, now, frame);
-    else if (camEnd == cc::CamTestEnd::kDone || camEnd == cc::CamTestEnd::kTime)
-        vrBakeEnd(true, camEnd == cc::CamTestEnd::kDone ? "every wanted face covered, or aimed at its last time" : "its limit, with faces still short", now, frame);
-    else if (camEnd != cc::CamTestEnd::kNone)
-        vrBakeEnd(false, cc::camTestEndName(camEnd), now, frame);
-    else if (!acting && g_vr.phase != VrBakePhase::kIdle)
-        vrBakeEnd(false, "the window closed", now, frame);
-    return lookOn;
-}
-
 // The tick, under the state lock, before the store gate is set (storeHookGate reads g_concWanted).
 void concourseTick(uint64_t now, uint32_t frame) {
     g_concSettingOffLogged = false;
     concoursePoll(now);
-    concourseVrProbeTick(frame);   // TEMPORARY (the VR proving build): the two probe keys and the camera probe's windows
     // A load on foot aboard a carrier names no carrier in the journal; Status.json says it (journal_station::atCarrier, under the state lock as the sun's reading is).
     journal_station::Kind stationKind = journalStationKind();
     const bool carrierByStatus = stationKind == journal_station::Kind::kUnknown && journal_station::atCarrier(stationKind, g_statusFlagsNow, g_statusFlags2Now);
@@ -5439,14 +4347,10 @@ void concourseTick(uint64_t now, uint32_t frame) {
         g_concKindSeen = true;
         g_concKind = stationKind;
         if (g_concAuto && g_concKeyOn && stationKind != journal_station::Kind::kUnknown) {
-            const bool vrNoBake = !runtimeFlatProfile() && cc::bakePlanFor(stationKind).run && !cc::runsWithoutBake(stationKind) && !vrBakeAvail();
             Log::get().note("concourse cull: a station of type %s%s: %s", journal_station::kindName(stationKind),
                             carrierByStatus ? " (Status.json: docked and on foot, neither in a station nor on a planet)" : "",
-                            vrNoBake ? (g_vr.stubOk ? "VR's bake waits for the game's tonemap draw to be seen, and until then it stays the game's own"
-                                                    : "VR has no bake (the eye stub is not in), so it stays the game's own")
-                            : !cc::bakePlanFor(stationKind).run ? "its layout has not been flown, so it stays the game's own"
-                            : runtimeFlatProfile() ? "the cull and its bake run"
-                            : cc::runsWithoutBake(stationKind) ? "the cull runs (a carrier needs no bake)" : "the cull and its VR bake run");
+                            !cc::bakePlanFor(stationKind).run ? "its layout has not been flown, so it stays the game's own"
+                                                              : "the cull and its bake run");
         }
     }
     // A carrier's jump with the commander aboard: the bake is of the system left. It goes, and the next waits for the arrival to pass. A bake running then is cancelled, and the
@@ -5482,9 +4386,8 @@ void concourseTick(uint64_t now, uint32_t frame) {
         Log::get().note("concourse cull: hotkey: the cull is %s by override (diag.concourse_cull is %s)", was ? "off" : "on", g_concKeyOn ? "on" : "off");
     }
     const JournalRawStatus raw = journalRawStatus();
-    const bool known = journalOnFootKnown() || (runtimeFlatProfile() && raw.gameplay);
+    const bool known = journalOnFootKnown() || raw.gameplay;
     const bool social = cc::concourseSocialOnFoot(g_statusFlags2Now, known, raw.gameplay);
-    vrBakeEveryTick(frame, social);   // TEMPORARY (the VR bake): the tone draw looked for, the stub's window and the read-backs; nothing in flat but one store
     const bool sealedNow = g_heldValid;
     const bool armed = concourseArmed();
     const bool effective = concourseEffective();
@@ -5724,17 +4627,10 @@ void concourseTick(uint64_t now, uint32_t frame) {
     // the bake's window at the anchor's first sighting, so this holds for that one tick.
     // A room with the real sky in its windows (cc::RoomLayout::realSky, a carrier) takes no bake: the cull does not wait for one and neither a ride nor the room in view starts one.
     const bool realSky = g_concLayout->realSky;
-    // TEMPORARY (the VR bake): in VR the bake's camera is the eye stub's, and its mode is the bake whenever it is available. Flat: vrBake is false, camMode is g_camMode, and
-    // bakeMode is what it was.
-    const bool vrBake = !runtimeFlatProfile() && vrBakeAvail();
-    // Flat without the camera's producer hook (0x28BAC90), which is the only way the look and the bake move flat's camera: no bake is armed or begun, and nothing holds a Present
-    // or moves the camera; the windows keep whatever cube was published before. Flight 55: after a switch from VR the install skipped that hook ("already patched by another
-    // EDVR module") while the others went in, and two bakes held the screen 266 ms each with the camera never moved. The mode reads 0 on this path, so neither a ride up nor the
-    // room in view arms the camera test.
     const bool camHooksBound = concourseCameraTestCanMove();
     {
         static bool saidNoHooks = false;
-        if (runtimeFlatProfile() && !camHooksBound && (g_camHooked || g_camAutoTried)) {
+        if (!camHooksBound && (g_camHooked || g_camAutoTried)) {
             if (!saidNoHooks) {
                 saidNoHooks = true;
                 Log::get().note("concourse bake: flat: no bake: the camera's producer hook (0x28BAC90) is not installed in this session (the camera test's install lines say why), so "
@@ -5744,8 +4640,8 @@ void concourseTick(uint64_t now, uint32_t frame) {
             saidNoHooks = false;
         }
     }
-    const uint32_t camMode = vrBake ? cc::kCamTestModeBake : (camHooksBound ? g_camMode : 0u);
-    const bool bakeMode = ((g_camHooked && camHooksBound) || vrBake) && camMode == cc::kCamTestModeBake && !realSky;
+    const uint32_t camMode = camHooksBound ? g_camMode : 0u;
+    const bool bakeMode = g_camHooked && camHooksBound && camMode == cc::kCamTestModeBake && !realSky;
     {
         static const char* saidRealSky = nullptr;
         if (realSky && anchor && saidRealSky != g_concLayout->name) {
@@ -5757,8 +4653,7 @@ void concourseTick(uint64_t now, uint32_t frame) {
             saidRealSky = nullptr;
         }
     }
-    // VR's measure phase is inside the window but aims nothing: the cull still waits then (flat never has that phase, so this is flat's test).
-    const bool bakeHolds = bakeMode && !concoursePaneBakeDone() && (!g_camTimer.active() || g_vr.phase == VrBakePhase::kMeasure);
+    const bool bakeHolds = bakeMode && !concoursePaneBakeDone() && !g_camTimer.active();
     const bool wantCull = gateWanted && effective && anchor && !bakeHolds;   // the cull is wanted: the panes are treated whatever phase the clearing machine is in
     // A real-sky room clears as any other: from afar only the sky is kept (skySide), and a window that fills fix.station_window_distance's share brings the rest back.
     const cc::ClearOutput clr = concourseClearStep(now, wantCull, gateWanted, gateWanted ? concoursePaneShares() : ConcoursePaneShares{});
@@ -5820,11 +4715,7 @@ void concourseTick(uint64_t now, uint32_t frame) {
         if (g_camTimer.stop()) camEnd = cc::CamTestEnd::kModeOff;
     }
     bool lookOn = false;
-    if (g_camHooked && camHooksBound && !vrBake) {   // flat's camera (vrBake is never true in flat); not at all while its hooks are not bound
-        if (g_camMode != 0 && !runtimeFlatProfile()) {
-            Log::get().note("concourse camera test: the profile is not flat any more: the mode is off");
-            g_camMode = 0;
-        }
+    if (g_camHooked && camHooksBound) {   // flat's camera; not at all while its hooks are not bound
         const bool baking = g_camMode == cc::kCamTestModeBake;
         // The bake ends when every direction has reached the resolve. Past its frame limit it is given up, and nothing is published: a window with a direction missing is worse than the game's own.
         if (g_camTimer.active() && baking && camWasActive) {
@@ -5903,12 +4794,6 @@ void concourseTick(uint64_t now, uint32_t frame) {
             camTestLine("log only", g_camMode);
             g_camLogMs = now;
         }
-    }
-    // TEMPORARY (the VR bake): the eye stub's bake, the same window and the same cull, its own camera and capture. Never in flat (vrBake is false there).
-    if (vrBake) {
-        lookOn = vrBakeTickBlock(now, frame, anchor, camWasActive, camWasArmed, camEnd, camArmedWhy, liftRead);
-    } else if (g_vr.phase != VrBakePhase::kIdle) {
-        vrBakeEnd(false, "VR's bake is not available any more", now, frame);   // the profile changed under it
     }
     // The look's first ticks, ms apart: what a bake of that many frames would have cost here. A stall in them is the game's arrival, or the jump.
     if (lookOn && g_camLookTicks < kCamLookTickCount) {
@@ -6047,7 +4932,7 @@ void concourseTick(uint64_t now, uint32_t frame) {
     feed.measure = gateWanted && !lookOn && !bakeHolds;
     // A real-sky room's glass is the game's own, never treated; it is still measured, so a window clears. In VR the glass is treated once a bake exists (the VR bake's): the steady
     // treatment without one shows as a grey haze, so until then VR's glass is the game's own (the shares are still measured).
-    feed.treat = wantCull && !lookOn && !realSky && (runtimeFlatProfile() || concoursePaneBakeDone());
+    feed.treat = wantCull && !lookOn && !realSky;
     feed.realSky = realSky;
     feed.withhold = cullActive && !lookOn;
     feed.effects = (cullActive || backdropLift) && !lookOn;

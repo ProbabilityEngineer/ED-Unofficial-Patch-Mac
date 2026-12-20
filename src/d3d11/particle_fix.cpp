@@ -912,10 +912,8 @@ void particleConfigure(Config& cfg) {
     };
     // The keys are read by their literal names, which the settings-schema
     // generator needs to see (tools/gen_settings_schema.py).
-    const std::string sdv = runtimeFlatProfile() ?
-        cfg.getString("fix.supercruise_dust", "on") : "on";
-    const std::string ndv = runtimeFlatProfile() ?
-        cfg.getString("fix.normal_space_dust", "on") : "on";
+    const std::string sdv = cfg.getString("fix.supercruise_dust", "on");
+    const std::string ndv = cfg.getString("fix.normal_space_dust", "on");
     applyDustKey(sdv, "supercruise space dust",
                 g_supercruiseDustHidden, g_dustSkipped,
                 "supercruise space dust: OFF. The supercruise streaks are not "
@@ -934,16 +932,7 @@ void particleConfigure(Config& cfg) {
     // Always steady in the flat profile since 2026-11-19 (ED Unofficial Patch for Mac release prep: the fix.particle_billboard setting and its
     // Visual tab row were removed). The flat draw thunks run the substitution (vscreen.cpp FlatParticleScope). Passthrough and invalid stand
     // down with the rest of the fixes.
-    const std::string m = runtimeFlatProfile() ? "steady" : "stock";
-    if (m == "steady") {
-        detail::g_particleMode = Mode::kSteady;
-    } else {
-        if (m != "stock") {
-            Log::get().note("particle billboard: that is not stock or "
-                            "steady; running stock.");
-        }
-        detail::g_particleMode = Mode::kStock;
-    }
+    detail::g_particleMode = Mode::kSteady;
     if (detail::g_particleMode != wasMode) {
         if (detail::g_particleMode == Mode::kSteady) {
             g_learnNoted = false;

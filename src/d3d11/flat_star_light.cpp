@@ -629,7 +629,7 @@ void starLightFrameBoundary(ID3D11DeviceContext* ctx) {
     if (!g_genRead || gen != g_gen) {
         g_genRead = true;
         g_gen = gen;
-        const int v = runtimeFlatProfile() ? Config::get().getIntInRange("visual.star_light_colour", 100, 0, 100) : 0;
+        const int v = runtimeFeaturesAllowed() ? Config::get().getIntInRange("visual.star_light_colour", 100, 0, 100) : 0;
         if (v != g_strength) {
             Log::get().note("star light: visual.star_light_colour = %d%%%s", v, v ? "" : " (off: the game's light as it ships)");
             g_strength = v;

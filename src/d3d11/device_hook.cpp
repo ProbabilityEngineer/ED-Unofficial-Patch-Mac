@@ -34,21 +34,14 @@ extern "C" IMAGE_DOS_HEADER __ImageBase;
 #include "../common/texture_lod_bias.h"
 #include "texture_lod_bias_reader.h"
 #include "../common/runtime_profile.h"
-#include "../common/frame_flag.h"
-#include "../common/seat_context.h"   // seatContextPublish: the seat memory's word for the runtime
 #include "../common/guard.h"
 #include "../common/hotkey.h"
-#include "fss_res.h"
 #include "journal_watch.h"
-#include "native_on_foot.h"  // nativeOnFootFrameBoundary (the render-mode setter hook, flight F0)
 #include "flat_stationary_camera_capture.h"  // mapCameraFrame (the VR map camera's publisher)
-#include "galaxy_map_pointer.h"                // mapPointerFrame (the VR Galaxy Map's hover and panel depth)
 #include "optimized_station.h"   // fix.optimized_stations: the sealed-hangar station (install, the frame tick, the store and the sun skip)
 #include "concourse_pane.h"   // TEMPORARY (docs\concourse-cull-2026-11-05.md): the concourse panes' frame tick
 #include "store_hook.h"
 #include "flat_world_witness.h"
-#include "onfoot_recorder.h"   // F213: onfootrec::mark, the on-foot mark key's job
-#include "native_on_foot_hooks.h"   // nativeOnFootHooksFrameBoundary (the frame tick) and nativeOnFootHooksShutdown (the avatar dither-fade global goes back at an unload)
 #include "ui_surfaces.h"   // the glyph atlas and sizing chain instruments
 #include "ui_panel_scale.h" // uiPanelScaleShutdown: the panel operands put back
 #include "ui_sizing_math.h" // uiDisplaySizeFromXml: DisplaySettings.xml, for the panel budget
@@ -91,21 +84,17 @@ extern "C" IMAGE_DOS_HEADER __ImageBase;
 #include "gpu_pass_profile.h"   // TEMPORARY hotkey.gpu_pass_profile: the GPU pass profiler's request
 #include "blend_probe.h"       // TEMPORARY hotkey.blend_probe: the blend probe's install and request
 #include "stall_watch.h"
-#include "remlok_fix.h"   // F27: remlokRememberVisorPs     // stallWatchBeat: the stall sampler's heartbeat, once per owned Present
 #include "vram_tick.h"       // vramWatchTick: the graphics memory watch, once per owned Present
 #include "mem_tick.h"        // memWatchTick: the process memory watch, once per owned Present (one atomic read; its thread does the sampling)
 #include "vertex_resync_hook.h"   // vertexResyncInstall at startup, vertexResyncPoll once a second: the f3d vertex-buffer cache repair (both profiles)
 #include "light_grid_cache_hook.h"   // lightGridCacheInstall at startup, lightGridCachePoll once a second, lightGridCacheNoteFrame per Present: the fragment-culling grid cache (both profiles)
 #include "stream_boost.h"            // streamBoostInstall at startup, streamBoostNoteFrame per Present, streamBoostPoll once a second: system-adaptive asset streaming boost (both profiles)
 #include "vehicle_rig.h"   // vehicleRigInstall at startup, vehicleRigPoll once a second (the vehicle frame's rigs, issue 186)
-#include "terrain_cull_cover_hook.h"   // terrainCullCoverInstall at startup, terrainCullCoverPoll once a second: the terrain cull frustum cover (VR)
 #include "carrier_door_occlusion_hook.h"   // carrierDoorOcclusionInstall at startup, carrierDoorOcclusionPoll once a second: Fleet Carrier bulkhead doorway occlusion exemption (both profiles, issue #343)
 #include "cross_profile_cost.h"   // the flat hooks' and the creation captures' cost while VR is active (log only)
 #include "frame_ticks.h"     // g_frameTicks: what the Present hook's own work cost, by name
 #include "boundary_tick.h"   // one fault budget per frame-boundary tick
 #include "vscreen.h"
-#include "glitch_frame.h"
-#include "transition_flash_eye_base.h"
 #include "vscreen_res.h"
 #include "celestial_motion.h"
 #include "desktop_vsync.h"  // in VR Elite's Present goes out with sync interval 0: the headset paces the frame, not the monitor
@@ -290,12 +279,10 @@ struct State {
     // The eye dump key: both eyes as the headset receives them, to
     // edvr_logs\eyes as BMP (temporalPassArmEyeDump). Unbound by default.
     Hotkey eyesKey;
-    // The on-foot flight recorder's mark (F213, hotkey.on_foot_mark): a line in the recording and in the log at the moment of a press. Bound by default (F9).
-    Hotkey onFootMarkKey;
-    // What each of those three was last bound from (the ini text), so a reload
+    // What each of those was last bound from (the ini text), so a reload
     // that changes one re-resolves it and one that does not says nothing: the
     // settings menu's Hotkeys page writes them while the game runs.
-    std::string dumpKeyText, censusKeyText, eyesKeyText, gpuPassKeyText, blendProbeKeyText, onFootMarkKeyText;
+    std::string dumpKeyText, censusKeyText, eyesKeyText, gpuPassKeyText, blendProbeKeyText;
     bool        diagnosticKeysBound = false;
     // The player's own FSS enter/quit keys, adopted from their Elite
     // bindings; they give the FSS mode latch its frame-exact edges.
@@ -624,7 +611,7 @@ ShaderDumpResult dumpShaderBlob(const wchar_t* prefix, uint64_t hash, const void
 void captureFlatShader(char stage, uint64_t hash, const void* bytecode, SIZE_T len) {
     // hash is the repository fnv1a64 of these exact creation bytes, computed
     // upstream. One atomic admission per stage/hash per device, across streams.
-    const uint32_t bit = flatShaderCaptureBit(runtimeFlatProfile(), stage, hash);
+    const uint32_t bit = flatShaderCaptureBit(true, stage, hash);
     if (!bit || (g_state->flatShaderCaptureAttempted.fetch_or(bit, std::memory_order_relaxed) & bit)) return;
     Log::get().note("flat shader capture: attempted stage=%cs hash=%016llX bytes=%llu",
                     stage, static_cast<unsigned long long>(hash), static_cast<unsigned long long>(len));
@@ -711,7 +698,6 @@ HRESULT STDMETHODCALLTYPE hookedCreateLayout(ID3D11Device* self,const D3D11_INPU
     if(self==g_state->device && SUCCEEDED(hr) && bytecode && len && out && *out)
         guardedBudget(g_createBudget,[&]{
             if(runtimeScopeIncludesFlat() && elements && count<=32) {
-                cross_profile::CaptureScope capture(!runtimeFlatProfile());   // the flat layout capture, while VR runs (cross_profile_cost.h)
                 std::vector<FlatPacketInputElement> kept;bool valid=true;
                 for(UINT i=0;i<count;++i){const auto& e=elements[i];FlatPacketInputElement k{};
                     if(!e.SemanticName || std::strlen(e.SemanticName)>=sizeof(k.semantic)){valid=false;break;}
@@ -739,7 +725,7 @@ HRESULT STDMETHODCALLTYPE hookedCreateVS(ID3D11Device* self, const void* bytecod
         if (FAILED(hr) || !bytecode || len == 0 || !out || !*out) return;
         const uint64_t hash = fnv1a64(bytecode, len);
         captureFlatShader('v', hash, bytecode, len);
-        { cross_profile::CaptureScope capture(!runtimeFlatProfile()); rememberFlatProbeShader('v', hash, bytecode, len); }
+        rememberFlatProbeShader('v', hash, bytecode, len);
         registerShaderHash(*out, hash);
         engineVelocityRememberVs(static_cast<ID3D11VertexShader*>(*out),hash,bytecode,static_cast<size_t>(len),linkage!=nullptr);
         weaponMotionRememberShader(static_cast<ID3D11VertexShader*>(*out),hash,bytecode,static_cast<size_t>(len));
@@ -756,7 +742,7 @@ HRESULT STDMETHODCALLTYPE hookedCreateVS(ID3D11Device* self, const void* bytecod
 HRESULT packetCreateShader(ID3D11Device* self,const void* bytes,SIZE_T n,ID3D11ClassLinkage* link,void** out,PFN_CreateShader real,char stage) {
     const HRESULT hr=real(self,bytes,n,link,out);
     if(self==g_state->device && SUCCEEDED(hr) && bytes && n && out && *out)
-        guardedBudget(g_createBudget,[&]{cross_profile::CaptureScope capture(!runtimeFlatProfile());const uint64_t hash=fnv1a64(bytes,n);rememberFlatProbeShader(stage,hash,bytes,n);registerShaderHash(*out,hash);
+        guardedBudget(g_createBudget,[&]{const uint64_t hash=fnv1a64(bytes,n);rememberFlatProbeShader(stage,hash,bytes,n);registerShaderHash(*out,hash);
             if(stage=='g')packetGeometryCreation(static_cast<ID3D11GeometryShader*>(*out),nullptr,0,nullptr,0,0,false);});
     return hr;
 }
@@ -765,7 +751,7 @@ HRESULT STDMETHODCALLTYPE hookedCreateDS(ID3D11Device* d,const void* b,SIZE_T n,
 HRESULT STDMETHODCALLTYPE hookedCreateGS(ID3D11Device* d,const void* b,SIZE_T n,ID3D11ClassLinkage* l,void** o){return packetCreateShader(d,b,n,l,o,g_state->realCreateGS,'g');}
 HRESULT STDMETHODCALLTYPE hookedCreateGSSO(ID3D11Device* d,const void* b,SIZE_T n,const D3D11_SO_DECLARATION_ENTRY* e,UINT ec,const UINT* s,UINT sc,UINT r,ID3D11ClassLinkage* l,void** o) {
     const HRESULT hr=g_state->realCreateGSSO(d,b,n,e,ec,s,sc,r,l,o);
-    if(d==g_state->device && SUCCEEDED(hr) && b && n && o && *o)guardedBudget(g_createBudget,[&]{cross_profile::CaptureScope capture(!runtimeFlatProfile());const uint64_t h=fnv1a64(b,n);rememberFlatProbeShader('g',h,b,n);registerShaderHash(*o,h);packetGeometryCreation(static_cast<ID3D11GeometryShader*>(*o),e,ec,s,sc,r,true);});return hr;
+    if(d==g_state->device && SUCCEEDED(hr) && b && n && o && *o)guardedBudget(g_createBudget,[&]{const uint64_t h=fnv1a64(b,n);rememberFlatProbeShader('g',h,b,n);registerShaderHash(*o,h);packetGeometryCreation(static_cast<ID3D11GeometryShader*>(*o),e,ec,s,sc,r,true);});return hr;
 }
 
 HRESULT STDMETHODCALLTYPE hookedCreatePS(ID3D11Device* self, const void* bytecode,
@@ -793,13 +779,11 @@ HRESULT STDMETHODCALLTYPE hookedCreatePS(ID3D11Device* self, const void* bytecod
         if (FAILED(hr) || !bytecode || len == 0 || !out || !*out) return;
         const uint64_t hash = fnv1a64(bytecode, len);
         captureFlatShader('p', hash, bytecode, len);
-        { cross_profile::CaptureScope capture(!runtimeFlatProfile()); rememberFlatProbeShader('p', hash, bytecode, len); }
+        rememberFlatProbeShader('p', hash, bytecode, len);
         registerShaderHash(*out, hash);
         concoursePaneNoteShader(hash, bytecode, static_cast<size_t>(len));
         engineVelocityRememberPs(static_cast<ID3D11PixelShader*>(*out),hash,bytecode,static_cast<size_t>(len),linkage!=nullptr);
-        remlokRememberVisorPs(hash, bytecode, static_cast<size_t>(len));   // F27: the visor shader's bytes, for the per-eye variants
         if (runtimeScopeIncludesFlat()) {
-            cross_profile::CaptureScope capture(!runtimeFlatProfile());
             FlatOverlayLayer::rememberPixelShader(static_cast<ID3D11PixelShader*>(*out),
                 bytecode,static_cast<size_t>(len),linkage!=nullptr);
         }
@@ -851,36 +835,7 @@ HRESULT STDMETHODCALLTYPE createTexture2DForwarded(ID3D11Device* self,
                                                    const D3D11_TEXTURE2D_DESC* desc,
                                                    const D3D11_SUBRESOURCE_DATA* init,
                                                    ID3D11Texture2D** out) {
-    if (self != g_state->device || !desc || !fssResWantsCreates()) {
-        return g_state->realCreateTexture2D(self, desc, init, out);
-    }
-    D3D11_TEXTURE2D_DESC d = *desc;
-    bool inflated = false;
-    float scale = 1.0f;
-    guardedBudget(g_createBudget, [&] {
-        inflated = fssResMaybeInflate(&d, init != nullptr, &scale);
-    });
-    if (!inflated) {
-        return g_state->realCreateTexture2D(self, desc, init, out);
-    }
-    const HRESULT hr = g_state->realCreateTexture2D(self, &d, init, out);
-    if (FAILED(hr)) {
-        // The inflated create failed -- out of memory is the realistic way.
-        // The game must still get its texture: fall back to the size it
-        // asked for, untracked, exactly as if the fix were off.
-        return g_state->realCreateTexture2D(self, desc, init, out);
-    }
-    if (out && *out) {
-        guardedBudget(g_createBudget, [&] {
-            // The exact scale comes from the match call above and is passed
-            // straight through rather than stashed in the module between the
-            // two calls: this hook runs on the game's streaming threads, and
-            // a pending value would be a race that mis-attributes one
-            // create's result to another's.
-            fssResNoteCreated(*out, desc->Width, desc->Height, d.Width, d.Height, scale);
-        });
-    }
-    return hr;
+    return g_state->realCreateTexture2D(self, desc, init, out);
 }
 
 // The same refusal line the other six creates get. Separate from the body
@@ -1175,7 +1130,7 @@ HRESULT STDMETHODCALLTYPE hookedCreateCS(ID3D11Device* self, const void* bytecod
         const uint64_t hash = fnv1a64(bytecode, len);
         registerShaderHash(*out, hash);
         // COMPUTE shaders dump too (2026-09-07), and they had to start.
-        { cross_profile::CaptureScope capture(!runtimeFlatProfile()); rememberFlatProbeShader('c', hash, bytecode, len); }
+        rememberFlatProbeShader('c', hash, bytecode, len);
         //
         // This hook has registered their hashes since it was written, so a
         // census could NAME a dispatch -- and the dump wrote only vs_ and
@@ -1256,8 +1211,7 @@ HRESULT STDMETHODCALLTYPE hookedHdrResizeTarget(IDXGISwapChain* self,
 }
 
 HRESULT STDMETHODCALLTYPE hookedFlatResizeBuffers(IDXGISwapChain* self, UINT count, UINT width, UINT height, DXGI_FORMAT format, UINT flags) {
-    if (!runtimeFlatProfile()) {
-        cross_profile::enterSite(cross_profile::Site::FlatResizeBuffers, true).stop();   // inactive while VR runs (cross_profile_cost.h)
+    if (!runtimeFeaturesAllowed()) {
         return g_state->realResizeBuffers(self, count, width, height, format, flags);
     }
     const bool ours = self == g_state->swapChain;
@@ -1273,8 +1227,7 @@ HRESULT STDMETHODCALLTYPE hookedFlatResizeBuffers(IDXGISwapChain* self, UINT cou
 }
 
 HRESULT STDMETHODCALLTYPE hookedFlatResizeBuffers1(IDXGISwapChain3* self, UINT count, UINT width, UINT height, DXGI_FORMAT format, UINT flags, const UINT* masks, IUnknown* const* queues) {
-    if (!runtimeFlatProfile()) {
-        cross_profile::enterSite(cross_profile::Site::FlatResizeBuffers, true).stop();   // inactive while VR runs (cross_profile_cost.h)
+    if (!runtimeFeaturesAllowed()) {
         return g_state->realResizeBuffers1(self, count, width, height, format, flags, masks, queues);
     }
     const bool ours = static_cast<IDXGISwapChain*>(self) == g_state->swapChain;
@@ -1328,11 +1281,6 @@ EDVR_BOUNDARY_TICK(tkIntroSkipFlat, "intro_skip_flat");   // the flat profile's 
 EDVR_BOUNDARY_TICK(tkEliteBinds, "elite_binds");
 EDVR_BOUNDARY_TICK(tkJournalWatch, "journal_watch");
 EDVR_BOUNDARY_TICK(tkCelestialStatus, "celestial_status");
-// Native on-foot VR, flight F0 (native_on_foot.h): installs the render-mode setter's hook once in VR, reads fix.native_on_foot and writes the setter's log lines.
-// Its avatar hooks (native_on_foot_hooks.h) run first in the same tick. Not vScreen's boundary, which only exists when vScreen installs a State (with
-// fix.black_void off, fix.panel_distance 1, no flash observation, advanced.app_gpu_timing off and advanced.panel_hooks_always off it installs
-// transport-only): here it runs every owned Present.
-EDVR_BOUNDARY_TICK(tkNativeOnFoot, "native_on_foot");
 EDVR_BOUNDARY_TICK(tkMapCamera, "map_camera");
 EDVR_BOUNDARY_TICK(tkFssModeLatch, "fss_mode_latch");
 EDVR_BOUNDARY_TICK(tkMenu, "menu");
@@ -1345,7 +1293,6 @@ EDVR_BOUNDARY_TICK(tkVscreenReclaimTick, "vscreen_reclaim_tick");
 EDVR_BOUNDARY_TICK(tkExposureReclaimTick, "exposure_reclaim_tick");
 EDVR_BOUNDARY_TICK(tkMtSample, "mt_sample");
 EDVR_BOUNDARY_TICK(tkConfigRefresh, "config_refresh");
-EDVR_BOUNDARY_TICK(tkFrameFlagPeer, "frame_flag_peer");
 EDVR_BOUNDARY_TICK(tkHookReclaim, "hook_reclaim");
 EDVR_BOUNDARY_TICK(tkContextReclaim, "context_reclaim");
 EDVR_BOUNDARY_TICK(tkProbeCensus, "probe_census");
@@ -1361,13 +1308,8 @@ void configureDiagnosticHotkeys();   // defined beside ensureState
 void dumpCameraHistory(const char* trigger) {
     Log::get().note(
         "camera history dump (%s): the temporal pass's recent camera submissions follow, one TEMP "
-        "line per eye call and a TCAM line with the camera rows it saw. The transition flash fix is %s. "
-        "Every frame it holds is logged as 'transition flash: frame N held'; no such line near the "
-        "moment you reacted to means it did not hold one.",
-        trigger,
-        transitionFlashEyeBaseArmed()
-            ? "armed"
-            : "NOT armed (the log says why near its start), so it holds no frame");
+        "line per eye call and a TCAM line with the camera rows it saw.",
+        trigger);
     temporalPassDumpHistory(trigger);
 }
 
@@ -1427,7 +1369,7 @@ void tickHotkeys() {
     // place anyone would look for the reason.
     if (g_state->censusKey.pressed()) {
         const FlatDrawCaptureRoute route = flatDrawCaptureRoute(
-            true, runtimeFlatProfile(), g_state->censusKey.kind() == HotkeyKind::Key &&
+            true, true, g_state->censusKey.kind() == HotkeyKind::Key &&
                  (g_state->censusKey.mods() & kHotkeyCtrl) == 0,
             (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0,
             (GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0);
@@ -1437,21 +1379,12 @@ void tickHotkeys() {
             flatTemporalArm(g_state->device, route == FlatDrawCaptureRoute::Full);
             // The flat profile's draw census, both tiers: every draw, offscreen included, for two frames (draw_census.h).
             drawCensusFlatRequest();
-        } else if (route == FlatDrawCaptureRoute::Vr) {
-            drawCensusRequest();
-            // Same key: the census says WHAT was drawn, the quad probe says
-            // WHERE. Two instruments on one press keeps the two answers on
-            // the same frame, which is the only way they can be compared.
-            quadProbeRequest();
-            perfMonitorNoteEvent(kEvCensus);
         }
     }
     if (g_state->gpuPassKey.pressed()) gpuPassProfileRequest();
     if (g_state->blendProbeKey.pressed()) blendProbeRequest("blend_probe");   // TEMPORARY (blend_probe.h)
     // The eye dump key: the next treated frame's two eyes to disk.
     if (g_state->eyesKey.pressed()) temporalPassArmEyeDump();
-    // F213: the on-foot recording's mark. Nothing else happens on this thread for it.
-    if (g_state->onFootMarkKey.pressed()) onfootrec::mark();
     if (g_state->missedCensusNotes < kMissedDumpNotes &&
         g_state->censusKey.takeMissedWhileUnfocused()) {
         ++g_state->missedCensusNotes;
@@ -1494,13 +1427,9 @@ void tickEliteBinds() {
 // Flat reads the word through its own accessor: the VR accessors answer flat with the no-journal values, so the gate stayed
 // unknown there and planet patch motion never ran in flat (edvr_gfx_20261022_044106: every 5 s line gated off).
 void tickCelestialStatus() {
-    if (runtimeFlatProfile()) {
-        bool supercruise = false;
-        const bool known = journalFlatSupercruise(&supercruise);
-        celestialMotionNoteStatus(known, known && supercruise);
-        return;
-    }
-    celestialMotionNoteStatus(journalSupercruiseKnown(), journalSupercruise());
+    bool supercruise = false;
+    const bool known = journalFlatSupercruise(&supercruise);
+    celestialMotionNoteStatus(known, known && supercruise);
 }
 
 // The FSS mode latch (tkFssModeLatch).
@@ -1614,30 +1543,6 @@ void tickMtSample() {
     }
 }
 
-// frame_flag's layout check (tkFrameFlagPeer), on the config poll's cadence.
-void tickFrameFlagPeer() {
-    // frame_flag's layout check (frame_flag.h). The VR runtime half
-    // can load at any point in the session, so it is asked on this
-    // cadence; the first mismatch is said once.
-    {
-        static bool frameFlagMismatchNoted = false;
-        if (!frameFlagMismatchNoted) {
-            if (const uint32_t theirs = frameFlagPeerMismatch()) {
-                frameFlagMismatchNoted = true;
-                Log::get().note(
-                    "frame_flag: LAYOUT MISMATCH -- this d3d11.dll was built with the "
-                    "shared channel's v%u, the VR runtime half beside it with v%u. They "
-                    "come from different ED-UP builds, so the channel between them is "
-                    "refused: everything that crosses it (the transition-flash hold, "
-                    "the on-foot camera, the intro recentre, the "
-                    "settings menu's door) is absent this session. Reinstall ED-UP so "
-                    "both halves match.",
-                    kFrameFlagVersion, theirs);
-            }
-        }
-    }
-}
-
 void presentFrameBoundary() {
     // THE FRAME NUMBER, ADVANCED AND PUBLISHED BEFORE ANYTHING USES IT.
     //
@@ -1660,11 +1565,12 @@ void presentFrameBoundary() {
     tkCrossProfile.run([] { perfMonitorCrossProfileFrame(); });
     // The 3D mode watch's commit (mode_watch.h): a posted mode is applied here, at the one point no draw of the next frame has started.
     tkModeWatch.run([] { modeWatchFrameBoundary(); });
+    if (!runtimeFeaturesAllowed()) return;
     tkFlatOriginCapture.run([] {
         // A failed config read leaves the latch unset/off; only this diagnostic
         // tick retries or stands down. It cannot retire profile selection.
         if (!flatOriginCaptureControl.configured())
-            flatOriginCaptureInitialize(runtimeFlatProfile() && Config::get().getBool("diag.flat_origin_capture", false));
+            flatOriginCaptureInitialize(Config::get().getBool("diag.flat_origin_capture", false));
     });
     // The kinematic probe's clock: exactly once per owned Present. Here,
     // not beside vScreenFrameBoundary below -- that site sits behind the
@@ -1680,7 +1586,7 @@ void presentFrameBoundary() {
         // Publish the diagnostic clock before opening its post-store observer.
         // This runs even when graphics work stands down, so no-event/refusal
         // reports and pending six-frame samples cannot silently lose their tick.
-        const bool worldProbe=flatOriginCaptureEnabled() && runtimeFlatProfile() && engineVelocityLiveNow() && !graphicsRuntimeDisabled();
+        const bool worldProbe=flatOriginCaptureEnabled() && engineVelocityLiveNow() && !graphicsRuntimeDisabled();
         flatWorldWitnessFrameBoundary(frame,worldProbe,storeHookReady(),storeHookFlatWorldProbeGateOpen());
         storeHookSetFlatWorldProbe(worldProbe,frame);
     });
@@ -1704,7 +1610,7 @@ void presentFrameBoundary() {
     // The optimized station's tick: the setting, the seal and release rules, the held cell in the pad's frame, the 30 s summary.
     tkOptimizedStation.run([] { optimizedStationFrame(static_cast<uint32_t>(g_state->frameCounter)); });
     tkConcoursePane.run([] { concoursePaneTick(g_state->device, static_cast<uint32_t>(g_state->frameCounter), GetTickCount64()); });
-    tkLightGridCache.run([] { lightGridCacheNoteFrame(g_state->frameCounter); streamBoostNoteFrame(runtimeFlatProfile()); });   // the frame count for the grid cache's 30 s line and frame-time EMA for the streaming boost
+    tkLightGridCache.run([] { lightGridCacheNoteFrame(g_state->frameCounter); streamBoostNoteFrame(true); });   // the frame count for the grid cache's 30 s line and frame-time EMA for the streaming boost
     tkHotkeys.run(tickHotkeys);
     tkIntroSkipFlat.run([] { introSkipTickFlat(); });
     tkAaCompare.run([] { aaCompareTick(); });
@@ -1712,17 +1618,10 @@ void presentFrameBoundary() {
     // The game's own journal, polled about once a second: it states the
     // boundaries EDVR used to infer -- gameplay starting (LoadGame) and
     // on-foot sessions beginning (Disembark).
-    tkJournalWatch.run([] { journalWatchTick(); seatContextPublish(); });
+    tkJournalWatch.run([] { journalWatchTick(); });
     tkCelestialStatus.run(tickCelestialStatus);
     // The VR map camera (flat_stationary_camera_capture.h): its watch on the renderer hook, installed and read here once a frame, on the render thread that installs the other hooks. Flat only stands it down.
-    // The Galaxy Map's pointer (galaxy_map_pointer.h) follows in the same tick: it reads the open state mapCameraFrame just decided.
-    tkMapCamera.run([] { mapCameraFrame(); mapPointerFrame(); });
-    // Native on foot, after the journal's tick it reads (on foot, gameplay). The avatar hooks' boundary runs first: it acts on the want and the body
-    // the previous frame's nativeOnFootFrameBoundary published (native_on_foot_hooks.h), which keeps their one-frame order.
-    tkNativeOnFoot.run([] {
-        nativeOnFootHooksFrameBoundary();
-        nativeOnFootFrameBoundary(static_cast<uint32_t>(g_state->frameCounter));
-    });
+    tkMapCamera.run([] { mapCameraFrame(); });
     tkFssModeLatch.run(tickFssModeLatch);
     // The settings menu (docs/settings-menu.md): its summon key, its
     // navigation keys and head-aim, its fade, the keyboard gate that
@@ -1792,23 +1691,20 @@ void presentFrameBoundary() {
             else vScreenRefreshConfig();
             // The flat profile's launch-movie skip follows the file here too: vScreen's sweep above does it only while vScreen has a State,
             // and the skip needs no State. Idempotent beside that call (it acts on a change of the parsed mode only).
-            if (runtimeFlatProfile()) introSkipConfigure(Config::get());
+            introSkipConfigure(Config::get());
             // The vertex-buffer resync's 60 s count and its ten-minute heartbeat: it needs no vScreen State, so it is asked here, after the reload, in both profiles.
             vertexResyncPoll(stampMs());
             lightGridCachePoll(stampMs());
             streamBoostPoll();
             // The vehicle rig's 30 s health line (issue 186).
             vehicleRigPoll(stampMs());
-            // The terrain cull cover's ten-minute heartbeat (written while its hook is live, zero counts included).
-            terrainCullCoverPoll(stampMs());
             // The Fleet Carrier bulkhead doorway occlusion exemption (activates on foot aboard a Fleet Carrier, ten-minute heartbeat while active).
             carrierDoorOcclusionPoll(stampMs());
             // The three diagnostic keys follow the file too (the menu's Hotkeys page).
             configureDiagnosticHotkeys();
             g_state->fssModeLatchWanted = true;
-            journalWatchSetEagerStatus(g_state->fssModeLatchWanted || runtimeFlatProfile());
+            journalWatchSetEagerStatus(true);
         });
-        tkFrameFlagPeer.run(tickFrameFlagPeer);
         // The liveness pass, on the same once-a-second cadence. In-place
         // patches are on a table other tools can write too, and one that
         // installs after EDVR and resolves its "original" pointers from a
@@ -1874,6 +1770,11 @@ HRESULT STDMETHODCALLTYPE hookedPresent(IDXGISwapChain* self, UINT syncInterval,
     if (self != g_state->swapChain) {
         return g_state->realPresent(self, syncInterval, flags);
     }
+    if (!runtimeFeaturesAllowed()) {
+        const HRESULT hr = g_state->realPresent(self, syncInterval, flags);
+        tkModeWatch.run([] { modeWatchFrameBoundary(); });
+        return hr;
+    }
     // THE DEVICE, READ ONCE, AND MAYBE NULL. advanced.d3d11_fixes = 0 keeps this Present hook but hookDevice returns
     // before it records the device, so g_state->device is null for the whole session. Every use of it below that
     // dereferences it is behind `dev`; the callees that only compare or test it (vramAdapterOf) are null-safe and are
@@ -1885,11 +1786,10 @@ HRESULT STDMETHODCALLTYPE hookedPresent(IDXGISwapChain* self, UINT syncInterval,
     // The time blocked in the real Present is the monitor's, with the time
     // blocked in WaitGetPoses: the frame period less the two is the render
     // thread's own busy time.
-    if (runtimeFlatProfile())
-        flatTemporalBeforePresent(self, g_state->frameCounter, flags);
-    if (runtimeFlatProfile()) flatRuntimeBeforePresent();
-    if (runtimeFlatProfile()) menuFlatBeforePresent(self, flags);
-    if (runtimeFlatProfile()) flatRuntimeWeaponFootprintBeforePresent(self, flags);
+    flatTemporalBeforePresent(self, g_state->frameCounter, flags);
+    flatRuntimeBeforePresent();
+    menuFlatBeforePresent(self, flags);
+    flatRuntimeWeaponFootprintBeforePresent(self, flags);
     // fix.hdr's output transform, and it has to be HERE: the game draws its own
     // 2D interface onto the backbuffer after the final copy, and EDVR's menu
     // after that, so an encode done any earlier would present those in the
@@ -1927,15 +1827,14 @@ HRESULT STDMETHODCALLTYPE hookedPresent(IDXGISwapChain* self, UINT syncInterval,
     }
     // The desktop window's vertical sync (desktop_vsync.h): in VR the headset paces the frame, so Elite's Present never waits for the monitor; the flat
     // profile keeps Elite's own. The trace below keeps the value Elite asked for.
-    const bool flatProfileNow = runtimeFlatProfile();
-    const UINT presentSync = desktopVsyncPresented(flatProfileNow, syncInterval);
+    const UINT presentSync = desktopVsyncPresented(true, syncInterval);
     static DesktopVsyncNote vsyncNote;   // the render thread's
-    if (vsyncNote.changed(flatProfileNow, syncInterval)) {
+    if (vsyncNote.changed(true, syncInterval)) {
         char line[200];
-        formatDesktopVsync(line, sizeof(line), flatProfileNow, syncInterval);
+        formatDesktopVsync(line, sizeof(line), true, syncInterval);
         Log::get().note("%s", line);
     }
-    if (flatProfileNow && !(flags & DXGI_PRESENT_TEST)) concoursePaneBakePresent(self);   // TEMPORARY (the concourse bake): keeps the back buffer, or puts the kept image back. One load otherwise
+    if (!(flags & DXGI_PRESENT_TEST)) concoursePaneBakePresent(self);   // TEMPORARY (the concourse bake): keeps the back buffer, or puts the kept image back. One load otherwise
     const int64_t presentT0 = qpcNow();
     const HRESULT hr = g_state->realPresent(self, presentSync, flags);
     const int64_t presentT1 = qpcNow();
@@ -1955,9 +1854,8 @@ HRESULT STDMETHODCALLTYPE hookedPresent(IDXGISwapChain* self, UINT syncInterval,
     // EDVR's, so it is timed apart and kept out of the slowest three.
     g_frameTicks.markAt("present_pre", presentT0);
     g_frameTicks.external(presentT1);
-    if (runtimeFlatProfile())
-        flatTemporalAfterPresent(g_state->frameCounter, hr, flags);
-    if (runtimeFlatProfile()) flatRuntimePresent(self, g_state->frameCounter, hr, flags);
+    flatTemporalAfterPresent(g_state->frameCounter, hr, flags);
+    flatRuntimePresent(self, g_state->frameCounter, hr, flags);
     if (qpcFrequency() > 0) {
         perfMonitorNotePresentWait(static_cast<double>(presentT1 - presentT0) * 1000.0 /
                                    static_cast<double>(qpcFrequency()));
@@ -2207,7 +2105,7 @@ void configureDiagnosticHotkeys() {
         // "off" is spelled for a hotkey. A retained older INI may not contain this key; flat
         // discovery still needs a re-arm key without overwriting that user's file.
         {&s.censusKey, &s.censusKeyText,
-         Config::get().getString("hotkey.dump_draws", runtimeFlatProfile() ? "NUMLOCK" : ""),
+         Config::get().getString("hotkey.dump_draws", "NUMLOCK"),
          "hotkey.dump_draws", "draw census",
          "hotkey: dump_draws is set but bound nothing (the line above says why), so the draw census "
          "cannot be armed this session.",
@@ -2233,12 +2131,6 @@ void configureDiagnosticHotkeys() {
          "hotkey: dump_eyes is set but bound nothing, so the eye dump cannot be armed this session "
          "(the settings menu's row still can).",
          " Both eyes go to edup_logs\\eyes as BMP on each press, one hitch each."},
-        // F213: the on-foot flight recorder's mark. Bound by default (F9 is in none of Elite's stock control schemes); a press only counts, writes one mark record when the
-        // recorder is running and says so in the log either way. It does not touch the eye dump, which stalls a frame.
-        {&s.onFootMarkKey, &s.onFootMarkKeyText, std::string(),
-         "on_foot_mark", "on-foot mark",
-         "hotkey: on_foot_mark is set but bound nothing, so a press cannot mark the on-foot recording this session.",
-         " A press writes a mark into the on-foot recording (log.on_foot_detail) and a line to the log."},
     };
     for (Item& it : items) {
         if (!first && *it.applied == it.value) continue;
@@ -2339,47 +2231,15 @@ State& ensureState() {
         journalWatchConfigure();
         g_state->fssModeLatchWanted = true;
         // Flat reads the GuiFocus of the open map (temporal AA off on the Galaxy Map, the System Map, the Orrery and the Full System Scanner) from Status.json, at the same 100 ms the FSS latch wants.
-        journalWatchSetEagerStatus(g_state->fssModeLatchWanted || runtimeFlatProfile());
+        journalWatchSetEagerStatus(true);
     }
     return *g_state;
 }
 
 }  // namespace
 
-// The commander's seat, for the runtime's seat memory (src/openxr/seat_memory.h), which is always on in the VR profile (the setting
-// advanced.cockpit_centre was retired 2026-10-14: keep shipped). In the flat profile the word is cleared to "nobody has written", which the
-// runtime reads as inactive. Called at the first export call (so the runtime's start-up finds it before any frame) and from the journal's tick
-// every frame: a few atomic loads and one compare.
-void seatContextPublish() {
-    static uint32_t published = 0;
-    static bool wrote = false;
-    uint32_t word = 0;
-    if (!runtimeFlatProfile()) {
-        SeatContext c;
-        c.published = true;
-        c.keep = true;     // the word's "active" bit; always set by this build
-        c.gameplay = journalGameplay();
-        // F115: the cockpit's own panels drew with Status.json still on foot (native_on_foot.h): the commander has boarded, a second before Status.json says
-        // so; seated now, so the stored seat goes back at the same edge as every on-foot camera change (a sample that says both is read as seated).
-        const bool boardedEarly = nativeOnFootBoardedEarly();
-        c.seatedKnown = journalSeatedKnown() || boardedEarly;
-        c.seated = (c.seatedKnown && journalSeated()) || boardedEarly;
-        c.onFootKnown = journalOnFootKnown();
-        c.onFoot = c.onFootKnown && journalOnFoot();
-        c.cameraOpen = false;   // the word keeps the bit (seat_context.h); nothing in this build opens a camera session since Explorer Cam's removal
-        c.seatKind = journalSeatKind();
-        c.transitions = (journalEmbarks() + journalDisembarks() + journalLoadGames() + journalUndocks()) & kSeatTransitionMask;
-        word = encodeSeatContext(c);
-    }
-    if (!wrote || word != published) {
-        wrote = true;
-        published = word;
-        publishSeatContext(word);
-    }
-}
-
 bool captureFlatProbeShader(char stage, uint64_t hash) {
-    if (!g_state || !runtimeFlatProfile() || !hash ||
+    if (!g_state || !runtimeFeaturesAllowed() || !hash ||
         (stage != 'v' && stage != 'p' && stage != 'c' && stage!='h' && stage!='d' && stage!='g')) return false;
     auto& s = *g_state;
     std::lock_guard<std::mutex> lock(s.flatProbeShaderMutex);
@@ -2817,8 +2677,7 @@ void hookDevice(ID3D11Device* device) {
 
     s.shaderDump = sentinelCfg.getBool("advanced.glare_shader_dump", false);
     s.shaderDumpDir = sentinelCfg.logDir() + L"\\shaders";
-    if (runtimeFlatProfile())
-        Log::get().note("flat shader capture: armed targets=%u stages=VS,PS directory=%ls; watching successful creations, one attempt per exact stage/hash per device; absent attempted lines mean no capture attempt", unsigned(kFlatShaderCaptureCount), s.shaderDumpDir.c_str());
+    Log::get().note("flat shader capture: armed targets=%u stages=VS,PS directory=%ls; watching successful creations, one attempt per exact stage/hash per device; absent attempted lines mean no capture attempt", unsigned(kFlatShaderCaptureCount), s.shaderDumpDir.c_str());
     if (s.shaderDump) {
         Log::get().note("shader dump ARMED: every vertex and pixel shader "
                         "the game creates is written to edup_logs\\shaders "
@@ -2872,21 +2731,19 @@ void hookDevice(ID3D11Device* device) {
 #undef EDVR_HOOK_DEV_CREATE
     {
         const int aniso = 0;   // strip stage 2d: advanced.texture_anisotropy is removed (flat read it as 0)
-        const bool flat = runtimeFlatProfile();
-        const std::string biasKey = readTextureLodBiasKey(sentinelCfg, flat);
+        const std::string biasKey = readTextureLodBiasKey(sentinelCfg, true);
         const TextureLodBiasPreset preset = isAutomaticTextureLodBias(biasKey)
-            ? readTextureLodBiasPreset(flat) : TextureLodBiasPreset{};
+            ? readTextureLodBiasPreset(true) : TextureLodBiasPreset{};
         const TextureLodBiasResult resolved =
-            resolveTextureLodBias(flat, biasKey, preset.hmd, preset.ssaa, preset.source);
+            resolveTextureLodBias(true, biasKey, preset.hmd, preset.ssaa, preset.source);
         if (resolved.autoMissing) {
             // Say it here rather than leave it to the sampler line: a
             // failed auto leaves the bias at zero, which switches the
             // whole override off, which would print nothing at all.
             Log::get().note(
                 "texture filtering: advanced.texture_lod_bias = auto, but Elite's graphics "
-                "preset gave no usable %s. No bias is applied. "
-                "Set a number instead, or check the game has written its settings once.",
-                flat ? "SSAAMultiplier" : "HMDRenderTargetMultiplier");
+                "preset gave no usable SSAAMultiplier. No bias is applied. "
+                "Set a number instead, or check the game has written its settings once.");
         }
         s.samplerBiasAuto = resolved.isAuto;
         s.samplerBiasMult = resolved.activeMult;
@@ -2905,9 +2762,6 @@ void hookDevice(ID3D11Device* device) {
                          reinterpret_cast<void**>(&s.realCheckFormatSupport));
     s.deviceHook.replace(kDevSlotCheckFeatureSupport, &hookedCheckFeatureSupport,
                          reinterpret_cast<void**>(&s.realCheckFeatureSupport));
-    // Before the first create can arrive: the FSS resolution fix's flag is
-    // read here for install and on vScreen's reload path for live flips.
-    fssResConfigure(sentinelCfg);
     if (!s.deviceHook.commit()) {
         s.deviceHook.uninstall();
         // Nothing was patched, so there is nothing to be protecting against.
@@ -3090,15 +2944,10 @@ void hookDevice(ID3D11Device* device) {
                     Config::get().iniName(), probe.c_str());
             }
             installExposureFix(device, ctxMode);
-            // Before the vScreen fixes, which ask it whether it needs their Map
-            // and Unmap hooks. It installs no hooks of its own -- it is driven
-            // from vScreen's Map and Unmap -- so nothing else depends on the
-            // order.
-            installGlitchFrameFix();
             installVScreenFixes(device, ctxMode);
             // visual.intro_video = skip in the flat profile (2026-10-14): armed here, at device creation, before the game opens the ident. vScreen's
             // own install does it too when it has a State; this call does not depend on that and is idempotent beside it.
-            if (runtimeFlatProfile()) introSkipConfigure(Config::get());
+            introSkipConfigure(Config::get());
             flatTemporalStart(device);
             // The game's own vertex-buffer cache repair (vertex_resync_hook.cpp): a CodeHook on Frontier's input-assembler flush, once, in BOTH profiles -- the stale
             // cache is the game's, not VR's. A build that is not 337337 is one log line and nothing patched.
@@ -3110,15 +2959,12 @@ void hookDevice(ID3D11Device* device) {
             streamBoostInstall();
             // The vehicle rig (vehicle_rig.cpp, issue 186): a hook on the camera's SetTarget that reads the player vehicle's rigs and supplies the flat profile's vehicle frame, both profiles; no key. A build that is not 337337 is one log line.
             vehicleRigInstall();
-            // The terrain cull cover (terrain_cull_cover_hook.cpp; docs/terrain-culling.md): a CodeHook on the game's cull-plane builder, always on for a scope with VR (the flat
-            // profile passes through per call). A build that is not 337337 is scanned for the call site; anything short of one match is one log line and nothing patched.
-            terrainCullCoverInstall(!runtimeScopeIncludesVr());
             // Fleet Carrier bulkhead doorway occlusion exemption (carrier_door_occlusion_hook.cpp, issue #343): CodeHooks on TestBox and TestSphere, idle until on foot aboard a Fleet Carrier in either VR or flat.
             carrierDoorOcclusionInstall();
             // The optimized station (optimized_station.cpp): reads fix.optimized_stations; its hooks attach while it is on (VR by default; flat off).
-            optimizedStationInstall(runtimeFlatProfile());
+            optimizedStationInstall(true);
             // The blend probe (TEMPORARY, blend_probe.cpp): armed by key only; nothing is observed until then. One line: whether the key is bound.
-            blendProbeInstall(runtimeFlatProfile(), g_state->blendProbeKey.bound(), g_state->blendProbeKeyText.c_str());
+            blendProbeInstall(true, g_state->blendProbeKey.bound(), g_state->blendProbeKeyText.c_str());
 
             // AFTER BOTH INSTALLERS, and the order is the whole point. EDVR's
             // own commit writes two dozen entries of this table in the shared
@@ -3270,14 +3116,8 @@ void hookSwapChain(IDXGISwapChain* swapChain) {
             Log::get().note("flat runtime resize hooks: skipped optional IDXGISwapChain3 probe on a non-system swap-chain wrapper");
         Log::get().note("flat runtime resize hooks: ResizeBuffers=%u ResizeBuffers1=%u; release owned backbuffer references before forwarding", resize?1u:0u, resize1?1u:0u);
         if (!resize) {
-            // The abort also takes the Present hook down. A VR launch keeps it: the flat hooks are only missing, and a switch into
-            // flat runs passthrough this session.
-            if (runtimeLaunchProfile() == RuntimeProfile::Flat) {
-                s.swapChainHook.uninstall();
-                return;
-            }
-            g_flatSwitchAvailable.store(false, std::memory_order_relaxed);
-            Log::get().note("flat runtime resize hooks: ResizeBuffers could not be hooked; a switch into the flat profile will run passthrough this session");
+            s.swapChainHook.uninstall();
+            return;
         }
     }
     if (!s.swapChainHook.commit()) {
@@ -3458,10 +3298,6 @@ void shutdownDeviceHooks() {
     // keyboard the game never gets back.
     menuShutdown();
     journalWatchShutdown();
-    // Native on foot: the gate byte goes back first, then the avatar dither-fade global goes back to -1 if EDVR still holds it at 0
-    // (native_on_foot_hooks.h). The hooks are CodeHooks and come off with their own destructors.
-    nativeOnFootShutdown();   // F2: the gate byte goes back to 1 if EDVR holds it at 0
-    nativeOnFootHooksShutdown();
     // The probe's reference on the device. Read-only for its whole life, so
     // there is nothing to put back -- only the reference to let go.
     if (g_state && g_state->multithread) {
@@ -3485,8 +3321,6 @@ void shutdownDeviceHooks() {
     uiPanelScaleShutdown();  // fix.ui_quality's four operands, back to the game's
     vertexResyncShutdown();  // the vertex-buffer resync's session line (the hook itself stays; the game's process exit says the line through Log::setExitLine)
     streamBoostShutdown();
-    shutdownGlitchFrameFix();
-    transitionFlashEyeBaseShutdown();
     shutdownVScreenFixes();
     shutdownExposureFix();
     // The swap-only or live-only probe's bare table, if that was what ran

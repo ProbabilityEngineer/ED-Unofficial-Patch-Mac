@@ -287,7 +287,7 @@ ObjectRecordWriterProbe::Pending ObjectRecordWriterProbe::beginRvaLocked(
     bool known=false;for(size_t i=0;i<std::size(kWriterReturns);++i)known=known||rva==gameRva(kWriterReturns[i]);if(!known){++summary_.declinedUnknown;return {};}
     ++summary_.observed;
     NativeWeaponUiSubmitIdentity uiSubmit{};const bool uiCandidate=rva==gameRva(0x43DB029u);
-    const bool uiMatched=uiCandidate&&nativeOnFootWeaponUiCurrentSubmit(uintptr_t(c.Rdi),&uiSubmit);
+    const bool uiMatched=false;   // the VR on-foot weapon UI join: nothing in flat to join
     if(uiCandidate){++summary_.uiJoinAttempted;if(uiMatched)++summary_.uiJoinMatched;else ++summary_.uiJoinUnmatched;}
     const size_t genericLimit=kRecordCap-kUiRecordReserve;
     size_t effectiveRecordCount=records_.size();

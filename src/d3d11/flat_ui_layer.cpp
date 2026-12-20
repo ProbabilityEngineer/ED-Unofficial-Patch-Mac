@@ -269,10 +269,10 @@ uint64_t sceneRefusedTotal(const Window& w, int slot, uint64_t atIssue) { return
 
 }  // namespace
 
-bool flatUiLayerOn() { return runtimeFlatProfile() && uiLayerCrispOn(); }
+bool flatUiLayerOn() { return runtimeFeaturesAllowed() && uiLayerCrispOn(); }
 
 const char* flatUiLayerState() {
-    if (!runtimeFlatProfile()) return "off (not the flat profile)";
+    if (!runtimeFeaturesAllowed()) return "off (not the flat profile)";
     if (uiLayerCrispOn()) return "live";
     if (uiLayerLive()) return "off (the HDR HUD path stood down; see its line)";
     // The shared layer's own reason, verbatim (2026-10-09: a relabelled reason hid the refused jitter key that kept the
@@ -954,13 +954,13 @@ void flatUiLayerRelease() {
 }
 
 void flatUiLayerMapAaFrame(bool engaged, bool jitterWanted) {
-    if (!runtimeFlatProfile()) return;
+    if (!runtimeFeaturesAllowed()) return;
     g_mapAa.frame(engaged, jitterWanted);
 }
 void flatUiLayerMapAaCopy(bool ok, bool easu, bool smaa) { g_mapAa.copy(ok, easu, smaa); }
 
 void flatUiLayerFrame(bool mapOpen, uint64_t nextFrame) {
-    if (!runtimeFlatProfile()) return;
+    if (!runtimeFeaturesAllowed()) return;
     clearHudPhysical(nextFrame);  // release the previous frame's physical RTV resources at Present
     if (mapOpen) ++g_w.mapOpenFrames;
     static uint64_t windowStartMs = 0;

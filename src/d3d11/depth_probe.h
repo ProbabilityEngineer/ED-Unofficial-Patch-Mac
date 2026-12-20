@@ -24,11 +24,7 @@
 // self-test below now decide.
 //
 // Runs only while fix.temporal_aa or advanced.eye_depth_capture is on (it
-// exists for the temporal pass), or (F196) in the VR profile with
-// fix.native_on_foot on, whatever the Anti-aliasing (depth_probe_wanted.h): with
-// it off nothing else forms the scene pair, and native on-foot VR's row sources
-// and ADS sight lock need each eye's identity from it. That arm counts the draws
-// and forms the pair at each frame boundary and reads no depth values.
+// exists for the temporal pass; depth_probe_wanted.h).
 // Costs one pointer compare per eye draw and
 // per render-target change, and one tiny dispatch every few seconds; dereferences a
 // view only inside the call the game made with it; stands down for the
@@ -48,8 +44,7 @@ namespace edvr {
 class Config;
 
 // Reads fix.temporal_aa: the probe is wanted while the pass is; and
-// advanced.eye_depth_capture; and (F196) native on-foot VR, the VR profile with
-// fix.native_on_foot on. The decision is depthProbeWantedFor (depth_probe_wanted.h).
+// advanced.eye_depth_capture. The decision is depthProbeWantedFor (depth_probe_wanted.h).
 void depthProbeConfigure(Config& cfg);
 
 // EVERY draw on the owner context, with the depth-stencil view bound for
@@ -114,12 +109,6 @@ void depthProbeNoteClear(ID3D11DepthStencilView* dsv, float depth);
 
 // Once per frame: the per-frame bookkeeping, the readback poll, the lines.
 void depthProbeFrameBoundary(ID3D11DeviceContext* ctx);
-
-// F207: once per frame, on the render thread, just BEFORE depthProbeFrameBoundary: whether native on-foot VR is active (nativeOnFootActive()). The native on-foot arm (F196: the scene pair
-// for the ADS sight lock, F113, F199, F200, F202) is wanted only while it is; off foot depthProbeWanted() is false for it, so the draw path's gate skips the per-draw note, the eye-draw note
-// and the boundary pick, and the probe's term in the draw gate drops out. The temporal and capture arms ignore it. An edge clears the arm's state (the table, the pair, the counts); the pair
-// forms at the second boundary after an on edge, from the first on-foot frame's counts, so rows exist from the second on-foot frame. One line per edge (capped).
-void depthProbeSetNativeOnFoot(bool active);
 
 // The most draws any depth target of exactly w x h took in one frame, over
 // the frame that just ended and the one before it (so the answer does not
