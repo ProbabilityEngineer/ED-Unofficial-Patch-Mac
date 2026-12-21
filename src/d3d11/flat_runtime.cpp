@@ -4827,6 +4827,11 @@ void flatRuntimePresent(IDXGISwapChain* swap, uint64_t frame, HRESULT hr, UINT f
         }
     }
     g_mfxAsFsrShown.store(!s.mfxAsFsr ? 0 : flatMfxStoodDown() ? 2 : 1, std::memory_order_release);
+    {
+        const std::string mv = Config::get().getString("advanced.metalfx_version", "auto");
+        const uint32_t mfxMode = mv == "4" ? 4u : mv == "3" ? 3u : 0u;
+        g_mfxVersionMode.store(mfxMode, std::memory_order_relaxed);
+    }
     if (mode != s.mode) {
         s.haveResolvePlan=false;s.resolvePreflight={};s.resolvePreflightRetryMs=0;
         s.mode = mode; reset();

@@ -119,6 +119,9 @@ inline bool flatProfileReadsKey(const char* key) {
         // The flat jitter cycle's length (flat_runtime.cpp, FlatLivePhase::phaseCount; temporal_math.h). Developer tier, no flat panel
         // row. Unlisted, getInt answers 0 here whatever the file says, which the reader takes for out of range and reads as 8.
         std::strcmp(key, "advanced.temporal_aa_jitter_phases") == 0 ||
+        // MetalFX generation override (metal_fx_engine.cpp): auto | 3 | 4 (default auto: MetalFX 4 on Apple M5+ with supporting DXMT,
+        // MetalFX 3 otherwise). Developer tier, no F8 row.
+        std::strcmp(key, "advanced.metalfx_version") == 0 ||
         // Texture mip bias (device_hook.cpp): "auto" derives log2(SSAAMultiplier) in flat when temporal AA/upscaling is active,
         // or a numeric bias override. Unlisted, getString answered "off" here and flat upscaling always got 0 mip bias (#253).
         std::strcmp(key, "advanced.texture_lod_bias") == 0 ||
