@@ -181,6 +181,7 @@ struct ConcoursePaneMirrorStats {
     uint64_t markPasses = 0, markRefused = 0, tests = 0;
     uint32_t known = 0, exterior = 0, dropped = 0;
     uint32_t shareSamplesDropped = 0;   // glass draws measured since the last call that did not fit a frame's sample table
+    uint32_t shareQueriesDropped = 0;   // glass draws since the last call that had no free occlusion query slot
 };
 ConcoursePaneMirrorStats concoursePaneTakeMirrorStats() noexcept;
 // The mode ("mirror-backdrop", "mirror-steady", "mirror", "mirror-soft", "tint", "off") and the number of panes in the list, for the summary.

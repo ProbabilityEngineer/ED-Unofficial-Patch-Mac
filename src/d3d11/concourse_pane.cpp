@@ -311,7 +311,8 @@ bool g_poolMade = false;
 bool g_capPressPending = false;
 
 // ---- The share measurement: an occlusion query around each family draw on the immediate context -------------------------------------------------
-constexpr size_t kShareSlots = 48;
+constexpr size_t kShareSlots = 256;
+constexpr size_t kBinMaxSamples = 256;
 constexpr size_t kBins = 8;
 constexpr uint32_t kBinMaxN = 8;
 struct ShareSlot {
@@ -325,13 +326,14 @@ struct ShareSlot {
 };
 struct Bin {
     bool used = false;
+    bool incomplete = false;                           // at least one family draw in this frame lost its query slot or sample slot; never published
     uint32_t frame = 0;
     uint32_t outstanding = 0;
     uint32_t count = 0;
     uint32_t n[kBinMaxN] = {};
     float share[kBinMaxN] = {};
     uint32_t sampleCount = 0;                          // one sample per pane draw: the total of the outside glass reads these
-    cc::GlassSample samples[kShareSlots];
+    cc::GlassSample samples[kBinMaxSamples];
 };
 std::mutex g_shareMutex;
 ShareSlot g_slots[kShareSlots];
@@ -905,11 +907,12 @@ int openShareQuery(ID3D11DeviceContext* ctx, const cc::PaneKey& key, cc::PaneSid
                 idx = static_cast<int>(i);
                 break;
             }
+        const uint32_t frame = g_frameNow.load(std::memory_order_relaxed);
         if (idx < 0) {
             ++g_shareDropped;
+            if (Bin* b = binFor(frame, true)) b->incomplete = true;
             return -1;
         }
-        const uint32_t frame = g_frameNow.load(std::memory_order_relaxed);
         ShareSlot& s = g_slots[idx];
         s.state = 1;
         s.frame = frame;
@@ -964,7 +967,7 @@ void pollShares(ID3D11Device* device, uint32_t prevFrame, uint32_t frame, bool m
                 } else if (k < b->count && share > b->share[k]) {
                     b->share[k] = share;
                 }
-                if (b->sampleCount < kShareSlots) {
+                if (b->sampleCount < kBinMaxSamples) {
                     cc::GlassSample& g = b->samples[b->sampleCount++];
                     g.key = s.key;
                     g.share = share;
@@ -972,6 +975,7 @@ void pollShares(ID3D11Device* device, uint32_t prevFrame, uint32_t frame, bool m
                     g.side = s.side;
                 } else {
                     ++g_sampleDropped;
+                    b->incomplete = true;
                 }
                 if (b->outstanding > 0) --b->outstanding;
             }
@@ -981,7 +985,11 @@ void pollShares(ID3D11Device* device, uint32_t prevFrame, uint32_t frame, bool m
         for (auto& b : g_bins) {
             if (!b.used) continue;
             if (b.frame < frame && b.outstanding == 0) {
-                if (!best || b.frame > best->frame) best = &b;
+                if (b.incomplete) {
+                    b.used = false;
+                } else if (!best || b.frame > best->frame) {
+                    best = &b;
+                }
             } else if (frame - b.frame > 120u) {
                 b.used = false;
             }
@@ -3267,6 +3275,8 @@ ConcoursePaneMirrorStats concoursePaneTakeMirrorStats() noexcept {
         std::lock_guard<std::mutex> lock(g_shareMutex);
         r.shareSamplesDropped = g_sampleDropped;
         g_sampleDropped = 0;
+        r.shareQueriesDropped = static_cast<uint32_t>(g_shareDropped);
+        g_shareDropped = 0;
     }
     std::lock_guard<std::mutex> lock(g_sideMutex);
     r.known = g_sides.knownCount();
