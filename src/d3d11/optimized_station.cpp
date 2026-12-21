@@ -5085,7 +5085,7 @@ void concourseTick(uint64_t now, uint32_t frame) {
             g_concSumFrames = 0;
             Log::get().note("concourse cull 5s: rigs seen %u vetoed %u, producer vetoed %u kept %u (name %u, small-close %u, unreadable-name %u, unreadable-sphere %u), "
                             "store cleared %u, callback cost %.3f ms/frame, panes treated %u draws (mode %s, %u slots), outside draws withheld %u, phase %s, "
-                            "mark passes %u (refused %u), panes known %u exterior %u (dropped %u), tests %u, share samples dropped %u",
+                            "mark passes %u (refused %u), panes known %u exterior %u (dropped %u), tests %u, share samples dropped %u, share queries dropped %u",
                             static_cast<unsigned>(g_concWin.rigSeen.exchange(0)), static_cast<unsigned>(g_concWin.rigVetoed.exchange(0)),
                             static_cast<unsigned>(g_concWin.prodVetoed.exchange(0)), static_cast<unsigned>(g_concWin.prodKept.exchange(0)),
                             static_cast<unsigned>(g_concWin.kept[0].exchange(0)), static_cast<unsigned>(g_concWin.kept[1].exchange(0)),
@@ -5093,13 +5093,15 @@ void concourseTick(uint64_t now, uint32_t frame) {
                             static_cast<unsigned>(g_concWin.storeCleared.exchange(0)), ms, static_cast<unsigned>(treated), concoursePaneModeName(),
                             static_cast<unsigned>(concoursePaneSlotCount()), static_cast<unsigned>(withheld), cc::clearPhaseName(clr.phase),
                             static_cast<unsigned>(mir.markPasses), static_cast<unsigned>(mir.markRefused), static_cast<unsigned>(mir.known),
-                            static_cast<unsigned>(mir.exterior), static_cast<unsigned>(mir.dropped), static_cast<unsigned>(mir.tests), static_cast<unsigned>(mir.shareSamplesDropped));
+                            static_cast<unsigned>(mir.exterior), static_cast<unsigned>(mir.dropped), static_cast<unsigned>(mir.tests), static_cast<unsigned>(mir.shareSamplesDropped),
+                            static_cast<unsigned>(mir.shareQueriesDropped));
         } else if (concoursePaneTreating()) {
             Log::get().note("concourse pane 5s: treated %u draws (mode %s, %u slots), outside draws withheld %u, phase %s, mark passes %u (refused %u), panes known %u exterior %u "
-                            "(dropped %u), tests %u, share samples dropped %u",
+                            "(dropped %u), tests %u, share samples dropped %u, share queries dropped %u",
                             static_cast<unsigned>(treated), concoursePaneModeName(), static_cast<unsigned>(concoursePaneSlotCount()), static_cast<unsigned>(withheld),
                             cc::clearPhaseName(clr.phase), static_cast<unsigned>(mir.markPasses), static_cast<unsigned>(mir.markRefused), static_cast<unsigned>(mir.known),
-                            static_cast<unsigned>(mir.exterior), static_cast<unsigned>(mir.dropped), static_cast<unsigned>(mir.tests), static_cast<unsigned>(mir.shareSamplesDropped));
+                            static_cast<unsigned>(mir.exterior), static_cast<unsigned>(mir.dropped), static_cast<unsigned>(mir.tests), static_cast<unsigned>(mir.shareSamplesDropped),
+                            static_cast<unsigned>(mir.shareQueriesDropped));
         }
     }
     (void)frame;
