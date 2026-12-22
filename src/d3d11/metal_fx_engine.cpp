@@ -4,8 +4,10 @@
 #include "metal_fx_engine.h"
 
 #include <d3d11.h>
+#include <dxgi.h>
 
 #include <cstdint>
+#include <cstdio>
 #include <cstring>
 
 #include "../common/log.h"
@@ -23,10 +25,59 @@ namespace {
 struct Cached {
     ID3D11DeviceContext *context = nullptr;
     void *ext = nullptr;          // mfx::ContextExt1*, an AddRef'd reference
+    void *ext3 = nullptr;         // mfx::ContextExt3*, optional AddRef'd reference for MetalFX 4
     bool queried = false;
     bool have = false;            // ext is a usable ContextExt1, not just a reference
+    bool queried4 = false;
+    bool have4 = false;           // ext3 is a usable ContextExt3 and MetalFX 4 is supported
+    bool queriedGpu = false;
+    bool isM5Plus = false;        // true when DXGI adapter is "Apple M5" or newer
+    char gpuName[64] = {};
     const char *reason = "";
+    const char *reason4 = nullptr;
 };
+
+// Detects Apple M5 and newer from DXMT's DXGI adapter description (which carries Metal's [device name], e.g.
+// "Apple M4 Max", "Apple M5 Pro"). Used by auto mode so M1-M4 stay on MetalFX 3 while M5+ use MetalFX 4's neural scaler.
+bool queryAdapterIsAppleM5OrNewer(ID3D11DeviceContext *ctx, char *nameOut, size_t nameCap) {
+    if (nameOut && nameCap) nameOut[0] = '\0';
+    if (!ctx) return false;
+    ID3D11Device *dev = nullptr;
+    ctx->GetDevice(&dev);
+    if (!dev) return false;
+    IDXGIDevice *dxgiDev = nullptr;
+    const HRESULT hrDev = dev->QueryInterface(__uuidof(IDXGIDevice), reinterpret_cast<void **>(&dxgiDev));
+    dev->Release();
+    if (FAILED(hrDev) || !dxgiDev) return false;
+    IDXGIAdapter *adapter = nullptr;
+    const HRESULT hrAd = dxgiDev->GetAdapter(&adapter);
+    dxgiDev->Release();
+    if (FAILED(hrAd) || !adapter) return false;
+    DXGI_ADAPTER_DESC desc{};
+    const HRESULT hrDesc = adapter->GetDesc(&desc);
+    adapter->Release();
+    if (FAILED(hrDesc)) return false;
+
+    char ascii[128] = {};
+    size_t n = 0;
+    for (; n + 1 < sizeof(ascii) && n < 128 && desc.Description[n] != 0; ++n) {
+        const wchar_t ch = desc.Description[n];
+        ascii[n] = (ch >= 32 && ch < 127) ? static_cast<char>(ch) : '?';
+    }
+    ascii[n] = '\0';
+    if (nameOut && nameCap) std::snprintf(nameOut, nameCap, "%s", ascii);
+
+    const char *p = std::strstr(ascii, "Apple M");
+    if (!p) return false;
+    p += 7;
+    if (*p < '0' || *p > '9') return false;
+    unsigned gen = 0;
+    while (*p >= '0' && *p <= '9') {
+        gen = gen * 10u + static_cast<unsigned>(*p - '0');
+        ++p;
+    }
+    return gen >= 5u;
+}
 
 // Renderer state: deliberately leaked, one per owner thread, never released.
 // Releasing a COM reference under the DLL loader lock is how this file's kind
@@ -35,7 +86,10 @@ struct Cached {
 // answer is a property of the driver, valid until the process ends, so there
 // is nothing to reclaim. A different context drops its own reference from the
 // owner thread when it re-queries.
-Cached &cached() { return *new Cached; }
+Cached &cached() {
+    static Cached &c = *new Cached;
+    return c;
+}
 
 // The HDR route's fixed exposure (2026-11-21): a 1x1 R16_FLOAT texture holding 1.0, made once on the context's device and, like
 // Cached, never released. flat's input is the game's pre-tonemap radiance, which its own tone pass exposes later, so MetalFX is
@@ -102,6 +156,10 @@ mfx::ContextExt1 *extension(ID3D11DeviceContext *ctx, const char **why) {
     }
     // A different context (a device recreated, or a second one): drop the old
     // references from the owner thread and ask again.
+    if (c.ext3) {
+        static_cast<mfx::ContextExt3 *>(c.ext3)->Release();
+        c.ext3 = nullptr;
+    }
     if (c.ext) {
         static_cast<mfx::ContextExt1 *>(c.ext)->Release();
         c.ext = nullptr;
@@ -268,11 +326,71 @@ bool mfxEvaluate(ID3D11DeviceContext *ctx, ID3D11Texture2D *colour, ID3D11Textur
     // Said once a session, next to the dispatch and not at initialisation,
     // so it proves a scaler call actually went out this run rather than
     // only that the capability check passed.
-    if (!g_saidGeneration) {
-        g_saidGeneration = true;
-        Log::get().note("MFX: dispatching TemporalUpscale, MetalFX generation = 3");
+    // MetalFX 4 selection (advanced.metalfx_version: 0 = auto, 3 = force 3, 4 = force 4).
+    // In auto mode, MetalFX 4 is used only on Apple M5+ when DXMT exposes IMTLD3D11ContextExt3 with Metal 4 support;
+    // M1-M4 stay on MetalFX 3 to avoid the extra Metal 4 queue/event overhead where the neural scaler is not active.
+    // A change of generation resets history: DXMT caches both scalers, and the other one's history is from whenever it last ran.
+    const uint32_t mode = g_mfxVersionMode.load(std::memory_order_relaxed);
+    Cached &c = cached();
+    if (mode == 0u && !c.queriedGpu) {
+        c.queriedGpu = true;
+        c.isM5Plus = queryAdapterIsAppleM5OrNewer(ctx, c.gpuName, sizeof(c.gpuName));
     }
-    ext->TemporalUpscale(&desc);
+    const bool want4 = (mode == 4u) || (mode == 0u && c.isM5Plus);
+    static uint32_t s_lastVersion = 0;
+    static const char *s_mfx4Refused = nullptr;
+    static bool s_autoLoggedPreM5 = false;
+    uint32_t used = 3;
+    if (want4 && !s_mfx4Refused) {
+        if (!c.queried4) {
+            c.queried4 = true;
+            mfx::ContextExt3 *ext3 = nullptr;
+            BOOL have4 = FALSE;
+            if (FAILED(ext->QueryInterface(mfx::kIidContextExt3, reinterpret_cast<void **>(&ext3))) || !ext3) {
+                c.reason4 = "this DXMT has no MetalFX 4 interface (IMTLD3D11ContextExt3)";
+            } else if (FAILED(ext3->CheckFeatureSupport(mfx::Feature::MetalFxTemporalScalerMetal4, &have4, sizeof(have4))) ||
+                       !have4) {
+                ext3->Release();
+                c.reason4 = "DXMT says MetalFX 4 is unavailable on this GPU or macOS";
+            } else {
+                c.ext3 = ext3;
+                c.have4 = true;
+            }
+        }
+        if (c.have4 && c.ext3) {
+            if (s_lastVersion != 4u) desc.InReset = TRUE;
+            const HRESULT hr = static_cast<mfx::ContextExt3 *>(c.ext3)->TemporalUpscaleEx(&desc, mfx::kFxGenerationMetal4);
+            if (SUCCEEDED(hr)) {
+                used = 4;
+            } else {
+                static char why4[96];
+                std::snprintf(why4, sizeof(why4), "DXMT refused the MetalFX 4 request (hr=0x%08lx)",
+                              static_cast<unsigned long>(hr));
+                s_mfx4Refused = why4;
+            }
+        } else {
+            s_mfx4Refused = c.reason4 ? c.reason4 : "MetalFX 4 unavailable";
+        }
+        if (s_mfx4Refused)
+            Log::get().note("MFX: MetalFX 4 %s, not used: %s; MetalFX 3 runs instead",
+                            mode == 4u ? "forced (advanced.metalfx_version = 4)" : "eligible (auto, M5+)", s_mfx4Refused);
+    }
+    if (used == 3u) {
+        if (mode == 0u && !c.isM5Plus && !s_autoLoggedPreM5) {
+            s_autoLoggedPreM5 = true;
+            Log::get().note("MFX: auto generation selected MetalFX 3 (GPU '%s' is pre-M5; set advanced.metalfx_version = 4 to override)",
+                            c.gpuName[0] ? c.gpuName : "unknown");
+        }
+        if (s_lastVersion != 3u && s_lastVersion != 0u) desc.InReset = TRUE;
+        ext->TemporalUpscale(&desc);
+    }
+    if (used != s_lastVersion) {
+        g_saidGeneration = true;
+        Log::get().note("MFX: dispatching %s, MetalFX generation = %u", used == 4u ? "TemporalUpscaleEx" : "TemporalUpscale",
+                        used);
+        s_lastVersion = used;
+    }
+    if (!want4) s_mfx4Refused = nullptr;
     return true;
 }
 
