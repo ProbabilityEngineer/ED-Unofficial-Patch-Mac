@@ -93,12 +93,9 @@ inline FlatResolveRoute flatResolveRoute(FlatMonoResolveMode mode,
     // (dxmt/src/d3d11/d3d11_context_impl.cpp:5273), so a scale below 1.0 is
     // not available to it. This branch is exactly E >= R. The other end is
     // bounded already, and not by this function: flat_mono_frame.h refuses a
-    // frame whose render width or height is under half the output, so E/R can
-    // never exceed 2.0, and DXMT's inputContentMaxScale is 3.0. The scale MFX
-    // can ask for is therefore inside what it is given on every frame that
-    // reaches here. So MFX needs no negotiation of its own, and adding one
-    // would be a second thing to keep right. Only the names differ, so the log
-    // and the panel say mfx.
+    // frame whose render width or height is under a third of the output, so
+    // E/R can never exceed 3.0, matching DXMT's inputContentMaxScale = 3.0
+    // (and Apple MetalFX's supportedInputContentMaxScaleForDevice = 3.0).
     const bool mfx = mode == FlatMonoResolveMode::Mfx;
     if (larger) {
         out.evalWidth = rW; out.evalHeight = rH; out.refused = false;
