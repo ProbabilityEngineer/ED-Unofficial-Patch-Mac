@@ -386,10 +386,10 @@ inline FlatMonoFrame flatSelectMonoFrame(const FlatMonoFrameInput& in) {
         // The tone maps to the output by a uniform scale within rounding
         // (flatUniformScale, not exact aspect equality): a rounded render
         // size maps; a shadow-like or wild-aspect target does not. Per-axis
-        // bounds mirror the scene band, excluding sub-half chains and
-        // unbounded targets.
+        // bounds exclude sub-third chains (including quarter-res blur/DoF) and
+        // unbounded targets (1/3x..2.0x per axis, matching MetalFX's 3.0x cap).
         !flatUniformScale(tk.width, tk.height, in.outputWidth, in.outputHeight) ||
-        tk.width * 2 < in.outputWidth || tk.height * 2 < in.outputHeight ||
+        tk.width * 3 < in.outputWidth || tk.height * 3 < in.outputHeight ||
         tk.width > in.outputWidth * 2 || tk.height > in.outputHeight * 2)
         return refuse(FlatMonoReason::InvalidTonePass);
     if (!tk.srvView[hdrSlot] || !tk.srvResource[hdrSlot] || tk.srvResource[hdrSlot] == tk.color ||

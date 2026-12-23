@@ -124,7 +124,7 @@ inline FlatContractKind flatContractKind(bool knownPoolFamily,
     // source-rectangle lineage, deliberately not admitted here.
     const bool screenExtent = outputWidth && outputHeight && width && height &&
         flatUniformScale(width, height, outputWidth, outputHeight) &&
-        width * 2 >= outputWidth && height * 2 >= outputHeight &&
+        width * 3 >= outputWidth && height * 3 >= outputHeight &&
         width <= outputWidth * 2 && height <= outputHeight * 2;
     return color && screenFormat && screenExtent
         ? kFlatContractScreen : kFlatContractNone;

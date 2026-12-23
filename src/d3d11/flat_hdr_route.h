@@ -313,10 +313,10 @@ inline FlatMonoFrame flatSelectHdrFrame(const FlatMonoFrameInput& in, const void
             out.outputWidth = in.outputWidth; out.outputHeight = in.outputHeight;
             return refuse(FlatMonoReason::HdrExtent);
         }
-    } else if (!flatUniformScale(w, h, in.outputWidth, in.outputHeight) || w * 2 < in.outputWidth ||
-               h * 2 < in.outputHeight || w > in.outputWidth * 2 || h > in.outputHeight * 2) {
-        // The whitelist's own bound on the tone target (flatSelectMonoFrame): a uniform scale of the output between half
-        // and twice, per axis.
+    } else if (!flatUniformScale(w, h, in.outputWidth, in.outputHeight) || w * 3 < in.outputWidth ||
+               h * 3 < in.outputHeight || w > in.outputWidth * 2 || h > in.outputHeight * 2) {
+        // The whitelist's own bound on the tone target (flatSelectMonoFrame): a uniform scale of the output between a
+        // third and twice, per axis.
         out.renderWidth = w; out.renderHeight = h;
         out.outputWidth = in.outputWidth; out.outputHeight = in.outputHeight;
         return refuse(FlatMonoReason::RenderSize);

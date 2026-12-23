@@ -388,7 +388,7 @@ inline void flatWarningNoticeText(char* out, size_t size, const char* modeLabel,
         if (!flatUniformScale(cause.renderW, cause.renderH, cause.outputW, cause.outputH))
             std::snprintf(out, size, "%s off: Elite renders %ux%u, set its resolution to %ux%u", label, cause.renderW, cause.renderH,
                           cause.outputW, cause.outputH);
-        else if (uint64_t(cause.renderW) * 2 < cause.outputW || uint64_t(cause.renderH) * 2 < cause.outputH)
+        else if (uint64_t(cause.renderW) * 3 < cause.outputW || uint64_t(cause.renderH) * 3 < cause.outputH)
             std::snprintf(out, size, "%s off: Elite's supersampling is too low (F8, Status)", label);
         else
             std::snprintf(out, size, "%s off: Elite's supersampling is too high (F8, Status)", label);
@@ -419,8 +419,8 @@ inline void flatComposeSettingsWarning(const char* modeLabel, const EliteGraphic
             std::snprintf(second, sizeof(second),
                           "Set Elite's resolution to your screen's, %ux%u, and change the render size with its supersampling.",
                           cause.outputW, cause.outputH);
-        else if (uint64_t(cause.renderW) * 2 < cause.outputW || uint64_t(cause.renderH) * 2 < cause.outputH)
-            std::snprintf(second, sizeof(second), "That is under half the screen's size. Raise Elite's supersampling.");
+        else if (uint64_t(cause.renderW) * 3 < cause.outputW || uint64_t(cause.renderH) * 3 < cause.outputH)
+            std::snprintf(second, sizeof(second), "That is under a third of the screen's size. Raise Elite's supersampling.");
         else
             std::snprintf(second, sizeof(second), "That is over twice the screen's size. Lower Elite's supersampling.");
         flatWrapWarning(second, widthPx, measure, context, out);

@@ -4443,7 +4443,7 @@ static void passiveSceneAtHdrTrigger(State& s) {
     }
     if (!s.prefix.width || !s.prefix.height ||
         !flatUniformScale(w.key.width, w.key.height, s.prefix.width, s.prefix.height) ||
-        uint64_t(w.key.width) * 2 < s.prefix.width || uint64_t(w.key.height) * 2 < s.prefix.height ||
+        uint64_t(w.key.width) * 3 < s.prefix.width || uint64_t(w.key.height) * 3 < s.prefix.height ||
         uint64_t(w.key.width) > uint64_t(s.prefix.width) * 2 ||
         uint64_t(w.key.height) > uint64_t(s.prefix.height) * 2) {
         reject("passive-H-extent-outside-scene-band"); return;

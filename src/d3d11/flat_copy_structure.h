@@ -57,7 +57,7 @@ struct FlatSceneFacts {
     const void* resource = nullptr;
 };
 inline bool flatRenderFitsOutput(uint32_t w, uint32_t h, uint32_t ow, uint32_t oh) {
-    return flatUniformScale(w, h, ow, oh) && uint64_t(w) * 2 >= ow && uint64_t(h) * 2 >= oh &&
+    return flatUniformScale(w, h, ow, oh) && uint64_t(w) * 3 >= ow && uint64_t(h) * 3 >= oh &&
            uint64_t(w) <= uint64_t(ow) * 2 && uint64_t(h) <= uint64_t(oh) * 2;
 }
 // A SQUARE target under a sixteenth of the output's area is not Elite's scene (its scene is never square at the output's aspect): the reflection probe's 256x256
