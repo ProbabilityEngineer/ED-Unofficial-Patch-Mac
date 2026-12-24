@@ -495,6 +495,14 @@ bool sharpenRowDisabled() {
                              temporalModeEnabled(Config::get().activeTemporalMode()));
 }
 
+bool isFrameInterpRow(const MenuRowDef& d) {
+    return strcmp(d.section, "fix") == 0 && strcmp(d.key, "frame_interpolation") == 0;
+}
+
+bool frameInterpRowDisabled() {
+    return !temporalModeEnabled(Config::get().activeTemporalMode());
+}
+
 // fix.hud_antialiasing (the HUD Anti-Aliasing row, 2026-10-24 on the flat panel; on VR's Performance page too since 2026-11-03). It smooths the UI layer, which is
 // live only while fix.ui_quality is not off AND the profile's own anti-aliasing is on (flat_ui_layer.cpp for flat, ui_layer.cpp's uiLayerConfigure for VR), so with
 // either off the row stays on the page, dimmed, and stops responding. UI quality is read as the layer reads it (uiQualityParse, the shipped 100 for a missing line)
@@ -2502,6 +2510,7 @@ void buildContent(MenuContent& c) {
             const bool noteOnThis = hotkeyRow && s.noteDef == e.def && s.noteUntilMs > s.tickMs;
             const bool dlssRow = isDlssPresetRow(d);
             const bool sharpenRow = isSharpenRow(d);
+            const bool fiRow = isFrameInterpRow(d);
             const bool hudAaRow = isHudAntiAliasingRow(d);
             const bool dustAppearanceRow = isDustAppearanceRow(d);
             const char* dustHint = dustAppearanceRow ? dustAppearanceDisabledHint() : nullptr;
@@ -2513,6 +2522,7 @@ void buildContent(MenuContent& c) {
             const bool dim = standDownRow ||
                              (dlssRow && dlssPresetDisabled()) ||
                              (sharpenRow && sharpenRowDisabled()) ||
+                             (fiRow && frameInterpRowDisabled()) ||
                              (hudAaRow && hudAntiAliasingRowDisabled()) || dustHint ||
                              (glassDirtRow && cockpitGlassDirtRowDisabled()) ||
                              (doorsRow && stationWindowDistanceRowDisabled()) ||
@@ -3117,6 +3127,11 @@ void stepRow(int defIndex, int dir, int mult) {
     }
     if (isSharpenRow(d) && sharpenRowDisabled()) {
         g_s.lastWrite = "Sharpening is inactive: turn anti-aliasing on above first.";
+        g_s.contentDirty = true;
+        return;
+    }
+    if (isFrameInterpRow(d) && frameInterpRowDisabled()) {
+        g_s.lastWrite = "Frame interpolation needs anti-aliasing (MetalFX or FSR 3.1) on above first.";
         g_s.contentDirty = true;
         return;
     }

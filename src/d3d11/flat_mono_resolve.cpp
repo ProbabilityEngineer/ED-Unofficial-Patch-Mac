@@ -423,6 +423,8 @@ void releaseMapAaImages() {
     g.mapAaIdle=FlatMapAaIdle{};
 }
 FlatMonoResolveStats& stats=*new FlatMonoResolveStats;
+uint64_t g_lastFrameInterpFrame = 0;
+FlatFrameInterpInputs g_lastFrameInterp{};
 // Session budgets survive flatMonoResolveReset: repeated backend/resource
 // resets must not restart diagnostic output. Keep camera cuts independently
 // visible even if ordinary requested resets use their budget first.
@@ -1303,6 +1305,7 @@ void flatMonoResolveReset() {
             static_cast<unsigned long long>(job.frame));
     }
     pixels.cancel();resolveInputs.cancel();++stats.fullResets;stats.currentContinueRun=0;g=State{};
+    g_lastFrameInterpFrame = 0; g_lastFrameInterp = {};
 }
 void flatMonoResolveFrame(uint64_t frame) {
     // Check the textures themselves so a failed view creation cannot leave a partial allocation resident.
@@ -1826,6 +1829,23 @@ bool flatMonoResolve(ID3D11Device* device,ID3D11DeviceContext* context,const Fla
         }
     }
     g.history=true;g.lastFrame=f.frame;g.current=index^1;g.inputFormat=colorDesc.Format;
+    {
+        const float sy = std::sqrt(f.camera[0][1]*f.camera[0][1]+f.camera[1][1]*f.camera[1][1]+f.camera[2][1]*f.camera[2][1]);
+        const float fovYDeg = (sy > 1e-6f) ? (2.0f * std::atan(1.0f / sy) * (180.0f / 3.14159265f)) : 60.0f;
+        g_lastFrameInterpFrame = f.frame;
+        g_lastFrameInterp.depth = g.depth[depthIndex].texture.Get();
+        g_lastFrameInterp.motion = g.motion.texture.Get();
+        g_lastFrameInterp.renderWidth = f.renderWidth;
+        g_lastFrameInterp.renderHeight = f.renderHeight;
+        g_lastFrameInterp.outputWidth = f.outputWidth;
+        g_lastFrameInterp.outputHeight = f.outputHeight;
+        g_lastFrameInterp.jitterX = f.jitterX;
+        g_lastFrameInterp.jitterY = f.jitterY;
+        g_lastFrameInterp.deltaMs = f.deltaMs;
+        g_lastFrameInterp.nearPlane = sdkNear > 0.0f ? sdkNear : 0.1f;
+        g_lastFrameInterp.fovYDeg = (fovYDeg > 1.0f && fovYDeg < 179.0f) ? fovYDeg : 60.0f;
+        g_lastFrameInterp.reset = reset;
+    }
     g.untrustedCoverageLast=untrusted;
     g.sdkDepthScaleLast=sdkDepthScale;
     g.opticalPriorWorldOnly=flatOriginCaptureEnabled() && flatOriginOpticalPriorDomainSupported(f.foregroundMotion!=nullptr,
@@ -2204,6 +2224,14 @@ bool flatMonoResolveSpatialFallback(ID3D11Device* device,ID3D11DeviceContext* co
 
 bool flatMonoResolveLastSpatialWasEasu() { return g.lastSpatialEasu; }
 bool flatMonoResolveLastSpatialWasSmaa() { return g.lastSpatialSmaa; }
+
+bool flatMonoResolveFrameInterpInputs(uint64_t frame, FlatFrameInterpInputs* out) {
+    if (!out || g_lastFrameInterpFrame != frame || !g_lastFrameInterp.depth || !g_lastFrameInterp.motion) {
+        return false;
+    }
+    *out = g_lastFrameInterp;
+    return true;
+}
 
 // Test-only, NOT part of flat_mono_resolve.h's contract (the rig forward-declares it, as tools\fsr3_engine_test does for
 // fsr3_engine.cpp's own hooks): the prep kernel the NEXT initialisation makes is this bytecode instead of the shipped one, so

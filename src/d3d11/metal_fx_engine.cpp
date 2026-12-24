@@ -6,11 +6,14 @@
 #include <d3d11.h>
 #include <dxgi.h>
 
+#include <algorithm>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
 
+#include "../common/config.h"
 #include "../common/log.h"
+#include "flat_mono_resolve.h"
 
 namespace edvr {
 namespace {
@@ -499,6 +502,233 @@ bool dxmtMapsHdrWithReferenceWhite(ID3D11DeviceContext *ctx) {
     ext1->Release();
     s_maps = SUCCEEDED(hr) && maps;
     return s_maps;
+}
+
+namespace {
+
+struct FrameInterpState {
+    ID3D11DeviceContext *context = nullptr;
+    mfx::ContextExt5 *ext5 = nullptr;
+    bool queried = false;
+    bool supported = false;
+    bool loggedAvailable = false;
+    bool loggedUnavailable = false;
+    bool loggedActive = false;
+
+    bool wasQueued = false;
+    bool dynamicPaused = false;
+    bool needResumeReset = false;
+    float emaMs = 16.67f;
+    bool emaInit = false;
+    float belowFloorMs = 0.0f;
+    float aboveResumeMs = 0.0f;
+    int lastMode = -1; // 0 = off, 1 = auto, 2 = on
+};
+
+FrameInterpState g_fi;
+
+mfx::ContextExt5 *frameInterpExt5(ID3D11DeviceContext *ctx) {
+    if (!ctx) return nullptr;
+    if (g_fi.context != ctx) {
+        if (g_fi.ext5) {
+            g_fi.ext5->Release();
+            g_fi.ext5 = nullptr;
+        }
+        g_fi.context = ctx;
+        g_fi.queried = false;
+        g_fi.supported = false;
+        g_fi.wasQueued = false;
+        g_fi.needResumeReset = true;
+    }
+    if (g_fi.queried) return g_fi.supported ? g_fi.ext5 : nullptr;
+    g_fi.queried = true;
+
+    mfx::ContextExt5 *ext5 = nullptr;
+    if (FAILED(ctx->QueryInterface(mfx::kIidContextExt5, reinterpret_cast<void **>(&ext5))) || !ext5) {
+        if (!g_fi.loggedUnavailable) {
+            g_fi.loggedUnavailable = true;
+            Log::get().note("MFX FI: unavailable (installed DXMT does not expose IMTLD3D11ContextExt5)");
+        }
+        return nullptr;
+    }
+    BOOL ok = FALSE;
+    const HRESULT hr = ext5->CheckFeatureSupport(mfx::Feature::MetalFxFrameInterpolator, &ok, sizeof(ok));
+    if (FAILED(hr) || !ok) {
+        ext5->Release();
+        if (!g_fi.loggedUnavailable) {
+            g_fi.loggedUnavailable = true;
+            Log::get().note("MFX FI: unavailable (MetalFX Frame Interpolator requires macOS 26+ on Apple Silicon)");
+        }
+        return nullptr;
+    }
+    g_fi.ext5 = ext5;
+    g_fi.supported = true;
+    if (!g_fi.loggedAvailable) {
+        g_fi.loggedAvailable = true;
+        Log::get().note("MFX FI: MetalFX Frame Interpolator available (IMTLD3D11ContextExt5, Metal 3)");
+    }
+    return g_fi.ext5;
+}
+
+int parseFrameInterpMode() {
+    const std::string v = Config::get().getString("fix.frame_interpolation", "off");
+    if (_stricmp(v.c_str(), "auto") == 0) return 1;
+    if (_stricmp(v.c_str(), "on") == 0 || v == "1" || _stricmp(v.c_str(), "true") == 0) return 2;
+    return 0;
+}
+
+uint32_t parseFrameInterpMinFps() {
+    const int v = Config::get().getInt("advanced.frame_interpolation_min_fps", 35);
+    return static_cast<uint32_t>(std::clamp(v, 20, 120));
+}
+
+} // namespace
+
+void mfxFrameInterpReset() {
+    if (g_fi.ext5) {
+        g_fi.ext5->QueueFrameInterpolation(nullptr);
+        g_fi.ext5->Release();
+        g_fi.ext5 = nullptr;
+    }
+    g_fi.context = nullptr;
+    g_fi.queried = false;
+    g_fi.supported = false;
+    g_fi.wasQueued = false;
+    g_fi.dynamicPaused = false;
+    g_fi.needResumeReset = true;
+    g_fi.emaInit = false;
+    g_fi.belowFloorMs = 0.0f;
+    g_fi.aboveResumeMs = 0.0f;
+}
+
+void mfxFrameInterpTick(ID3D11Device *dev, uint64_t frame, float realFrameMs) {
+    if (!dev) return;
+    const int mode = parseFrameInterpMode();
+    if (mode != g_fi.lastMode) {
+        g_fi.lastMode = mode;
+        g_fi.dynamicPaused = false;
+        g_fi.belowFloorMs = 0.0f;
+        g_fi.aboveResumeMs = 0.0f;
+        g_fi.needResumeReset = true;
+        if (mode == 0) {
+            g_fi.loggedActive = false;
+        }
+    }
+
+    ID3D11DeviceContext *ctx = nullptr;
+    dev->GetImmediateContext(&ctx);
+    if (!ctx) return;
+
+    if (mode == 0) {
+        if (g_fi.wasQueued && g_fi.ext5 && g_fi.context == ctx) {
+            g_fi.ext5->QueueFrameInterpolation(nullptr);
+            g_fi.wasQueued = false;
+        }
+        ctx->Release();
+        return;
+    }
+
+    mfx::ContextExt5 *ext5 = frameInterpExt5(ctx);
+    if (!ext5) {
+        ctx->Release();
+        return;
+    }
+
+    // Update smoothed real-frame time (EMA, alpha = 0.1) for dynamic gating.
+    const float clampedMs = std::clamp(realFrameMs, 1.0f, 200.0f);
+    if (!g_fi.emaInit) {
+        g_fi.emaMs = clampedMs;
+        g_fi.emaInit = true;
+    } else {
+        g_fi.emaMs = g_fi.emaMs * 0.9f + clampedMs * 0.1f;
+    }
+
+    if (mode == 1) {
+        const uint32_t minFps = parseFrameInterpMinFps();
+        const uint32_t resumeFps = minFps + 7u;
+        const float floorMs = 1000.0f / static_cast<float>(minFps);
+        const float resumeMs = 1000.0f / static_cast<float>(resumeFps);
+        if (!g_fi.dynamicPaused) {
+            if (g_fi.emaMs > floorMs) {
+                g_fi.belowFloorMs += clampedMs;
+                if (g_fi.belowFloorMs >= 1000.0f) {
+                    g_fi.dynamicPaused = true;
+                    g_fi.belowFloorMs = 0.0f;
+                    g_fi.aboveResumeMs = 0.0f;
+                    Log::get().note("MFX FI: auto-paused (base ~%.1f fps < %u fps floor)",
+                                    1000.0f / g_fi.emaMs, minFps);
+                }
+            } else {
+                g_fi.belowFloorMs = 0.0f;
+            }
+        } else {
+            if (g_fi.emaMs < resumeMs) {
+                g_fi.aboveResumeMs += clampedMs;
+                if (g_fi.aboveResumeMs >= 2000.0f) {
+                    g_fi.dynamicPaused = false;
+                    g_fi.needResumeReset = true;
+                    g_fi.aboveResumeMs = 0.0f;
+                    g_fi.belowFloorMs = 0.0f;
+                    Log::get().note("MFX FI: auto-resumed (base ~%.1f fps >= %u fps)",
+                                    1000.0f / g_fi.emaMs, resumeFps);
+                }
+            } else {
+                g_fi.aboveResumeMs = 0.0f;
+            }
+        }
+    } else {
+        g_fi.dynamicPaused = false;
+    }
+
+    FlatFrameInterpInputs inputs{};
+    const bool haveScene = !g_fi.dynamicPaused && flatMonoResolveFrameInterpInputs(frame, &inputs);
+    if (!haveScene) {
+        if (g_fi.wasQueued) {
+            ext5->QueueFrameInterpolation(nullptr);
+            g_fi.wasQueued = false;
+        }
+        g_fi.needResumeReset = true;
+        ctx->Release();
+        return;
+    }
+
+    mfx::FrameInterpDesc desc{};
+    desc.InputContentWidth = inputs.renderWidth;
+    desc.InputContentHeight = inputs.renderHeight;
+    desc.Reset = (inputs.reset || g_fi.needResumeReset) ? TRUE : FALSE;
+    desc.DepthReversed = TRUE;
+    desc.Depth = inputs.depth;
+    desc.MotionVector = inputs.motion;
+    desc.UITexture = nullptr;
+    desc.UITextureComposited = FALSE;
+    desc.MotionVectorScaleX = 1.0f;
+    desc.MotionVectorScaleY = 1.0f;
+    desc.JitterOffsetX = mfxJitterOffsetX(inputs.jitterX);
+    desc.JitterOffsetY = mfxJitterOffsetY(inputs.jitterY);
+    const float dtSec = (inputs.deltaMs > 0.5f ? inputs.deltaMs : clampedMs) * 0.001f;
+    desc.DeltaTime = std::clamp(dtSec, 0.001f, 0.1f);
+    desc.NearPlane = inputs.nearPlane;
+    desc.FarPlane = 100000.0f;
+    desc.FieldOfView = inputs.fovYDeg;
+    desc.AspectRatio = inputs.outputHeight > 0
+                           ? static_cast<float>(inputs.outputWidth) / static_cast<float>(inputs.outputHeight)
+                           : (16.0f / 9.0f);
+
+    const HRESULT hr = ext5->QueueFrameInterpolation(&desc);
+    if (SUCCEEDED(hr)) {
+        g_fi.wasQueued = true;
+        g_fi.needResumeReset = false;
+        if (!g_fi.loggedActive) {
+            g_fi.loggedActive = true;
+            Log::get().note("MFX FI: active (mode=%s, input=%ux%u, output=%ux%u, min_fps=%u)",
+                            mode == 1 ? "auto" : "on", inputs.renderWidth, inputs.renderHeight,
+                            inputs.outputWidth, inputs.outputHeight, parseFrameInterpMinFps());
+        }
+    } else if (g_fi.wasQueued) {
+        ext5->QueueFrameInterpolation(nullptr);
+        g_fi.wasQueued = false;
+    }
+    ctx->Release();
 }
 
 } // namespace edvr
