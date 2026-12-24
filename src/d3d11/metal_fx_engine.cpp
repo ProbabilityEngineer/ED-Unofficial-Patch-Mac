@@ -26,10 +26,12 @@ struct Cached {
     ID3D11DeviceContext *context = nullptr;
     void *ext = nullptr;          // mfx::ContextExt1*, an AddRef'd reference
     void *ext3 = nullptr;         // mfx::ContextExt3*, optional AddRef'd reference for MetalFX 4
+    void *ext4 = nullptr;         // mfx::ContextExt4*, optional AddRef'd reference for reactive mask
     bool queried = false;
     bool have = false;            // ext is a usable ContextExt1, not just a reference
     bool queried4 = false;
     bool have4 = false;           // ext3 is a usable ContextExt3 and MetalFX 4 is supported
+    bool queriedExt4 = false;
     bool queriedGpu = false;
     bool isM5Plus = false;        // true when DXGI adapter is "Apple M5" or newer
     char gpuName[64] = {};
@@ -156,6 +158,10 @@ mfx::ContextExt1 *extension(ID3D11DeviceContext *ctx, const char **why) {
     }
     // A different context (a device recreated, or a second one): drop the old
     // references from the owner thread and ask again.
+    if (c.ext4) {
+        static_cast<mfx::ContextExt4 *>(c.ext4)->Release();
+        c.ext4 = nullptr;
+    }
     if (c.ext3) {
         static_cast<mfx::ContextExt3 *>(c.ext3)->Release();
         c.ext3 = nullptr;
@@ -245,7 +251,8 @@ bool mfxAvailable(ID3D11DeviceContext *ctx, const char **why) {
 
 bool mfxEvaluate(ID3D11DeviceContext *ctx, ID3D11Texture2D *colour, ID3D11Texture2D *depth,
                  ID3D11Texture2D *mv, ID3D11Texture2D *out, uint32_t w, uint32_t h, uint32_t outW,
-                 uint32_t outH, float jx, float jy, bool reset, const char **why, bool hdr) {
+                 uint32_t outH, float jx, float jy, bool reset, const char **why, bool hdr,
+                 ID3D11Texture2D *reactive) {
     if (why) *why = nullptr;
     // Every one of these is refused before the interface is asked, so a
     // malformed frame can never become a partially filled descriptor crossing
@@ -336,11 +343,24 @@ bool mfxEvaluate(ID3D11DeviceContext *ctx, ID3D11Texture2D *colour, ID3D11Textur
         c.queriedGpu = true;
         c.isM5Plus = queryAdapterIsAppleM5OrNewer(ctx, c.gpuName, sizeof(c.gpuName));
     }
+    if (reactive && !c.queriedExt4) {
+        c.queriedExt4 = true;
+        mfx::ContextExt4 *ext4 = nullptr;
+        if (SUCCEEDED(ext->QueryInterface(mfx::kIidContextExt4, reinterpret_cast<void **>(&ext4))) && ext4) {
+            c.ext4 = ext4;
+            Log::get().note("MFX: reactive mask enabled (IMTLD3D11ContextExt4)");
+        } else {
+            Log::get().note("MFX: reactive mask unavailable (this DXMT lacks IMTLD3D11ContextExt4); continuing without reactive mask");
+        }
+    }
     const bool want4 = (mode == 4u) || (mode == 0u && c.isM5Plus);
     static uint32_t s_lastVersion = 0;
     static const char *s_mfx4Refused = nullptr;
     static bool s_autoLoggedPreM5 = false;
+    static bool s_reactiveRefused3 = false;
+    static bool s_reactiveRefused4 = false;
     uint32_t used = 3;
+    bool usedReactive = false;
     if (want4 && !s_mfx4Refused) {
         if (!c.queried4) {
             c.queried4 = true;
@@ -359,7 +379,20 @@ bool mfxEvaluate(ID3D11DeviceContext *ctx, ID3D11Texture2D *colour, ID3D11Textur
         }
         if (c.have4 && c.ext3) {
             if (s_lastVersion != 4u) desc.InReset = TRUE;
-            const HRESULT hr = static_cast<mfx::ContextExt3 *>(c.ext3)->TemporalUpscaleEx(&desc, mfx::kFxGenerationMetal4);
+            HRESULT hr = E_FAIL;
+            if (c.ext4 && reactive && !s_reactiveRefused4) {
+                hr = static_cast<mfx::ContextExt4 *>(c.ext4)->TemporalUpscaleEx2(&desc, mfx::kFxGenerationMetal4, reactive);
+                if (SUCCEEDED(hr)) {
+                    usedReactive = true;
+                } else {
+                    s_reactiveRefused4 = true;
+                    Log::get().note("MFX: DXMT refused MetalFX 4 reactive-mask request (hr=0x%08lx); retrying MetalFX 4 without reactive mask",
+                                    static_cast<unsigned long>(hr));
+                    hr = static_cast<mfx::ContextExt3 *>(c.ext3)->TemporalUpscaleEx(&desc, mfx::kFxGenerationMetal4);
+                }
+            } else {
+                hr = static_cast<mfx::ContextExt3 *>(c.ext3)->TemporalUpscaleEx(&desc, mfx::kFxGenerationMetal4);
+            }
             if (SUCCEEDED(hr)) {
                 used = 4;
             } else {
@@ -382,12 +415,26 @@ bool mfxEvaluate(ID3D11DeviceContext *ctx, ID3D11Texture2D *colour, ID3D11Textur
                             c.gpuName[0] ? c.gpuName : "unknown");
         }
         if (s_lastVersion != 3u && s_lastVersion != 0u) desc.InReset = TRUE;
-        ext->TemporalUpscale(&desc);
+        if (c.ext4 && reactive && !s_reactiveRefused3) {
+            const HRESULT hr = static_cast<mfx::ContextExt4 *>(c.ext4)->TemporalUpscaleEx2(
+                &desc, mfx::kFxGenerationMetal3, reactive);
+            if (SUCCEEDED(hr)) {
+                usedReactive = true;
+            } else {
+                s_reactiveRefused3 = true;
+                Log::get().note("MFX: DXMT refused MetalFX 3 reactive-mask request (hr=0x%08lx); falling back to TemporalUpscale without reactive mask",
+                                static_cast<unsigned long>(hr));
+                ext->TemporalUpscale(&desc);
+            }
+        } else {
+            ext->TemporalUpscale(&desc);
+        }
     }
     if (used != s_lastVersion) {
         g_saidGeneration = true;
-        Log::get().note("MFX: dispatching %s, MetalFX generation = %u", used == 4u ? "TemporalUpscaleEx" : "TemporalUpscale",
-                        used);
+        const char *call = usedReactive ? "TemporalUpscaleEx2" : (used == 4u ? "TemporalUpscaleEx" : "TemporalUpscale");
+        Log::get().note("MFX: dispatching %s, MetalFX generation = %u, reactive = %s", call, used,
+                        usedReactive ? "on" : "off");
         s_lastVersion = used;
     }
     if (!want4) s_mfx4Refused = nullptr;
