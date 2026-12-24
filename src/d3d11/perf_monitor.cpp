@@ -926,7 +926,7 @@ bool updateBenchmarkMetadata(State& s, const NativeTimingSnapshot& timing,
     }
     if (!metadata.inputWidth[0]) return false;
     if (refreshMetadata) {
-        const std::string aa = Config::get().getString("fix.temporal_aa", "off");
+        const std::string aa = Config::get().getString("performance.temporal_aa", "off");
         const std::string dlss = "none";   // the DLSS model key went with DLSS (ed-metalfx stage 2b)
         benchmarkCopy(metadata.aaMode, sizeof(metadata.aaMode), aa.c_str());
         benchmarkCopy(metadata.dlssMode, sizeof(metadata.dlssMode), dlss.c_str());

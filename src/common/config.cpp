@@ -13,6 +13,7 @@
 #include <string>
 #include <vector>
 
+#include "iniedit.h"
 #include "log.h"
 #include "runtime_profile.h"
 
@@ -267,6 +268,200 @@ SeedIniResult Config::ensureDefaultIni(DWORD* outError) {
     }
     parse(true);
     return SeedIniResult::Created;
+}
+
+void Config::normalizeFlatIniIfNeeded() {
+    const std::wstring target = path();
+    if (target.empty()) return;
+
+    std::string userBytes;
+    if (!readFileBytes(target, &userBytes) || userBytes.empty()) return;
+
+    const IniDoc tmplDoc = iniParse(kDefaultFlatIni);
+    const IniDoc userDoc = iniParse(userBytes);
+
+    // Build canonical section order and per-section key order from kDefaultFlatIni.
+    std::vector<std::string> canonSecOrder;
+    std::map<std::string, int> canonSecRank;
+    std::map<std::string, std::map<std::string, int>> canonKeyRank;
+    for (const IniLine& l : tmplDoc.lines) {
+        if (l.kind == LineKind::Section) {
+            const std::string s = lowered(l.section);
+            if (canonSecRank.find(s) == canonSecRank.end()) {
+                canonSecRank[s] = static_cast<int>(canonSecOrder.size());
+                canonSecOrder.push_back(s);
+            }
+        } else if (l.kind == LineKind::Key) {
+            const std::string s = lowered(l.section);
+            const std::string k = lowered(l.key);
+            auto& km = canonKeyRank[s];
+            if (km.find(k) == km.end()) km[k] = static_cast<int>(km.size());
+        }
+    }
+
+    // Resolve moved-from chains (old -> new) from g_auditMoved.
+    std::map<std::string, std::string> movedTo;
+    if (g_auditMoved && g_auditMovedCount > 0) {
+        for (size_t i = 0; i < g_auditMovedCount; ++i) {
+            if (g_auditMoved[i][0] && g_auditMoved[i][1] && g_auditMoved[i][1][0] != '\0') {
+                movedTo[lowered(g_auditMoved[i][0])] = lowered(g_auditMoved[i][1]);
+            }
+        }
+    }
+    auto resolveCanonical = [&](const std::string& dotted) -> std::string {
+        std::string cur = dotted;
+        for (int hop = 0; hop < 8; ++hop) {
+            const auto it = movedTo.find(cur);
+            if (it == movedTo.end() || it->second == cur) break;
+            cur = it->second;
+        }
+        return cur;
+    };
+
+    // Collect user's live keys mapped to canonical (section, key), preserving last-wins
+    // semantics, and detect whether any key moved or sections/keys are out of order.
+    struct LiveEntry {
+        std::string section;
+        std::string key;
+        std::string value;
+    };
+    std::map<std::string, std::string> canonValues;  // canonical dotted -> value
+    std::set<std::string> canonExplicit;             // canonical keys explicitly written in their canonical section
+    std::map<std::string, std::vector<LiveEntry>> extraBySection;
+    std::map<std::string, std::set<std::string>> extraSeen;
+    std::vector<std::string> extraSecOrder;
+    std::set<std::string> extraSecSeen;
+
+    int movedKeysCount = 0;
+    bool outOfOrder = false;
+    int lastCanonSecRank = -1;
+    std::string lastSec;
+    int lastCanonKeyRank = -1;
+
+    for (const IniLine& l : userDoc.lines) {
+        if (l.kind == LineKind::Section) {
+            const std::string s = lowered(l.section);
+            const auto sr = canonSecRank.find(s);
+            if (sr != canonSecRank.end()) {
+                if (sr->second < lastCanonSecRank) outOfOrder = true;
+                lastCanonSecRank = sr->second;
+            }
+            if (s != lastSec) {
+                lastSec = s;
+                lastCanonKeyRank = -1;
+            }
+            continue;
+        }
+        if (l.kind != LineKind::Key) continue;
+        const std::string origSec = lowered(l.section);
+        const std::string origKey = lowered(l.key);
+        const std::string origDotted = origSec.empty() ? origKey : (origSec + "." + origKey);
+        const std::string canonDotted = resolveCanonical(origDotted);
+        const bool isMoved = (canonDotted != origDotted);
+        if (isMoved) {
+            ++movedKeysCount;
+        } else {
+            canonExplicit.insert(canonDotted);
+            const auto sr = canonSecRank.find(origSec);
+            if (sr != canonSecRank.end()) {
+                const auto& km = canonKeyRank[origSec];
+                const auto kr = km.find(origKey);
+                if (kr != km.end()) {
+                    if (kr->second < lastCanonKeyRank) outOfOrder = true;
+                    lastCanonKeyRank = kr->second;
+                }
+            }
+        }
+        // Canonical keys always win over legacy moved-from keys regardless of file order.
+        if (!isMoved || canonExplicit.find(canonDotted) == canonExplicit.end()) {
+            canonValues[canonDotted] = l.value;
+        }
+
+        const size_t dot = canonDotted.find('.');
+        const std::string cSec = dot == std::string::npos ? std::string() : canonDotted.substr(0, dot);
+        const std::string cKey = dot == std::string::npos ? canonDotted : canonDotted.substr(dot + 1);
+        const bool inTemplate = canonKeyRank.count(cSec) && canonKeyRank[cSec].count(cKey);
+        if (!inTemplate && !cSec.empty()) {
+            if (canonSecRank.find(cSec) == canonSecRank.end() && extraSecSeen.insert(cSec).second) {
+                extraSecOrder.push_back(cSec);
+            }
+            if (extraSeen[cSec].insert(cKey).second) {
+                extraBySection[cSec].push_back({cSec, cKey, l.value});
+            } else if (!isMoved || canonExplicit.find(canonDotted) == canonExplicit.end()) {
+                for (LiveEntry& e : extraBySection[cSec]) {
+                    if (e.key == cKey) { e.value = l.value; break; }
+                }
+            }
+        }
+    }
+
+    if (movedKeysCount == 0 && !outOfOrder) return;
+
+    // Emit the reordered INI from kDefaultFlatIni's template (preserving its comments and
+    // CRLF endings), substituting user values where present, and appending extra live keys.
+    const std::string eol = "\r\n";
+    std::string out;
+    out.reserve(userBytes.size() + sizeof(kDefaultFlatIni));
+    std::string curSec;
+
+    auto flushExtraFor = [&](const std::string& sec) {
+        const auto it = extraBySection.find(sec);
+        if (it == extraBySection.end() || it->second.empty()) return;
+        for (const LiveEntry& e : it->second) {
+            out += e.key + " = " + e.value + eol;
+        }
+        extraBySection.erase(it);
+    };
+
+    for (const IniLine& l : tmplDoc.lines) {
+        if (l.kind == LineKind::Section) {
+            if (!curSec.empty()) {
+                // Trim trailing blank lines before flushing extra keys into the previous section.
+                while (out.size() >= eol.size() && out.compare(out.size() - eol.size(), eol.size(), eol) == 0) {
+                    const size_t prev = out.size() - eol.size();
+                    if (prev >= eol.size() && out.compare(prev - eol.size(), eol.size(), eol) == 0) {
+                        out.erase(prev);
+                    } else {
+                        break;
+                    }
+                }
+                flushExtraFor(curSec);
+                out += eol;
+            }
+            curSec = lowered(l.section);
+            out += l.text + eol;
+        } else if (l.kind == LineKind::Key) {
+            const std::string s = lowered(l.section);
+            const std::string k = lowered(l.key);
+            const std::string dotted = s + "." + k;
+            const auto it = canonValues.find(dotted);
+            const std::string& val = (it != canonValues.end()) ? it->second : l.value;
+            out += l.key + (val.empty() ? " =" : (" = " + val)) + eol;
+        } else {
+            out += l.text + eol;
+        }
+    }
+    if (!curSec.empty()) flushExtraFor(curSec);
+
+    // Append any extra user sections (e.g. [diag], [menu], [d3d11], [experimental]) at the end.
+    for (const std::string& sec : extraSecOrder) {
+        const auto it = extraBySection.find(sec);
+        if (it == extraBySection.end() || it->second.empty()) continue;
+        out += eol + "[" + sec + "]" + eol;
+        for (const LiveEntry& e : it->second) {
+            out += e.key + " = " + e.value + eol;
+        }
+    }
+
+    std::wstring writeErr;
+    if (writeFileAtomic(target, out, &writeErr)) {
+        parse(true);
+        Log::get().note("%s: reordered to match F8 tabs (%d key(s) moved to new sections)",
+                        iniName(), movedKeysCount);
+    } else {
+        Log::get().note("WARNING: %s: could not reorder to match F8 tabs (%S)",
+                        iniName(), writeErr.c_str());
+    }
 }
 
 std::vector<const char*> deprecatedEnvironmentWarnings() {
@@ -673,10 +868,10 @@ std::string Config::requestedTemporalMode() const {
     ReadGuard g(m_lock);
     if (!m_impl) return "off";
     if (!m_impl->overrides.empty()) {
-        const auto ov = m_impl->overrides.find("fix.temporal_aa");
+        const auto ov = m_impl->overrides.find("performance.temporal_aa");
         if (ov != m_impl->overrides.end()) return ov->second;
     }
-    const auto it = m_impl->values.find("fix.temporal_aa");
+    const auto it = m_impl->values.find("performance.temporal_aa");
     return it == m_impl->values.end() ? "off" : it->second;
 }
 
@@ -684,14 +879,14 @@ std::string Config::activeTemporalMode() const {
     ReadGuard g(m_lock);
     if (!m_impl) return "off";
     if (!m_impl->overrides.empty()) {
-        const auto ov = m_impl->overrides.find("fix.temporal_aa");
+        const auto ov = m_impl->overrides.find("performance.temporal_aa");
         if (ov != m_impl->overrides.end()) return ov->second;
     }
     if (m_onFootTools.load(std::memory_order_acquire)) {
-        const auto foot = m_impl->values.find("fix.temporal_aa_on_foot");
+        const auto foot = m_impl->values.find("performance.temporal_aa_on_foot");
         if (foot != m_impl->values.end()) return foot->second;
     }
-    const auto it = m_impl->values.find("fix.temporal_aa");
+    const auto it = m_impl->values.find("performance.temporal_aa");
     return it == m_impl->values.end() ? "off" : it->second;
 }
 
@@ -699,10 +894,10 @@ std::string Config::configuredActiveTemporalMode() const {
     ReadGuard g(m_lock);
     if (!m_impl) return "off";
     if (m_onFootTools.load(std::memory_order_acquire)) {
-        const auto foot = m_impl->values.find("fix.temporal_aa_on_foot");
+        const auto foot = m_impl->values.find("performance.temporal_aa_on_foot");
         if (foot != m_impl->values.end()) return foot->second;
     }
-    const auto it = m_impl->values.find("fix.temporal_aa");
+    const auto it = m_impl->values.find("performance.temporal_aa");
     return it == m_impl->values.end() ? "off" : it->second;
 }
 
@@ -714,7 +909,7 @@ void Config::setOnFootWithTools(bool onFoot) {
 std::string Config::configuredTemporalMode() const {
     ReadGuard g(m_lock);
     if (!m_impl) return "off";
-    const auto it = m_impl->values.find("fix.temporal_aa");
+    const auto it = m_impl->values.find("performance.temporal_aa");
     return it == m_impl->values.end() ? "off" : it->second;
 }
 

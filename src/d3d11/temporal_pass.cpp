@@ -18,7 +18,7 @@ bool g_temporalPassWantedFssChrome = false;
 }  // namespace detail
 
 void temporalPassConfigure(Config& cfg) {
-    detail::g_temporalPassWantedFssChrome = temporalModeEnabled(cfg.getString("fix.temporal_aa", "off"));
+    detail::g_temporalPassWantedFssChrome = temporalModeEnabled(cfg.getString("performance.temporal_aa", "off"));
     // Engine-record velocity (docs/kinematic-motion-injection-2026-09-19.md) and planet patch motion (celestial_motion.h)
     // are part of fix.temporal_aa, with no key of their own: they arm and disarm with the mode, live. The flat resolve
     // reads both (flat_mono_resolve, fetched by the flat runtime).

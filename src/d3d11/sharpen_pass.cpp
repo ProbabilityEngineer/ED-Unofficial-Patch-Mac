@@ -732,7 +732,7 @@ void* sharpenInner(void* srcTex, int eye, const float* bounds, float strength) {
 }  // namespace edvr::(anonymous)
 
 void sharpenPassConfigure(Config& cfg) {
-    float v = cfg.getFloat("fix.render_sharpness", 0.0f);
+    float v = cfg.getFloat("performance.render_sharpness", 0.0f);
     if (!std::isfinite(v) || v < 0.0f) v = 0.0f;
     if (v > 1.0f) v = 1.0f;
     g_strength = v;
@@ -775,7 +775,7 @@ void sharpenPassNeverRanText(char* out, size_t cap, bool flat, bool antiAliasing
     if (!out || !cap) return;
     if (!flat) {
         snprintf(out, cap,
-                 "render sharpening: fix.render_sharpness is %.2f, but no "
+                 "render sharpening: performance.render_sharpness is %.2f, but no "
                  "compositor hook has announced itself after %llu s. The pass "
                  "runs inside the openvr_api.dll half's Submit hook -- install "
                  "that file, or restart the game with the setting on so the hook "
@@ -783,15 +783,15 @@ void sharpenPassNeverRanText(char* out, size_t cap, bool flat, bool antiAliasing
                  static_cast<double>(strength), seconds);
     } else if (!antiAliasingOn) {
         snprintf(out, cap,
-                 "render sharpening: fix.render_sharpness is %.2f, but no frame "
+                 "render sharpening: performance.render_sharpness is %.2f, but no frame "
                  "has been sharpened after %llu s: anti-aliasing is off "
-                 "(fix.temporal_aa), and in the flat profile the sharpening runs "
+                 "(performance.temporal_aa), and in the flat profile the sharpening runs "
                  "on the temporal pass's output. Turn on TAA, DLSS or FSR and it "
                  "applies at once.",
                  static_cast<double>(strength), seconds);
     } else {
         snprintf(out, cap,
-                 "render sharpening: fix.render_sharpness is %.2f, but no frame "
+                 "render sharpening: performance.render_sharpness is %.2f, but no frame "
                  "has been sharpened after %llu s, with anti-aliasing on. The "
                  "flat runtime has handed the sharpening no resolved frame -- "
                  "read its 'flat runtime:' lines for why it refuses or falls "

@@ -1451,7 +1451,7 @@ void objectProbeConfigure(Config& cfg) {
     g_eyeDepthCapture.configure(false);
     cullGateProbe.configure(false);
     detail::g_objectProbeOn = g_verbose ||
-        temporalModeEnabledFor(cfg.getString("fix.temporal_aa", "off"), true);
+        temporalModeEnabledFor(cfg.getString("performance.temporal_aa", "off"), true);
 }
 
 void objectProbeNoteSourceDraw(ID3D11DeviceContext* ctx,char kind,uint32_t count,uint32_t instances,

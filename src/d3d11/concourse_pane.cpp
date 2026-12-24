@@ -3217,12 +3217,12 @@ uint32_t g_hazeBitsSeen = 0xFFFFFFFFu;
 
 void pollHaze() noexcept {
     const bool hazeOn = Config::get().getBool("visual.haze", true), conesOn = Config::get().getBool("visual.light_cones", true);
-    const bool count = Config::get().getBool("advanced.haze_count", false);
+    const bool count = Config::get().getBool("debug.haze_count", false);
     const uint32_t bits = haze::bitsOf(hazeOn, conesOn, count);
     detail::g_hazeBits.store(bits, std::memory_order_release);
     if (bits == g_hazeBitsSeen) return;
     g_hazeBitsSeen = bits;
-    Log::get().note("haze: the game's haze (scatter) %s, its light cones %s, everywhere (visual.haze, visual.light_cones); the count by place every 30 s %s (advanced.haze_count)",
+    Log::get().note("haze: the game's haze (scatter) %s, its light cones %s, everywhere (visual.haze, visual.light_cones); the count by place every 30 s %s (debug.haze_count)",
                     hazeOn ? "drawn" : "left out", conesOn ? "drawn" : "left out", count ? "on" : "off");
 }
 

@@ -23,14 +23,20 @@
 #include <windows.h>
 
 #include <atomic>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
 #include <string>
 
 #include "../common/config.h"            // executableDirectory
 #include "../common/game_build_core.h"   // gamesig::isGameExecutable
 #include "../common/iat_hook.h"
+#include "../common/iniedit.h"           // readFileBytes, writeFileAtomic
 #include "../common/log.h"
 #include "../common/native_resolution.h"
 #include "../common/runtime_profile.h"
+#include "flat_elite_settings.h"         // flatCustomFxcfgVersion
 
 namespace edvr {
 namespace {
@@ -102,26 +108,74 @@ WindowCount gameWindows() {
     return c;
 }
 
-// advanced.native_resolution, read before Config opens (the game measures the display before ED-UP starts): the flat
-// profile's settings file beside the DLL, edup-flat.ini or else the legacy edvr-flat.ini, as Config chooses it.
-// GetPrivateProfileStringW needs no ED-UP state. On (the default, 2026-12-10) when neither file holds the key.
-bool earlySettingOn(const std::wstring& dir) {
-    if (dir.empty()) return true;
+// Read an early flat INI string before Config opens (the game measures the display before ED-UP starts).
+std::string earlyFlatIniString(const std::wstring& dir, const wchar_t* section, const wchar_t* key,
+                               const wchar_t* def) {
+    if (dir.empty()) {
+        std::string d;
+        for (const wchar_t* p = def; *p; ++p) d.push_back(*p < 128 ? static_cast<char>(*p) : '?');
+        return d;
+    }
     for (const wchar_t* name : {L"edup-flat.ini", L"edvr-flat.ini"}) {
         const std::wstring path = dir + L"\\" + name;
         if (GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES) continue;
-        wchar_t wide[32] = {};
-        GetPrivateProfileStringW(L"advanced", L"native_resolution", L"on", wide, 32, path.c_str());
-        char text[32] = {};
-        for (int i = 0; i < 31 && wide[i]; ++i) text[i] = wide[i] < 128 ? static_cast<char>(wide[i]) : '?';
-        return nativeres::settingOn(text);
+        wchar_t wide[64] = {};
+        GetPrivateProfileStringW(section, key, def, wide, 64, path.c_str());
+        std::string text;
+        for (int i = 0; i < 63 && wide[i]; ++i) text.push_back(wide[i] < 128 ? static_cast<char>(wide[i]) : '?');
+        return text;
     }
+    std::string d;
+    for (const wchar_t* p = def; *p; ++p) d.push_back(*p < 128 ? static_cast<char>(*p) : '?');
+    return d;
+}
+
+bool earlySettingOn(const std::wstring& dir) {
+    return nativeres::settingOn(earlyFlatIniString(dir, L"advanced", L"native_resolution", L"on").c_str());
+}
+
+std::wstring eliteGraphicsFolderEarly() {
+    wchar_t appdata[MAX_PATH] = {};
+    const DWORD n = GetEnvironmentVariableW(L"LOCALAPPDATA", appdata, MAX_PATH);
+    if (n == 0 || n >= MAX_PATH) return std::wstring();
+    return std::wstring(appdata) + L"\\Frontier Developments\\Elite Dangerous\\Options\\Graphics";
+}
+
+bool replaceXmlTagValue(std::string* xml, const char* tag, const std::string& newVal, bool* changed,
+                        std::string* oldVal) {
+    const std::string open = std::string("<") + tag + ">";
+    const std::string close = std::string("</") + tag + ">";
+    const size_t a = xml->find(open);
+    if (a == std::string::npos) return false;
+    const size_t vStart = a + open.size();
+    const size_t b = xml->find(close, vStart);
+    if (b == std::string::npos) return false;
+    const std::string cur = xml->substr(vStart, b - vStart);
+    if (oldVal) *oldVal = cur;
+    if (cur == newVal) return true;
+    xml->replace(vStart, b - vStart, newVal);
+    if (changed) *changed = true;
     return true;
+}
+
+float renderScaleValueOf(const std::string& mode) {
+    if (_stricmp(mode.c_str(), "33") == 0) return 0.333333f;
+    if (_stricmp(mode.c_str(), "40") == 0) return 0.400000f;
+    if (_stricmp(mode.c_str(), "50") == 0) return 0.500000f;
+    if (_stricmp(mode.c_str(), "67") == 0) return 0.666667f;
+    if (_stricmp(mode.c_str(), "75") == 0) return 0.750000f;
+    if (_stricmp(mode.c_str(), "85") == 0) return 0.850000f;
+    if (_stricmp(mode.c_str(), "100") == 0) return 1.000000f;
+    return 0.0f;
 }
 
 struct EarlyDpiResult {
     const char* firstQuery = nullptr;   // null: nativeResolutionStartup ran before any hooked screen query
-    bool settingOn = false;             // advanced.native_resolution as read here
+    bool settingOn = false;             // effective native_resolution awareness choice
+    std::string targetResMode;          // performance.target_resolution as read early
+    std::string renderScaleMode;        // performance.render_scale as read early
+    char targetResNote[192] = {};
+    char renderScaleNote[192] = {};
     RuntimeProfile profile = RuntimeProfile::Passthrough;
     nativeres::Awareness before = nativeres::Awareness::Unknown;
     nativeres::Awareness after = nativeres::Awareness::Unknown;
@@ -136,6 +190,143 @@ INIT_ONCE g_dpiOnce = INIT_ONCE_STATIC_INIT;
 std::atomic<bool> g_dpiDone{false};
 EarlyDpiResult g_dpiResult{};
 
+void applyEarlyTargetResolution(EarlyDpiResult* r) {
+    if (!r || _stricmp(r->targetResMode.c_str(), "game") == 0 || r->targetResMode.empty()) return;
+    int targetW = 0, targetH = 0;
+    if (_stricmp(r->targetResMode.c_str(), "native") == 0 || _stricmp(r->targetResMode.c_str(), "logical") == 0) {
+        auto origMetrics = g_patchMetrics.original
+            ? reinterpret_cast<int(WINAPI*)(int)>(g_patchMetrics.original)
+            : &GetSystemMetrics;
+        targetW = origMetrics(SM_CXSCREEN);
+        targetH = origMetrics(SM_CYSCREEN);
+    } else if (_stricmp(r->targetResMode.c_str(), "1440p") == 0) {
+        targetW = 2560; targetH = 1440;
+    } else if (_stricmp(r->targetResMode.c_str(), "1080p") == 0) {
+        targetW = 1920; targetH = 1080;
+    } else {
+        std::snprintf(r->targetResNote, sizeof(r->targetResNote),
+                      "target_resolution='%s' unknown; left DisplaySettings.xml untouched", r->targetResMode.c_str());
+        return;
+    }
+    if (targetW <= 0 || targetH <= 0) {
+        std::snprintf(r->targetResNote, sizeof(r->targetResNote),
+                      "target_resolution=%s: display size query returned %dx%d", r->targetResMode.c_str(), targetW, targetH);
+        return;
+    }
+    const std::wstring folder = eliteGraphicsFolderEarly();
+    if (folder.empty()) return;
+    const std::wstring xmlPath = folder + L"\\DisplaySettings.xml";
+    std::string xml;
+    if (!readFileBytes(xmlPath, &xml) || xml.empty()) {
+        std::snprintf(r->targetResNote, sizeof(r->targetResNote),
+                      "target_resolution=%s (%dx%d): DisplaySettings.xml not found", r->targetResMode.c_str(), targetW, targetH);
+        return;
+    }
+    bool changed = false;
+    std::string oldW, oldH;
+    const bool okW = replaceXmlTagValue(&xml, "ScreenWidth", std::to_string(targetW), &changed, &oldW);
+    const bool okH = replaceXmlTagValue(&xml, "ScreenHeight", std::to_string(targetH), &changed, &oldH);
+    if (!okW || !okH) {
+        std::snprintf(r->targetResNote, sizeof(r->targetResNote),
+                      "target_resolution=%s: DisplaySettings.xml missing ScreenWidth/ScreenHeight tags", r->targetResMode.c_str());
+        return;
+    }
+    if (!changed) {
+        std::snprintf(r->targetResNote, sizeof(r->targetResNote),
+                      "target_resolution=%s: DisplaySettings.xml already %dx%d", r->targetResMode.c_str(), targetW, targetH);
+        return;
+    }
+    std::wstring err;
+    if (writeFileAtomic(xmlPath, xml, &err)) {
+        std::snprintf(r->targetResNote, sizeof(r->targetResNote),
+                      "target_resolution=%s: updated DisplaySettings.xml %sx%s -> %dx%d",
+                      r->targetResMode.c_str(), oldW.c_str(), oldH.c_str(), targetW, targetH);
+    } else {
+        std::snprintf(r->targetResNote, sizeof(r->targetResNote),
+                      "target_resolution=%s: failed to write DisplaySettings.xml", r->targetResMode.c_str());
+    }
+}
+
+void applyEarlyRenderScale(EarlyDpiResult* r) {
+    if (!r || _stricmp(r->renderScaleMode.c_str(), "game") == 0 || r->renderScaleMode.empty()) return;
+    const float targetScale = renderScaleValueOf(r->renderScaleMode);
+    if (!(targetScale > 0.0f)) {
+        std::snprintf(r->renderScaleNote, sizeof(r->renderScaleNote),
+                      "render_scale='%s' unknown; left Custom.*.fxcfg untouched", r->renderScaleMode.c_str());
+        return;
+    }
+    const std::wstring folder = eliteGraphicsFolderEarly();
+    if (folder.empty()) return;
+    // Find the newest Custom.<major>.<minor>.fxcfg.
+    WIN32_FIND_DATAW fd{};
+    HANDLE hFind = FindFirstFileW((folder + L"\\Custom*.fxcfg").c_str(), &fd);
+    if (hFind == INVALID_HANDLE_VALUE) {
+        std::snprintf(r->renderScaleNote, sizeof(r->renderScaleNote),
+                      "render_scale=%s%%: no Custom.*.fxcfg found", r->renderScaleMode.c_str());
+        return;
+    }
+    std::wstring bestName;
+    bool found = false;
+    unsigned bestMaj = 0, bestMin = 0;
+    do {
+        if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
+        char ascii[MAX_PATH] = {};
+        for (int i = 0; i < MAX_PATH - 1 && fd.cFileName[i]; ++i)
+            ascii[i] = fd.cFileName[i] < 128 ? static_cast<char>(fd.cFileName[i]) : '?';
+        unsigned maj = 0, min = 0;
+        if (!flatCustomFxcfgVersion(ascii, &maj, &min)) continue;
+        if (!found || maj > bestMaj || (maj == bestMaj && min > bestMin)) {
+            found = true; bestMaj = maj; bestMin = min; bestName = fd.cFileName;
+        }
+    } while (FindNextFileW(hFind, &fd));
+    FindClose(hFind);
+    if (bestName.empty()) {
+        std::snprintf(r->renderScaleNote, sizeof(r->renderScaleNote),
+                      "render_scale=%s%%: no matching Custom.<maj>.<min>.fxcfg", r->renderScaleMode.c_str());
+        return;
+    }
+    const std::wstring cfgPath = folder + L"\\" + bestName;
+    std::string xml;
+    if (!readFileBytes(cfgPath, &xml) || xml.empty()) return;
+
+    char formatted[32] = {};
+    std::snprintf(formatted, sizeof(formatted), "%.6f", targetScale);
+    char bestAscii[64] = {};
+    for (size_t i = 0; i + 1 < sizeof(bestAscii) && i < bestName.size(); ++i)
+        bestAscii[i] = bestName[i] < 128 ? static_cast<char>(bestName[i]) : '?';
+
+    bool changed = false;
+    std::string oldVal;
+    if (replaceXmlTagValue(&xml, "SSAAMultiplier", formatted, &changed, &oldVal)) {
+        const float oldF = static_cast<float>(std::atof(oldVal.c_str()));
+        if (std::fabs(oldF - targetScale) < 0.0005f) {
+            std::snprintf(r->renderScaleNote, sizeof(r->renderScaleNote),
+                          "render_scale=%s%%: %s already %.6f", r->renderScaleMode.c_str(), bestAscii, oldF);
+            return;
+        }
+    } else {
+        const size_t endTag = xml.find("</GraphicsOptions>");
+        if (endTag == std::string::npos) {
+            std::snprintf(r->renderScaleNote, sizeof(r->renderScaleNote),
+                          "render_scale=%s%%: %s missing </GraphicsOptions>", r->renderScaleMode.c_str(), bestAscii);
+            return;
+        }
+        xml.insert(endTag, std::string("\t<SSAAMultiplier>") + formatted + "</SSAAMultiplier>\r\n");
+        oldVal = "(unset)";
+        changed = true;
+    }
+    if (!changed) return;
+    std::wstring err;
+    if (writeFileAtomic(cfgPath, xml, &err)) {
+        std::snprintf(r->renderScaleNote, sizeof(r->renderScaleNote),
+                      "render_scale=%s%%: updated %s SSAAMultiplier %s -> %s",
+                      r->renderScaleMode.c_str(), bestAscii, oldVal.c_str(), formatted);
+    } else {
+        std::snprintf(r->renderScaleNote, sizeof(r->renderScaleNote),
+                      "render_scale=%s%%: failed to write %s", r->renderScaleMode.c_str(), bestAscii);
+    }
+}
+
 // Runs once, on whichever arrives first: Elite's first hooked user32 screen query, or nativeResolutionStartup() in
 // initOnceCallback(). InitOnceExecuteOnce blocks any concurrent thread until the awareness call completes and passes
 // the winning caller's API name via `param`, avoiding any race on firstQuery.
@@ -143,13 +334,23 @@ BOOL CALLBACK dpiOnceCallback(PINIT_ONCE, PVOID param, PVOID*) {
     const char* api = static_cast<const char*>(param);
     EarlyDpiResult r{};
     r.firstQuery = api;
+    const std::wstring modDir = g_moduleDir ? std::wstring(g_moduleDir) : std::wstring();
     if (api) {
-        const std::wstring modDir = g_moduleDir ? std::wstring(g_moduleDir) : std::wstring();
         r.profile = runtimeProfileEvaluate(modDir, executableDirectory()).active;
     } else {
         r.profile = runtimeProfileValue();
     }
-    r.settingOn = earlySettingOn(g_moduleDir ? std::wstring(g_moduleDir) : std::wstring());
+    r.targetResMode = earlyFlatIniString(modDir, L"performance", L"target_resolution", L"game");
+    r.renderScaleMode = earlyFlatIniString(modDir, L"performance", L"render_scale", L"game");
+    if (_stricmp(r.targetResMode.c_str(), "logical") == 0) {
+        r.settingOn = false;
+    } else if (_stricmp(r.targetResMode.c_str(), "native") == 0 ||
+               _stricmp(r.targetResMode.c_str(), "1440p") == 0 ||
+               _stricmp(r.targetResMode.c_str(), "1080p") == 0) {
+        r.settingOn = true;
+    } else {
+        r.settingOn = earlySettingOn(modDir);
+    }
     const User32Dpi u = resolveUser32();
     r.before = processAwareness(u);
     r.action = nativeres::decide(r.profile == RuntimeProfile::Flat, r.settingOn, r.before);
@@ -161,6 +362,10 @@ BOOL CALLBACK dpiOnceCallback(PINIT_ONCE, PVOID param, PVOID*) {
             if (r.setOk) r.after = processAwareness(u);
             else r.setError = GetLastError();
         }
+    }
+    if (r.profile == RuntimeProfile::Flat) {
+        applyEarlyTargetResolution(&r);
+        applyEarlyRenderScale(&r);
     }
     g_dpiResult = r;
     g_dpiDone.store(true, std::memory_order_release);
@@ -253,9 +458,19 @@ void nativeResolutionStartup() {
                         "screen-query imports hooked from DllMain).",
                         g_patchesApplied);
     }
-    // The same key through Config, now that it is open: a change after the early read applies at the next start.
+    // The same keys through Config, now that it is open: a change after the early read applies at the next start.
+    const std::string cfgTargetRes = Config::get().getString("performance.target_resolution", "game");
+    const std::string cfgRenderScale = Config::get().getString("performance.render_scale", "game");
+    if (r.targetResNote[0]) Log::get().note("native resolution: %s", r.targetResNote);
+    if (r.renderScaleNote[0]) Log::get().note("native resolution: %s", r.renderScaleNote);
+    if (_stricmp(cfgTargetRes.c_str(), r.targetResMode.c_str()) != 0)
+        Log::get().note("native resolution: performance.target_resolution now reads %s (was %s at early check); applies at next start.",
+                        cfgTargetRes.c_str(), r.targetResMode.c_str());
+    if (_stricmp(cfgRenderScale.c_str(), r.renderScaleMode.c_str()) != 0)
+        Log::get().note("native resolution: performance.render_scale now reads %s (was %s at early check); applies at next start.",
+                        cfgRenderScale.c_str(), r.renderScaleMode.c_str());
     const bool configOn = nativeres::settingOn(Config::get().getString("advanced.native_resolution", "on").c_str());
-    if (configOn != r.settingOn)
+    if (_stricmp(cfgTargetRes.c_str(), "game") == 0 && configOn != r.settingOn)
         Log::get().note("native resolution: advanced.native_resolution now reads %s, but it was %s when the game first "
                         "measured the display; the change applies at the next start.", configOn ? "on" : "off",
                         r.settingOn ? "on" : "off");

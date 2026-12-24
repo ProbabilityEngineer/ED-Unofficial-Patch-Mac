@@ -1729,8 +1729,8 @@ NormalSpaceDustAppearance g_normalSpaceDust;
 void sampleNormalSpaceDustAppearance() {
     Config& cfg = Config::get();
     g_normalSpaceDust = normalSpaceDustAppearance(
-        cfg.getFloat("fix.normal_space_dust_gain", 1.0f),
-        cfg.getFloat("fix.normal_space_dust_offset_copy", 0.0f));
+        cfg.getFloat("visual.normal_space_dust_gain", 1.0f),
+        cfg.getFloat("visual.normal_space_dust_offset_copy", 0.0f));
 }
 
 // The gate's sample, at the two places it is taken: the gate is open while any term holds it, and the set that holds it is logged when it changes
@@ -5398,7 +5398,7 @@ static void vScreenRefreshConfigBody(bool forced) {
     // vScreenRefreshConfig sees to that. A forced refresh (a profile switch) runs it with no change to wait for.
     drawGateSample(s);
     // The AA-off fast path's switch (draw_fast_path.h): the same reading as uiLayerConfigure's VR gate.
-    g_aaOffDraw.store(!temporalModeEnabledFor(cfg.getString("fix.temporal_aa", "off"), false), std::memory_order_relaxed);
+    g_aaOffDraw.store(!temporalModeEnabledFor(cfg.getString("performance.temporal_aa", "off"), false), std::memory_order_relaxed);
 }
 
 void vScreenRefreshConfig() {

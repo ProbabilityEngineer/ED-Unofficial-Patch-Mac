@@ -4789,20 +4789,20 @@ void flatRuntimePresent(IDXGISwapChain* swap, uint64_t frame, HRESULT hr, UINT f
         const bool live = status.active && status.statusSamples > 0 && (status.gameplay || status.statusContentRevision >= 2);
         const bool onFoot = live && statusOnFootWithTools(journalStatusFlags2());
         if (onFoot != Config::get().onFootWithTools()) {
-            const std::string foot = Config::get().getString("fix.temporal_aa_on_foot", "");
+            const std::string foot = Config::get().getString("performance.temporal_aa_on_foot", "");
             Log::get().note("flat runtime: %s (Status.json Flags2=0x%x): anti-aliasing follows %s (AA on foot=%s, AA in ship=%s)",
                             onFoot ? "on foot where a tool can be drawn" : "in a seat, a hangar or a concourse, or off foot", journalStatusFlags2(),
-                            onFoot ? "AA on foot (fix.temporal_aa_on_foot)" : "AA in ship (fix.temporal_aa)",
+                            onFoot ? "AA on foot (performance.temporal_aa_on_foot)" : "AA in ship (performance.temporal_aa)",
                             foot.empty() ? "(unset: follows AA in ship)" : foot.c_str(), Config::get().configuredTemporalMode().c_str());
         }
         Config::get().setOnFootWithTools(onFoot);
     }
     const auto mode = Config::get().activeTemporalMode();
     const bool enabled = temporalModeEnabled(mode);
-    const bool refusalViewWanted = Config::get().getBool("advanced.flat_refusal_view", false);
+    const bool refusalViewWanted = Config::get().getBool("debug.flat_refusal_view", false);
     if (refusalViewWanted != s.refusalView || !s.refusalViewRead) {
         s.refusalView = refusalViewWanted; s.refusalViewRead = true;
-        Log::get().note("flat runtime: refusal view %s (advanced.flat_refusal_view): %s", refusalViewWanted ? "on" : "off", flatMonoViewLegend());
+        Log::get().note("flat runtime: refusal view %s (debug.flat_refusal_view): %s", refusalViewWanted ? "on" : "off", flatMonoViewLegend());
     }
     // mfx as FSR. Stock DXMT keeps every MetalFX scaler it makes, one per output size. Above 1.0 Supersampling MetalFX's output is the
     // render size itself (mfx-native-aa-supersample), so every Supersampling value above 1.0 would leave a scaler behind; FSR runs the
@@ -4949,14 +4949,14 @@ void flatRuntimePresent(IDXGISwapChain* swap, uint64_t frame, HRESULT hr, UINT f
         // The CPU timing switch (advanced.flat_cpu_timing, F8 > Debug), live; the environment variable wins when set. One log line per change
         // and one for the state a session starts in, so a log says whether its flat cpu lines are timed.
         {
-            const bool timingKey = Config::get().getBool("advanced.flat_cpu_timing", false);
+            const bool timingKey = Config::get().getBool("debug.flat_cpu_timing", false);
             const char* timingEnv = flatcpu::clocksEnv();
             const bool timingWanted = flatcpu::clocksPolicy(timingKey, timingEnv);
             const bool timingChanged = s.census.setClocks(timingWanted, censusNow);
             gpuTimingSetQuiet(!timingWanted);   // the GPU spans too: each timestamp costs a pass end and a commit under DXMT
             if (timingChanged || !s.cpuTimingRead) {
                 s.cpuTimingRead = true;
-                Log::get().note("flat runtime: CPU timing in the log %s (advanced.flat_cpu_timing = %s%s)", timingWanted ? "on" : "off",
+                Log::get().note("flat runtime: CPU timing in the log %s (debug.flat_cpu_timing = %s%s)", timingWanted ? "on" : "off",
                                 timingKey ? "on" : "off", timingEnv ? "; EDUP_FLAT_CPU_CLOCKS decides it" : "");
                 if (flatcpu::clocksEnvLegacy()) {
                     static bool saidLegacy = false;   // this block runs on the render thread only
@@ -4969,7 +4969,7 @@ void flatRuntimePresent(IDXGISwapChain* swap, uint64_t frame, HRESULT hr, UINT f
         }
         // fix.character_motion (Visual tab), live: the second skin gives skinned characters (on-foot NPCs) their own motion in the
         // flat profile too; engine_velocity.cpp arms or stands it down when the key changes, and logs it.
-        if (engineVelocitySetFlatSkin(Config::get().getBool("fix.character_motion", true))) s.pairFacts.clear();
+        if (engineVelocitySetFlatSkin(Config::get().getBool("visual.character_motion", true))) s.pairFacts.clear();
         const bool censusWasRunning = s.census.running();
         s.census.onFrame(censusNow, censusFreq, endedPaused);
         // Always drained, so the priming frame (or a census that was stopped) leaves no backlog to

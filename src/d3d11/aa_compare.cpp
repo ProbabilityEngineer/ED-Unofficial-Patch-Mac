@@ -15,7 +15,7 @@
 namespace edvr {
 namespace {
 
-constexpr const char* kKey = "fix.temporal_aa";
+constexpr const char* kKey = "performance.temporal_aa";
 
 aacmp::Machine g_machine;
 Hotkey         g_key;
@@ -105,7 +105,7 @@ void onPress(Config& cfg) {
             cfg.setRuntimeOverride(kKey, "off");
             applied();
             Log::get().note("aa compare: AA OFF for comparison (configured %s). Runtime only, no ini written; %s restores it. The "
-                            "configure sweep that follows is the same one choosing off in the F8 menu runs, so fix.ui_quality "
+                            "configure sweep that follows is the same one choosing off in the F8 menu runs, so performance.ui_quality "
                             "follows it (live only with AA on).",
                             configured.c_str(), g_keyText.c_str());
             break;

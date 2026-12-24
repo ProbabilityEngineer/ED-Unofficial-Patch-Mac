@@ -222,7 +222,7 @@ bool prepare(ID3D11DeviceContext* ctx,ID3D11Device* dev,Screen& e,unsigned w,uns
 }
 }
 void screenMotionConfigure(Config& cfg) {
-    bool on=temporalModeEnabledFor(cfg.getString("fix.temporal_aa","off"), true);
+    bool on=temporalModeEnabledFor(cfg.getString("performance.temporal_aa","off"), true);
     if(on!=detail::g_screenMotionEnabled){g_gpu.close();g=State{};detail::g_screenMotionEnabled=on;detail::g_screenMotionFailed=false;}
     if(on&&!g_gpu.policyNoted){g_gpu.policyNoted=true;Log::get().note("on-foot motion GPU diagnostics: enabled for screen UI clears/reissues, per-eye screen projection, and weapon identify/capture/raster; exact sparse query intervals only, one admission per category per frame, 1800 source-frame windows and a 120-frame no-wait drain.");}
     const bool weapon=false;

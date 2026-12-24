@@ -61,7 +61,7 @@ void releaseViews() {
 // gate does not list (runtime_profile.h), which is why the key is listed there and
 // why a rig fails the build if it is not.
 float readStrength() {
-    const float v = Config::get().getFloat("fix.render_sharpness", 0.0f);
+    const float v = Config::get().getFloat("performance.render_sharpness", 0.0f);
     if (!std::isfinite(v) || v <= 0.0f) return 0.0f;
     return v > 1.0f ? 1.0f : v;
 }
@@ -93,13 +93,13 @@ ID3D11ShaderResourceView* flatSharpenView(ID3D11DeviceContext* ctx,
             if (g.toggleNotes < kMaxToggleNotes) {
                 ++g.toggleNotes;
                 Log::get().note(
-                    "flat sharpen: turned off (fix.render_sharpness is 0); the "
+                    "flat sharpen: turned off (performance.render_sharpness is 0); the "
                     "resolved frames go to the game's output copy as they are.");
             }
         } else if (!g.everOn && !g.offNoted) {
             g.offNoted = true;
             Log::get().note(
-                "flat sharpen: off (fix.render_sharpness is 0), so the resolved "
+                "flat sharpen: off (performance.render_sharpness is 0), so the resolved "
                 "frames go to the game's output copy as they are. Said once.");
         }
         return resolved;

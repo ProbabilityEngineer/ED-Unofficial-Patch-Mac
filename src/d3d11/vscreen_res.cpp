@@ -375,10 +375,10 @@ vscreenfit::RouteFacts routeFactsFromConfig(Config& cfg) {
     f.flatProfile = true;
     f.keyAuto = true;
 
-    const std::string quality = cfg.getString("fix.ui_quality", "100");
+    const std::string quality = cfg.getString("performance.ui_quality", "100");
     bool recognized = true;
     const float target = uiQualityParse(quality.c_str(), &recognized, nullptr);
-    const bool temporal = temporalModeEnabledFor(cfg.getString("fix.temporal_aa", "off"), f.flatProfile);
+    const bool temporal = temporalModeEnabledFor(cfg.getString("performance.temporal_aa", "off"), f.flatProfile);
     const bool jitterAsShipped = true;
     f.layerWhy = uiLayerNotLiveReasonFor(target, temporal, jitterAsShipped, /*stoodDown=*/false);
 

@@ -137,7 +137,7 @@ inline std::string uiSceneCompositeText(const UiSceneCompositeWindow& w, uint64_
     std::string out = "ui quality: composites left in the scene: ";
     if (!detectorOn) {
         std::snprintf(buf, sizeof(buf),
-                      "NOT COUNTED (the interface depth pass is not running: fix.temporal_aa is off or it stood "
+                      "NOT COUNTED (the interface depth pass is not running: performance.temporal_aa is off or it stood "
                       "down, so no draw is recognised as a composite) in %llu frames.",
                       static_cast<unsigned long long>(frames));
         return out + buf;

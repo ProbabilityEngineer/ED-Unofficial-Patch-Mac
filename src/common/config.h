@@ -50,6 +50,13 @@ public:
     // the in-game menu has a file to write to. Never overwrites an existing file.
     SeedIniResult ensureDefaultIni(DWORD* outError = nullptr);
 
+    // Rewrites the active flat settings file into the canonical F8-tab section
+    // order (kDefaultFlatIni) when any live key sits in a legacy moved-from
+    // section or sections/keys are out of order. Preserves all user values and
+    // extra keys/sections, writes atomically, and re-parses. No-op when already
+    // canonical.
+    void normalizeFlatIniIfNeeded();
+
     // The name of the settings file this process opened -- "edvr-flat.ini" or
     // "edvr.ini" -- for every message that tells somebody which file to open or
     // says which was written (ini_name.h says why none may spell it). It comes
@@ -107,7 +114,7 @@ public:
     // the override instead of the file while it is set. A profile switch clears every override (switchProfile): the other
     // profile reads another file and the comparison belongs to the one it was made in. Setting or clearing moves generation()
     // and makes the next reloadIfChanged() report a change, so the frame loop's configure sweep re-reads every module's
-    // setting. The key is the dotted, lowercase name ("fix.temporal_aa"). Unlike set(), which is for rigs, the DLLs use this.
+    // setting. The key is the dotted, lowercase name ("performance.temporal_aa"). Unlike set(), which is for rigs, the DLLs use this.
     void setRuntimeOverride(const char* key, const char* value);
     void clearRuntimeOverride(const char* key);
     bool hasRuntimeOverride(const char* key) const;

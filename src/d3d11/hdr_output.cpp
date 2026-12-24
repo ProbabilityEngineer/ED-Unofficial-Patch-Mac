@@ -465,7 +465,7 @@ void loadToneShapes() {
 
 // Caller holds g_wideMutex.
 bool saveToneShapes() {
-    std::string text = "# fix.hdr: the shapes of the texture Elite's tone shader draws into, most recent\n"
+    std::string text = "# visual.hdr: the shapes of the texture Elite's tone shader draws into, most recent\n"
                        "# first (width height bind mips misc samples array). Written by ED-UP; only these\n"
                        "# are created 16-bit float. Delete the file to relearn on the next launch.\n";
     char buf[128];
@@ -636,7 +636,7 @@ float liveFlags() {
 }
 
 bool srgbDecodeOf(const Config& cfg, std::string* rawOut = nullptr) {
-    const std::string v = cfg.getString("advanced.hdr_gamma", "srgb");
+    const std::string v = cfg.getString("visual.hdr_gamma", "srgb");
     if (rawOut) *rawOut = v;
     return _stricmp(v.c_str(), "2.2") != 0;
 }
@@ -698,7 +698,7 @@ bool ensureSceneLight() {
         if (g.scene.buf) { g.scene.buf->Release(); g.scene.buf = nullptr; }
         if (g.scene.stage) { g.scene.stage->Release(); g.scene.stage = nullptr; }
         g.scene.failed = true;
-        Log::get().note("hdr scene light: the measuring buffer could not be made; advanced.hdr_scene_log does nothing this session");
+        Log::get().note("hdr scene light: the measuring buffer could not be made; debug.hdr_scene_log does nothing this session");
         return false;
     }
     return true;
@@ -860,20 +860,20 @@ void uploadNits(ID3D11DeviceContext* context) {
 // Scene white is auto when it says so or is not set at all (2026-11-18: the unset default follows macOS's SDR white; 261, the
 // RenoDX preset's diffuse white, stays only as resolveNits' fallback where auto has no EDR reading). UI white keeps 500 unset.
 bool sceneNitsAuto(const Config& cfg) {
-    const std::string v = cfg.getString("advanced.hdr_scene_nits", "");
+    const std::string v = cfg.getString("visual.hdr_scene_nits", "");
     return v.empty() || _stricmp(v.c_str(), "auto") == 0;
 }
 
 bool mapNitsAuto(const Config& cfg) {
-    const std::string v = cfg.getString("advanced.hdr_map_nits", "");
+    const std::string v = cfg.getString("visual.hdr_map_nits", "");
     return v.empty() || _stricmp(v.c_str(), "auto") == 0;
 }
 
 // advanced.hdr_peak_nits: a value in nits, or auto (the F8 row's word, 2026-11-24), unset or 0, which all ask the display. 0 means ask; auto is
 // read as 0 here so getFloat never sees the word (it would log it as "not a number").
 float configuredPeakNits(const Config& cfg) {
-    if (_stricmp(cfg.getString("advanced.hdr_peak_nits", "").c_str(), "auto") == 0) return 0.0f;
-    return cfg.getFloat("advanced.hdr_peak_nits", 0.0f);
+    if (_stricmp(cfg.getString("visual.hdr_peak_nits", "").c_str(), "auto") == 0) return 0.0f;
+    return cfg.getFloat("visual.hdr_peak_nits", 0.0f);
 }
 
 float configuredMapPeakNits(const Config& cfg) {
@@ -884,7 +884,7 @@ float configuredMapPeakNits(const Config& cfg) {
 // advanced.hdr_calibration: off | peak | sdr | probe (anything else reads as off). advanced.hdr_probe = on (the HDR probe row, 2026-12-02)
 // is the probe whatever hdr_calibration says.
 int calibrationModeOf(const Config& cfg) {
-    if (cfg.getBool("advanced.hdr_probe", false)) return 3;
+    if (cfg.getBool("visual.hdr_probe", false)) return 3;
     const std::string v = cfg.getString("advanced.hdr_calibration", "off");
     if (_stricmp(v.c_str(), "peak") == 0) return 1;
     if (_stricmp(v.c_str(), "sdr") == 0) return 2;
@@ -901,7 +901,7 @@ void noteCalibration() {
         "macOS's SDR white), the right half HDR, each labelled",
         "probe: a box at the centre of the screen, marked at its corners and shown with the menu closed too, read every second and "
         "logged (hdr probe:) as the light in it, in HDR as shown and in SDR"};
-    Log::get().note("hdr: calibration patterns %s (advanced.hdr_calibration, or advanced.hdr_probe for the probe; drawn after the output transform, right of the F8 card, "
+    Log::get().note("hdr: calibration patterns %s (advanced.hdr_calibration, or visual.hdr_probe for the probe; drawn after the output transform, right of the F8 card, "
                     "at absolute brightness whatever the whites and the peak say)", kWhat[g.calibMode]);
 }
 
@@ -1108,7 +1108,7 @@ void hdrOutputSdrProbe(IDXGISwapChain* swapChain, ID3D11DeviceContext* context) 
         const bool on = calibrationModeOf(cfg) == 3;
         if (on != s.on) {
             s.on = on;
-            Log::get().note("hdr probe: %s with HDR output off (advanced.hdr_probe, or hdr_calibration = probe)%s", on ? "on" : "off",
+            Log::get().note("hdr probe: %s with HDR output off (visual.hdr_probe, or hdr_calibration = probe)%s", on ? "on" : "off",
                             on ? ": the centre box of the game's SDR picture, logged every second" : "");
             if (!on) releaseSdrProbe();
         }
@@ -1330,12 +1330,12 @@ void refreshSettings(ID3D11DeviceContext* context) {
     if (gen == g.cfgGeneration) return;
     g.cfgGeneration = gen;
     {
-        const bool want = cfg.getBool("advanced.hdr_scene_log", false);
+        const bool want = cfg.getBool("debug.hdr_scene_log", false);
         if (want != g.scene.on) {
             g.scene.on = want && ensureSceneLight();
             g.scene.logMs = GetTickCount64();
             uploadNits(context);
-            Log::get().note("hdr scene light: %s (advanced.hdr_scene_log)%s", g.scene.on ? "measured" : "not measured",
+            Log::get().note("hdr scene light: %s (debug.hdr_scene_log)%s", g.scene.on ? "measured" : "not measured",
                             g.scene.on ? ": the tone pass notes its brightest light and how much of the picture is above 10 to 3000 x mid grey, "
                                          "logged every 30 s (hdr scene light 30s:)" : "");
         }
@@ -1351,8 +1351,8 @@ void refreshSettings(ID3D11DeviceContext* context) {
     const bool autoMap = mapNitsAuto(cfg);
     const bool uiFollows = uiWhiteFollowsScene(cfg);
     const bool autoUi = false;   // the UI follows scene white instead (uiFollows)
-    const float scene = autoScene ? 0.0f : cfg.getFloat("advanced.hdr_scene_nits", 0.0f);
-    const float mapScene = autoMap ? 0.0f : cfg.getFloat("advanced.hdr_map_nits", 0.0f);
+    const float scene = autoScene ? 0.0f : cfg.getFloat("visual.hdr_scene_nits", 0.0f);
+    const float mapScene = autoMap ? 0.0f : cfg.getFloat("visual.hdr_map_nits", 0.0f);
     const float ui = uiFollows ? 0.0f : cfg.getFloat("advanced.hdr_ui_nits", 0.0f);
     const float peak = configuredPeakNits(cfg);
     const float mapPeak = configuredMapPeakNits(cfg);
@@ -1921,7 +1921,7 @@ void prepareDomain(IDXGISwapChain* swapChain) {
         if (!buildTransformShaders(false)) {
             g.shadersFailed = true;
             Log::get().note("hdr: the linear output transform would not build either; "
-                            "fix.hdr stands down");
+                            "visual.hdr stands down");
             return;
         }
         buildEncodeCompute(false, g.backWidth, g.backHeight);
@@ -2074,7 +2074,7 @@ bool encodeByDraw(ID3D11DeviceContext* context) {
 
 void hdrOutputStartup() {
     const Config& cfg = Config::get();
-    const std::string mode = cfg.getString("fix.hdr", "off");
+    const std::string mode = cfg.getString("visual.hdr", "off");
     g.on = _stricmp(mode.c_str(), "on") == 0 || _stricmp(mode.c_str(), "1") == 0;
     const std::string encode = cfg.getString("advanced.hdr_encode", "pq");
     const bool linear = _stricmp(encode.c_str(), "linear") == 0;
@@ -2083,8 +2083,8 @@ void hdrOutputStartup() {
     g.autoMap = mapNitsAuto(cfg);
     g.uiFollowsScene = uiWhiteFollowsScene(cfg);
     g.autoUi = false;
-    g.cfgScene = g.autoScene ? 0.0f : cfg.getFloat("advanced.hdr_scene_nits", 0.0f);
-    g.cfgMap = g.autoMap ? 0.0f : cfg.getFloat("advanced.hdr_map_nits", 0.0f);
+    g.cfgScene = g.autoScene ? 0.0f : cfg.getFloat("visual.hdr_scene_nits", 0.0f);
+    g.cfgMap = g.autoMap ? 0.0f : cfg.getFloat("visual.hdr_map_nits", 0.0f);
     g.cfgUi = g.uiFollowsScene ? 0.0f : cfg.getFloat("advanced.hdr_ui_nits", 0.0f);
     g.cfgPeak = configuredPeakNits(cfg);
     g.autoPeak = g.cfgPeak <= 0.0f;
@@ -2157,7 +2157,7 @@ void hdrOutputStartup() {
         Log::get().note("hdr: advanced.hdr_highlights \"%s\" is not a value this reads; using "
                         "hue (hue, channel)", highlights.c_str());
     if (g.on && g.srgbDecode && _stricmp(gamma.c_str(), "srgb") != 0)
-        Log::get().note("hdr: advanced.hdr_gamma \"%s\" is not a value this reads; using srgb "
+        Log::get().note("hdr: visual.hdr_gamma \"%s\" is not a value this reads; using srgb "
                         "(srgb, 2.2)", gamma.c_str());
     if (!g.on) {
         if (_stricmp(mode.c_str(), "off") != 0)
@@ -2327,7 +2327,7 @@ void hdrOutputAttach(ID3D11Device* device) {
     // leaves nothing behind. The display is the one the game shows on (displayPeakNits, 2026-12-02); a window moved to another
     // display later is said at the first Present (hdrOutputBeforePresent).
     if (haveColorSpace && colorSpace != DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020) {
-        Log::get().note("hdr: the display (output %u) does not report HDR (colour space %u, not PQ BT.2020; peak %.0f nits): fix.hdr "
+        Log::get().note("hdr: the display (output %u) does not report HDR (colour space %u, not PQ BT.2020; peak %.0f nits): visual.hdr "
                         "stands down for this session and the game runs as it ships. Under DXMT this means macOS gives the screen no "
                         "EDR headroom (an SDR display); on Windows, that Windows HDR is off.",
                         outputIndex, unsigned(colorSpace), displayPeak);
@@ -2336,7 +2336,7 @@ void hdrOutputAttach(ID3D11Device* device) {
         return;
     }
     if (!haveColorSpace)
-        Log::get().note("hdr: the display's colour space could not be read (no IDXGIOutput6 on output 0); fix.hdr carries on without "
+        Log::get().note("hdr: the display's colour space could not be read (no IDXGIOutput6 on output 0); visual.hdr carries on without "
                         "the HDR check");
     else
         Log::get().note("hdr: the display (output %u) reports HDR (PQ BT.2020)", outputIndex);
@@ -2422,7 +2422,7 @@ void hdrOutputAttach(ID3D11Device* device) {
                     "highlights rolled off %s; the game's display grading %s",
                     g.nits.scene, g.cfgScene > 0.0f ? "" : " (default)", g.nits.ui,
                     g.cfgUi > 0.0f ? "" : " (default)", g.nits.peak,
-                    g.cfgPeak > 0.0f ? "advanced.hdr_peak_nits"
+                    g.cfgPeak > 0.0f ? "visual.hdr_peak_nits"
                     : g.nits.peakFromDisplay ? "from the display"
                                              : "fallback, the display gave no usable value",
                     displayPeak, outputIndex,
@@ -2520,7 +2520,7 @@ void hdrOutputAttach(ID3D11Device* device) {
     }
     if (!ok) {
         g.shadersFailed = true;
-        Log::get().note("hdr: the HDR shaders would not build; fix.hdr stands down and the "
+        Log::get().note("hdr: the HDR shaders would not build; visual.hdr stands down and the "
                         "frame is left exactly as the game drew it");
         hdrOutputShutdown();
         g.on = false;
