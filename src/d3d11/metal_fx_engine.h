@@ -181,15 +181,25 @@ struct ContextExt1 : public ContextExt {
                                                           UINT featureSupportDataSize) = 0;
 };
 
-// The fork's metalfx4 branch (local only, d3d11_interfaces.hpp IMTLD3D11ContextExt3): the same descriptor with the scaler's
+// The fork's metalfx4 branch (d3d11_interfaces.hpp IMTLD3D11ContextExt3): the same descriptor with the scaler's
 // generation named (0 MetalFX 3, 1 MetalFX 4). It answers whether DXMT accepted the request: S_OK accepted (not "ran"),
 // DXGI_ERROR_UNSUPPORTED the generation is unavailable, E_INVALIDARG a bad request, E_OUTOFMEMORY / E_FAIL MetalFX 4's own
 // objects could not be made. A refused request leaves the output untouched: DXMT never substitutes MetalFX 3 for 4.
 constexpr GUID kIidContextExt3 = {0xe6fc275cu, 0x395cu, 0x4134u,
                                   {0xaf, 0xaf, 0x58, 0x26, 0xdd, 0xc0, 0x7e, 0x4e}};
+constexpr UINT kFxGenerationMetal3 = 0;
 constexpr UINT kFxGenerationMetal4 = 1;
 struct ContextExt3 : public ContextExt1 {
     virtual HRESULT STDMETHODCALLTYPE TemporalUpscaleEx(const TemporalUpscaleDesc *pDesc, UINT fxGeneration) = 0;
+};
+
+// Adds an optional reactive mask texture (same dimensions as Color, R8_UNORM) for both MetalFX 3 and MetalFX 4 without
+// growing TemporalUpscaleDesc. Older DXMT builds decline QueryInterface and fall back to Ext3 / Ext1 without a mask.
+constexpr GUID kIidContextExt4 = {0xc8b5e2a1u, 0x7f44u, 0x4d91u,
+                                  {0x9b, 0x3e, 0x6a, 0x2c, 0x1f, 0x8e, 0x5d, 0x04}};
+struct ContextExt4 : public ContextExt3 {
+    virtual HRESULT STDMETHODCALLTYPE TemporalUpscaleEx2(const TemporalUpscaleDesc *pDesc, UINT fxGeneration,
+                                                         ID3D11Resource *reactiveMask) = 0;
 };
 
 } // namespace mfx
@@ -254,7 +264,8 @@ inline float mfxJitterOffsetY(float jy) { return kJitterSign * jy; }
 // interface: one descriptor in, no generation select, no fallback.
 bool mfxEvaluate(ID3D11DeviceContext* ctx, ID3D11Texture2D* colour, ID3D11Texture2D* depth,
                  ID3D11Texture2D* mv, ID3D11Texture2D* out, uint32_t w, uint32_t h, uint32_t outW,
-                 uint32_t outH, float jx, float jy, bool reset, const char** why, bool hdr);
+                 uint32_t outH, float jx, float jy, bool reset, const char** why, bool hdr,
+                 ID3D11Texture2D* reactive = nullptr);
 
 // Whether the D3D11 under the game is a DXMT that says it has fixed the Apple fault with a pixel shader that discards and a
 // partial colour write mask (Feature::PrivatePartialWriteMaskDiscardFixed). False for stock DXMT (an unknown feature), for any
