@@ -408,6 +408,40 @@ int main() {
               temporalXessJitterPhases(17, 960, 540, 0, 1080) == 17,
               "XeSS jitter: invalid dimensions retain the configured count");
     }
+    {
+        using edvr::temporalAutoJitterPhases;
+        using edvr::temporalParseJitterPhases;
+        check(temporalAutoJitterPhases(3024, 1964, 3024, 1964) == 8 &&
+              temporalAutoJitterPhases(3840, 2160, 1920, 1080) == 8 &&
+              temporalAutoJitterPhases(0, 1080, 1920, 1080) == 8,
+              "auto jitter: native, supersampled and zero dimensions return 8");
+        check(temporalAutoJitterPhases(2026, 1316, 3024, 1964) == 18 &&
+              temporalAutoJitterPhases(1512, 982, 3024, 1964) == 32 &&
+              temporalAutoJitterPhases(1028, 667, 3024, 1964) == 70 &&
+              temporalAutoJitterPhases(1008, 655, 3024, 1964) == 72,
+              "auto jitter: scales as ceil(8 * scale^2) across 0.67x, 0.5x, 0.34x and 1/3x");
+        const auto a1 = temporalParseJitterPhases("auto");
+        const auto a2 = temporalParseJitterPhases("  AUTO \t");
+        const auto a3 = temporalParseJitterPhases("");
+        const auto a4 = temporalParseJitterPhases(nullptr);
+        check(a1.automatic && a1.usable && a2.automatic && a2.usable &&
+              a3.automatic && a3.usable && a4.automatic && a4.usable,
+              "parse jitter phases: auto, empty and null select automatic mode");
+        const auto f1 = temporalParseJitterPhases("8");
+        const auto f2 = temporalParseJitterPhases(" 32 ");
+        const auto f3 = temporalParseJitterPhases("64");
+        check(!f1.automatic && f1.fixed == 8 && f1.usable &&
+              !f2.automatic && f2.fixed == 32 && f2.usable &&
+              !f3.automatic && f3.fixed == 64 && f3.usable,
+              "parse jitter phases: explicit 8..64 select fixed cycle");
+        const auto b1 = temporalParseJitterPhases("7");
+        const auto b2 = temporalParseJitterPhases("65");
+        const auto b3 = temporalParseJitterPhases("bogus");
+        const auto b4 = temporalParseJitterPhases("32px");
+        check(b1.automatic && !b1.usable && b2.automatic && !b2.usable &&
+              b3.automatic && !b3.usable && b4.automatic && !b4.usable,
+              "parse jitter phases: out-of-range or non-numeric values fall back to auto with usable=false");
+    }
 
     // ---- The jitter as a tangent shift: the sign, pinned. -----------------
     {

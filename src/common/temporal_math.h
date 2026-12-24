@@ -97,6 +97,77 @@ inline uint32_t temporalJitterPhases(long configured, bool* usable = nullptr) {
     return ok ? static_cast<uint32_t>(configured) : kTemporalJitterCount;
 }
 
+// Automatic jitter cycle length for upscaling: ceil(8 * scale^2), using the
+// larger axis for an anisotropic input so neither axis gets fewer samples than
+// its upscale factor requires. Returns kTemporalJitterCount (8) at native/SS
+// or before valid dimensions are known.
+inline uint32_t temporalAutoJitterPhases(uint32_t renderW, uint32_t renderH,
+                                         uint32_t evalW, uint32_t evalH) {
+    if (!renderW || !renderH || !evalW || !evalH) return kTemporalJitterCount;
+    const double x = static_cast<double>(evalW) / renderW;
+    const double y = static_cast<double>(evalH) / renderH;
+    const double scale = x > y ? x : y;
+    if (scale <= 1.0) return kTemporalJitterCount;
+    const double required = std::ceil(8.0 * scale * scale);
+    const uint32_t count = required >= static_cast<double>((std::numeric_limits<uint32_t>::max)())
+        ? (std::numeric_limits<uint32_t>::max)() : static_cast<uint32_t>(required);
+    return count > kTemporalJitterCount ? count : kTemporalJitterCount;
+}
+
+// Parsed value of advanced.temporal_aa_jitter_phases: "auto" (or empty) picks
+// ceil(8 * scale^2) dynamically from the active render and evaluation sizes;
+// an integer in 8..64 fixes the cycle length. Any other value falls back to
+// auto with usable = false so the caller can log it once.
+struct TemporalJitterPhasesSetting {
+    bool automatic = true;
+    uint32_t fixed = kTemporalJitterCount;
+    bool usable = true;
+};
+
+inline TemporalJitterPhasesSetting temporalParseJitterPhases(const char* raw) {
+    TemporalJitterPhasesSetting out{};
+    if (!raw) return out;
+    const char* p = raw;
+    while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n') ++p;
+    const char* end = p + std::strlen(p);
+    while (end > p && (end[-1] == ' ' || end[-1] == '\t' || end[-1] == '\r' || end[-1] == '\n')) --end;
+    const size_t len = static_cast<size_t>(end - p);
+    if (len == 0) return out;
+    if (len == 4 &&
+        (p[0] == 'a' || p[0] == 'A') && (p[1] == 'u' || p[1] == 'U') &&
+        (p[2] == 't' || p[2] == 'T') && (p[3] == 'o' || p[3] == 'O')) {
+        return out;
+    }
+    bool neg = false;
+    if (*p == '-' || *p == '+') {
+        neg = (*p == '-');
+        ++p;
+    }
+    if (p == end) {
+        out.usable = false;
+        return out;
+    }
+    long long acc = 0;
+    for (; p < end; ++p) {
+        if (*p < '0' || *p > '9') {
+            out.usable = false;
+            return out;
+        }
+        if (acc <= 1000000LL) acc = acc * 10 + (*p - '0');
+    }
+    const long val = neg ? static_cast<long>(-acc) : static_cast<long>(acc);
+    bool ok = false;
+    const uint32_t parsed = temporalJitterPhases(val, &ok);
+    if (!ok) {
+        out.usable = false;
+        return out;
+    }
+    out.automatic = false;
+    out.fixed = parsed;
+    out.usable = true;
+    return out;
+}
+
 // Intel XeSS-SR's minimum jitter sequence is ceil(8 * scale^2). Use the
 // larger axis for an anisotropic input, so neither axis gets fewer samples
 // than its own upscale factor requires. The UI key keeps its existing 8..64
@@ -105,13 +176,7 @@ inline uint32_t temporalJitterPhases(long configured, bool* usable = nullptr) {
 inline uint32_t temporalXessJitterPhases(uint32_t configured, uint32_t renderW,
                                          uint32_t renderH, uint32_t evalW, uint32_t evalH) {
     if (!renderW || !renderH || !evalW || !evalH) return configured;
-    const double x = static_cast<double>(evalW) / renderW;
-    const double y = static_cast<double>(evalH) / renderH;
-    const double scale = x > y ? x : y;
-    if (scale <= 1.0) return configured;
-    const double required = std::ceil(8.0 * scale * scale);
-    const uint32_t minimum = required >= static_cast<double>((std::numeric_limits<uint32_t>::max)())
-        ? (std::numeric_limits<uint32_t>::max)() : static_cast<uint32_t>(required);
+    const uint32_t minimum = temporalAutoJitterPhases(renderW, renderH, evalW, evalH);
     return configured > minimum ? configured : minimum;
 }
 
