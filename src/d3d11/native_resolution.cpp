@@ -131,6 +131,9 @@ std::string earlyFlatIniString(const std::wstring& dir, const wchar_t* section, 
 }
 
 bool earlySettingOn(const std::wstring& dir) {
+    // Check performance.native_resolution first, falling back to legacy advanced.native_resolution.
+    const std::string perfVal = earlyFlatIniString(dir, L"performance", L"native_resolution", L"");
+    if (!perfVal.empty()) return nativeres::settingOn(perfVal.c_str());
     return nativeres::settingOn(earlyFlatIniString(dir, L"advanced", L"native_resolution", L"on").c_str());
 }
 
@@ -171,10 +174,8 @@ float renderScaleValueOf(const std::string& mode) {
 
 struct EarlyDpiResult {
     const char* firstQuery = nullptr;   // null: nativeResolutionStartup ran before any hooked screen query
-    bool settingOn = false;             // effective native_resolution awareness choice
-    std::string targetResMode;          // performance.target_resolution as read early
+    bool settingOn = false;             // performance.native_resolution as read early
     std::string renderScaleMode;        // performance.render_scale as read early
-    char targetResNote[192] = {};
     char renderScaleNote[192] = {};
     RuntimeProfile profile = RuntimeProfile::Passthrough;
     nativeres::Awareness before = nativeres::Awareness::Unknown;
@@ -189,63 +190,6 @@ struct EarlyDpiResult {
 INIT_ONCE g_dpiOnce = INIT_ONCE_STATIC_INIT;
 std::atomic<bool> g_dpiDone{false};
 EarlyDpiResult g_dpiResult{};
-
-void applyEarlyTargetResolution(EarlyDpiResult* r) {
-    if (!r || _stricmp(r->targetResMode.c_str(), "game") == 0 || r->targetResMode.empty()) return;
-    int targetW = 0, targetH = 0;
-    if (_stricmp(r->targetResMode.c_str(), "native") == 0 || _stricmp(r->targetResMode.c_str(), "logical") == 0) {
-        auto origMetrics = g_patchMetrics.original
-            ? reinterpret_cast<int(WINAPI*)(int)>(g_patchMetrics.original)
-            : &GetSystemMetrics;
-        targetW = origMetrics(SM_CXSCREEN);
-        targetH = origMetrics(SM_CYSCREEN);
-    } else if (_stricmp(r->targetResMode.c_str(), "1440p") == 0) {
-        targetW = 2560; targetH = 1440;
-    } else if (_stricmp(r->targetResMode.c_str(), "1080p") == 0) {
-        targetW = 1920; targetH = 1080;
-    } else {
-        std::snprintf(r->targetResNote, sizeof(r->targetResNote),
-                      "target_resolution='%s' unknown; left DisplaySettings.xml untouched", r->targetResMode.c_str());
-        return;
-    }
-    if (targetW <= 0 || targetH <= 0) {
-        std::snprintf(r->targetResNote, sizeof(r->targetResNote),
-                      "target_resolution=%s: display size query returned %dx%d", r->targetResMode.c_str(), targetW, targetH);
-        return;
-    }
-    const std::wstring folder = eliteGraphicsFolderEarly();
-    if (folder.empty()) return;
-    const std::wstring xmlPath = folder + L"\\DisplaySettings.xml";
-    std::string xml;
-    if (!readFileBytes(xmlPath, &xml) || xml.empty()) {
-        std::snprintf(r->targetResNote, sizeof(r->targetResNote),
-                      "target_resolution=%s (%dx%d): DisplaySettings.xml not found", r->targetResMode.c_str(), targetW, targetH);
-        return;
-    }
-    bool changed = false;
-    std::string oldW, oldH;
-    const bool okW = replaceXmlTagValue(&xml, "ScreenWidth", std::to_string(targetW), &changed, &oldW);
-    const bool okH = replaceXmlTagValue(&xml, "ScreenHeight", std::to_string(targetH), &changed, &oldH);
-    if (!okW || !okH) {
-        std::snprintf(r->targetResNote, sizeof(r->targetResNote),
-                      "target_resolution=%s: DisplaySettings.xml missing ScreenWidth/ScreenHeight tags", r->targetResMode.c_str());
-        return;
-    }
-    if (!changed) {
-        std::snprintf(r->targetResNote, sizeof(r->targetResNote),
-                      "target_resolution=%s: DisplaySettings.xml already %dx%d", r->targetResMode.c_str(), targetW, targetH);
-        return;
-    }
-    std::wstring err;
-    if (writeFileAtomic(xmlPath, xml, &err)) {
-        std::snprintf(r->targetResNote, sizeof(r->targetResNote),
-                      "target_resolution=%s: updated DisplaySettings.xml %sx%s -> %dx%d",
-                      r->targetResMode.c_str(), oldW.c_str(), oldH.c_str(), targetW, targetH);
-    } else {
-        std::snprintf(r->targetResNote, sizeof(r->targetResNote),
-                      "target_resolution=%s: failed to write DisplaySettings.xml", r->targetResMode.c_str());
-    }
-}
 
 void applyEarlyRenderScale(EarlyDpiResult* r) {
     if (!r || _stricmp(r->renderScaleMode.c_str(), "game") == 0 || r->renderScaleMode.empty()) return;
@@ -340,17 +284,8 @@ BOOL CALLBACK dpiOnceCallback(PINIT_ONCE, PVOID param, PVOID*) {
     } else {
         r.profile = runtimeProfileValue();
     }
-    r.targetResMode = earlyFlatIniString(modDir, L"performance", L"target_resolution", L"game");
+    r.settingOn = earlySettingOn(modDir);
     r.renderScaleMode = earlyFlatIniString(modDir, L"performance", L"render_scale", L"game");
-    if (_stricmp(r.targetResMode.c_str(), "logical") == 0) {
-        r.settingOn = false;
-    } else if (_stricmp(r.targetResMode.c_str(), "native") == 0 ||
-               _stricmp(r.targetResMode.c_str(), "1440p") == 0 ||
-               _stricmp(r.targetResMode.c_str(), "1080p") == 0) {
-        r.settingOn = true;
-    } else {
-        r.settingOn = earlySettingOn(modDir);
-    }
     const User32Dpi u = resolveUser32();
     r.before = processAwareness(u);
     r.action = nativeres::decide(r.profile == RuntimeProfile::Flat, r.settingOn, r.before);
@@ -364,7 +299,6 @@ BOOL CALLBACK dpiOnceCallback(PINIT_ONCE, PVOID param, PVOID*) {
         }
     }
     if (r.profile == RuntimeProfile::Flat) {
-        applyEarlyTargetResolution(&r);
         applyEarlyRenderScale(&r);
     }
     g_dpiResult = r;
@@ -459,24 +393,19 @@ void nativeResolutionStartup() {
                         g_patchesApplied);
     }
     // The same keys through Config, now that it is open: a change after the early read applies at the next start.
-    const std::string cfgTargetRes = Config::get().getString("performance.target_resolution", "game");
     const std::string cfgRenderScale = Config::get().getString("performance.render_scale", "game");
-    if (r.targetResNote[0]) Log::get().note("native resolution: %s", r.targetResNote);
     if (r.renderScaleNote[0]) Log::get().note("native resolution: %s", r.renderScaleNote);
-    if (_stricmp(cfgTargetRes.c_str(), r.targetResMode.c_str()) != 0)
-        Log::get().note("native resolution: performance.target_resolution now reads %s (was %s at early check); applies at next start.",
-                        cfgTargetRes.c_str(), r.targetResMode.c_str());
     if (_stricmp(cfgRenderScale.c_str(), r.renderScaleMode.c_str()) != 0)
         Log::get().note("native resolution: performance.render_scale now reads %s (was %s at early check); applies at next start.",
                         cfgRenderScale.c_str(), r.renderScaleMode.c_str());
-    const bool configOn = nativeres::settingOn(Config::get().getString("advanced.native_resolution", "on").c_str());
-    if (_stricmp(cfgTargetRes.c_str(), "game") == 0 && configOn != r.settingOn)
-        Log::get().note("native resolution: advanced.native_resolution now reads %s, but it was %s when the game first "
+    const bool configOn = nativeres::settingOn(Config::get().getString("performance.native_resolution", "on").c_str());
+    if (configOn != r.settingOn)
+        Log::get().note("native resolution: performance.native_resolution now reads %s, but it was %s when the game first "
                         "measured the display; the change applies at the next start.", configOn ? "on" : "off",
                         r.settingOn ? "on" : "off");
     switch (r.action) {
     case nativeres::Action::Off:
-        Log::get().note("native resolution: off (advanced.native_resolution = off); the game stays %s, as Wine starts it.",
+        Log::get().note("native resolution: off (performance.native_resolution = off); the game stays %s, as Wine starts it.",
                         nativeres::awarenessName(r.before));
         return;
     case nativeres::Action::NotFlat:

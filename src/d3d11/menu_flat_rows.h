@@ -38,8 +38,8 @@ inline constexpr FlatPageRow kFlatPageRows[] = {
     {"performance", "render_sharpness",  FlatRowRead::Allowlist},
     // MetalFX Frame Interpolation (macOS 26+, Apple Silicon M1+): off | auto | on. Live, dimmed when AA is off.
     {"performance", "frame_interpolation", FlatRowRead::Allowlist},
-    // Target display resolution and render scale (re-applied on startup before Elite reads its graphics config). Restart-required.
-    {"performance", "target_resolution", FlatRowRead::Allowlist},
+    // Native resolution (DPI awareness) and render scale (re-applied on startup before Elite reads its graphics config). Restart-required.
+    {"performance", "native_resolution", FlatRowRead::Allowlist},
     {"performance", "render_scale",      FlatRowRead::Allowlist},
     {"performance", "ui_quality",        FlatRowRead::Allowlist},
     // HUD Anti-Aliasing (2026-10-24), directly under UI quality: flat only. Its `menu flat_performance` token (tools\gen_settings_schema.py) is a page VR's

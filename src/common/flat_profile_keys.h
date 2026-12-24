@@ -125,8 +125,8 @@ inline bool flatProfileReadsKey(const char* key) {
         // MetalFX Frame Interpolation (metal_fx_engine.cpp): off | auto | on, live, Performance tab row, plus its auto-mode fps floor.
         std::strcmp(key, "performance.frame_interpolation") == 0 ||
         std::strcmp(key, "advanced.frame_interpolation_min_fps") == 0 ||
-        // Target display resolution and render scale (native_resolution.cpp): applied on startup before Elite reads DisplaySettings.xml / Custom.*.fxcfg.
-        std::strcmp(key, "performance.target_resolution") == 0 ||
+        // Native resolution (DPI awareness) and render scale (native_resolution.cpp): applied on startup.
+        std::strcmp(key, "performance.native_resolution") == 0 ||
         std::strcmp(key, "performance.render_scale") == 0 ||
         // Texture mip bias (device_hook.cpp): "auto" derives log2(SSAAMultiplier) in flat when temporal AA/upscaling is active,
         // or a numeric bias override. Unlisted, getString answered "off" here and flat upscaling always got 0 mip bias (#253).
@@ -184,9 +184,6 @@ inline bool flatProfileReadsKey(const char* key) {
         std::strcmp(key, "advanced.hdr_release") == 0 ||
         // The cockpit HUD's own HDR cap (hdr_output.cpp hudPeakOf, 2026-12-02): off | a multiple of scene white, 1 by default; no F8 row since 2026-12-04 (an ini override).
         std::strcmp(key, "advanced.hdr_hud_peak") == 0 ||
-        // The flat game's DPI awareness before it measures the display (native_resolution.cpp, 2026-12-10): on | off, on by default.
-        // Read early from the ini itself; this read is the start-up log's check that it still agrees.
-        std::strcmp(key, "advanced.native_resolution") == 0 ||
         // fix.hdr's calibration patterns (hdr_output.cpp, 2026-11-29): off | peak | white | black, off by default.
         std::strcmp(key, "advanced.hdr_calibration") == 0 ||
         // The centre probe as its own switch (hdr_output.cpp calibrationModeOf) and whether its F8 row is shown (menu.cpp addFlatVisualRows), 2026-12-02.
