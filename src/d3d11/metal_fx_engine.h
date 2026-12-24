@@ -56,6 +56,7 @@
 #include <unknwn.h>
 #include <windef.h>
 
+struct ID3D11Device;
 struct ID3D11DeviceContext;
 struct ID3D11Resource;
 struct ID3D11Texture2D;
@@ -157,6 +158,8 @@ enum class Feature : int {
     // The fork: emulated stream output of an indexed draw writes one entry per index, in order (stock DXMT writes each vertex at
     // its index value, so the SDK foreground map's captured positions are in vertex order and mostly zero; held weapons get no motion).
     PrivateIndexedStreamOutputFixed = 0x45440003,
+    // The fork: MetalFX Frame Interpolation (Metal 3, macOS 26+, Apple Silicon M1+).
+    MetalFxFrameInterpolator = 0x45440004,
 };
 
 // dxmt/src/d3d11/d3d11_interfaces.hpp:24. The base is IUnknown with DXMT's
@@ -200,6 +203,32 @@ constexpr GUID kIidContextExt4 = {0xc8b5e2a1u, 0x7f44u, 0x4d91u,
 struct ContextExt4 : public ContextExt3 {
     virtual HRESULT STDMETHODCALLTYPE TemporalUpscaleEx2(const TemporalUpscaleDesc *pDesc, UINT fxGeneration,
                                                          ID3D11Resource *reactiveMask) = 0;
+};
+
+struct FrameInterpDesc {
+    UINT InputContentWidth;
+    UINT InputContentHeight;
+    BOOL Reset;
+    BOOL DepthReversed;
+    ID3D11Resource *Depth;
+    ID3D11Resource *MotionVector;
+    ID3D11Resource *UITexture;
+    BOOL UITextureComposited;
+    FLOAT MotionVectorScaleX;
+    FLOAT MotionVectorScaleY;
+    FLOAT JitterOffsetX;
+    FLOAT JitterOffsetY;
+    FLOAT DeltaTime;
+    FLOAT NearPlane;
+    FLOAT FarPlane;
+    FLOAT FieldOfView;
+    FLOAT AspectRatio;
+};
+
+constexpr GUID kIidContextExt5 = {0x7d4a91f3u, 0x2b6cu, 0x4e85u,
+                                  {0xa1, 0xd0, 0x9c, 0x3f, 0x8e, 0x2b, 0x6a, 0x05}};
+struct ContextExt5 : public ContextExt4 {
+    virtual HRESULT STDMETHODCALLTYPE QueueFrameInterpolation(const FrameInterpDesc *pDesc) = 0;
 };
 
 } // namespace mfx
@@ -272,6 +301,14 @@ bool mfxEvaluate(ID3D11DeviceContext* ctx, ID3D11Texture2D* colour, ID3D11Textur
 // D3D11 without DXMT's interface, and for a failed query: the caller then keeps its own workaround. Asks DXMT once per
 // context; logs nothing (the caller says what it decided).
 bool dxmtFixesPartialWriteMaskDiscard(ID3D11DeviceContext* ctx);
+
+// Dynamic MetalFX Frame Interpolation (Metal 3, macOS 26+, M1+): called from
+// hookedPresent right before realPresent. Reads fix.frame_interpolation
+// (off / auto / on) and advanced.frame_interpolation_min_fps (default 35),
+// applies EMA + hysteresis gating in auto mode, and queues or clears DXMT's
+// pending frame-interpolation state on the immediate context.
+void mfxFrameInterpTick(ID3D11Device* dev, uint64_t frame, float realFrameMs);
+void mfxFrameInterpReset();
 
 // Whether this DXMT maps HDR10 content to the display itself with a client's reference white (Feature::PrivateHdrReferenceWhite).
 // False for stock DXMT, which drops the metadata, and for any other D3D11.

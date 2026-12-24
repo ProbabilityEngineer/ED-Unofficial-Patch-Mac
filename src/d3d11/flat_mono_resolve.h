@@ -442,4 +442,24 @@ void flatMonoResolveArmPixels(uint64_t frame);
 void flatMonoResolvePollPixels(ID3D11DeviceContext*,uint64_t frame);
 // Owner thread: a refused/missing frame breaks only history, preserving resources.
 void flatMonoResolveInvalidateHistory();
+
+// Depth, motion, and camera parameters captured by the most recent successful
+// flatMonoResolve call, for MetalFX Frame Interpolation at Present time.
+struct FlatFrameInterpInputs {
+    ID3D11Texture2D* depth = nullptr;
+    ID3D11Texture2D* motion = nullptr;
+    uint32_t renderWidth = 0;
+    uint32_t renderHeight = 0;
+    uint32_t outputWidth = 0;
+    uint32_t outputHeight = 0;
+    float jitterX = 0.0f;
+    float jitterY = 0.0f;
+    float deltaMs = 0.0f;
+    float nearPlane = 0.1f;
+    float fovYDeg = 60.0f;
+    bool reset = false;
+};
+// Returns true iff flatMonoResolve succeeded on `frame` and populated *out
+// (borrowed pointers, valid until the next flatMonoResolve or reset).
+bool flatMonoResolveFrameInterpInputs(uint64_t frame, FlatFrameInterpInputs* out);
 } // namespace edvr

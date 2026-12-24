@@ -47,6 +47,7 @@ extern "C" IMAGE_DOS_HEADER __ImageBase;
 #include "ui_sizing_math.h" // uiDisplaySizeFromXml: DisplaySettings.xml, for the panel budget
 #include "hdr_fullscreen_mode.h"  // fix.hdr: the display-mode retry an FP16 chain needs
 #include "hdr_output.h"   // fix.hdr: the swapchain's format, the widened post-tone targets, the two substituted shaders and the output transform
+#include "metal_fx_engine.h" // mfxFrameInterpTick: dynamic MetalFX Frame Interpolation before Present
 #include "mode_watch.h"     // modeWatchFrameBoundary: the 3D mode watch's commit, at the frame boundary
 
 #include <intrin.h>         // _ReturnAddress: the caller of each observed call
@@ -1835,6 +1836,18 @@ HRESULT STDMETHODCALLTYPE hookedPresent(IDXGISwapChain* self, UINT syncInterval,
         Log::get().note("%s", line);
     }
     if (!(flags & DXGI_PRESENT_TEST)) concoursePaneBakePresent(self);   // TEMPORARY (the concourse bake): keeps the back buffer, or puts the kept image back. One load otherwise
+    if (dev && !(flags & DXGI_PRESENT_TEST)) {
+        static int64_t s_lastFiPresentTick = 0;
+        const int64_t fiNow = qpcNow();
+        const int64_t freq = qpcFrequency();
+        const float realFrameMs =
+            (s_lastFiPresentTick > 0 && freq > 0)
+                ? static_cast<float>(static_cast<double>(fiNow - s_lastFiPresentTick) * 1000.0 /
+                                     static_cast<double>(freq))
+                : 16.67f;
+        s_lastFiPresentTick = fiNow;
+        mfxFrameInterpTick(dev, g_state->frameCounter, realFrameMs);
+    }
     const int64_t presentT0 = qpcNow();
     const HRESULT hr = g_state->realPresent(self, presentSync, flags);
     const int64_t presentT1 = qpcNow();
