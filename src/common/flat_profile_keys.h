@@ -122,6 +122,9 @@ inline bool flatProfileReadsKey(const char* key) {
         // MetalFX generation override (metal_fx_engine.cpp): auto | 3 | 4 (default auto: MetalFX 4 on Apple M5+ with supporting DXMT,
         // MetalFX 3 otherwise). Developer tier, no F8 row.
         std::strcmp(key, "advanced.metalfx_version") == 0 ||
+        // MetalFX Frame Interpolation (metal_fx_engine.cpp): off | auto | on, live, Performance tab row, plus its auto-mode fps floor.
+        std::strcmp(key, "fix.frame_interpolation") == 0 ||
+        std::strcmp(key, "advanced.frame_interpolation_min_fps") == 0 ||
         // Texture mip bias (device_hook.cpp): "auto" derives log2(SSAAMultiplier) in flat when temporal AA/upscaling is active,
         // or a numeric bias override. Unlisted, getString answered "off" here and flat upscaling always got 0 mip bias (#253).
         std::strcmp(key, "advanced.texture_lod_bias") == 0 ||
