@@ -603,7 +603,7 @@ void mapText(const GridStats& g, char* out, size_t n) {
 
 
 void depthProbeConfigure(Config& cfg) {
-    const std::string mode = cfg.getString("fix.temporal_aa", "off");
+    const std::string mode = cfg.getString("performance.temporal_aa", "off");
     // advanced.eye_depth_capture needs the scene pair too, and the flight
     // rig runs fix.temporal_aa off -- the capture lights the probe itself
     // rather than inherit the temporal pass's switch.
@@ -618,11 +618,11 @@ void depthProbeConfigure(Config& cfg) {
         said = static_cast<int>(why);
         switch (why) {
             case DepthProbeWhy::kTemporal:
-                Log::get().note("depth probe: on for fix.temporal_aa = %s: the temporal pass asks for the scene pair; the ADS sight lock and F113 take each eye's "
+                Log::get().note("depth probe: on for performance.temporal_aa = %s: the temporal pass asks for the scene pair; the ADS sight lock and F113 take each eye's "
                                 "rows from it; the depth census and readbacks run", mode.c_str());
                 break;
             case DepthProbeWhy::kCapture:
-                Log::get().note("depth probe: on for eye_depth_capture (fix.temporal_aa = %s): the eye run's capture and the ADS sight lock take the "
+                Log::get().note("depth probe: on for eye_depth_capture (performance.temporal_aa = %s): the eye run's capture and the ADS sight lock take the "
                                 "scene pair; the depth census and readbacks run", mode.empty() ? "off" : mode.c_str());
                 break;
             default:

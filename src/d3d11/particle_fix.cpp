@@ -912,8 +912,8 @@ void particleConfigure(Config& cfg) {
     };
     // The keys are read by their literal names, which the settings-schema
     // generator needs to see (tools/gen_settings_schema.py).
-    const std::string sdv = cfg.getString("fix.supercruise_dust", "on");
-    const std::string ndv = cfg.getString("fix.normal_space_dust", "on");
+    const std::string sdv = cfg.getString("visual.supercruise_dust", "on");
+    const std::string ndv = cfg.getString("visual.normal_space_dust", "on");
     applyDustKey(sdv, "supercruise space dust",
                 g_supercruiseDustHidden, g_dustSkipped,
                 "supercruise space dust: OFF. The supercruise streaks are not "

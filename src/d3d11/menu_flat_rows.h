@@ -32,28 +32,29 @@ struct FlatPageRow {
 };
 
 inline constexpr FlatPageRow kFlatPageRows[] = {
-    {"fix", "temporal_aa",       FlatRowRead::RequestedMode},
+    {"performance", "temporal_aa",       FlatRowRead::RequestedMode},
     // AA on foot (2026-12-05): directly under AA in ship, as edup.ini orders it.
-    {"fix", "temporal_aa_on_foot", FlatRowRead::Allowlist},
-    {"fix", "render_sharpness",  FlatRowRead::Allowlist},
+    {"performance", "temporal_aa_on_foot", FlatRowRead::Allowlist},
+    {"performance", "render_sharpness",  FlatRowRead::Allowlist},
     // MetalFX Frame Interpolation (macOS 26+, Apple Silicon M1+): off | auto | on. Live, dimmed when AA is off.
-    {"fix", "frame_interpolation", FlatRowRead::Allowlist},
-    {"fix", "ui_quality",        FlatRowRead::Allowlist},
+    {"performance", "frame_interpolation", FlatRowRead::Allowlist},
+    // Native resolution (DPI awareness). Restart-required.
+    {"performance", "native_resolution", FlatRowRead::Allowlist},
+    {"performance", "ui_quality",        FlatRowRead::Allowlist},
     // HUD Anti-Aliasing (2026-10-24), directly under UI quality: flat only. Its `menu flat_performance` token (tools\gen_settings_schema.py) is a page VR's
     // menu builds none of, so the row is on this tab and not on VR's Performance page; the generator fails the build for a `flat_performance` row not listed here.
-    {"fix", "hud_antialiasing",  FlatRowRead::Allowlist},
-    {"fix", "optimized_stations", FlatRowRead::Allowlist},
+    {"performance", "hud_antialiasing",  FlatRowRead::Allowlist},
+    {"performance", "optimized_stations", FlatRowRead::Allowlist},
     // Directly under Optimized stations, and dimmed while that is off (menu.cpp): `menu performance`, so VR's Performance page shows it too (VR culls a carrier only for now).
-    {"fix", "station_window_distance", FlatRowRead::Allowlist},
+    {"performance", "station_window_distance", FlatRowRead::Allowlist},
     // Under it, and dimmed while Optimized stations is off (menu.cpp): the rooms behind a carrier's shut doors; also `menu performance`, on VR's page.
-    {"fix", "skip_rooms_behind_doors", FlatRowRead::Allowlist},
-    // Fast login (2026-12-02): fix.fast_login, the loading pumps keep their libcurl connection (net_keepalive.cpp). Takes a restart: the hooks go in once,
-    // at start-up; the menu marks a change pending. After the [fix] rows above in edvr.ini, so it sits under Sharpening.
-    {"fix", "fast_login", FlatRowRead::Allowlist},
-    // The frame-rate readout and its copy in the menu card (2026-11-16): `menu performance`, so VR's page has them too (the yaw and pitch rows mean nothing on a
-    // screen and stay VR's). They sit after the [fix] rows: the tab's order is edvr.ini's.
-    {"menu", "fps_overlay", FlatRowRead::Allowlist},
-    {"menu", "fps_overlay_lock", FlatRowRead::Allowlist},
+    {"performance", "skip_rooms_behind_doors", FlatRowRead::Allowlist},
+    // Fast login (2026-12-02): performance.fast_login, the loading pumps keep their libcurl connection (net_keepalive.cpp). Takes a restart: the hooks go in once,
+    // at start-up; the menu marks a change pending. After the [performance] rows above in edup.ini, so it sits under Sharpening.
+    {"performance", "fast_login", FlatRowRead::Allowlist},
+    // The frame-rate readout and its copy in the menu card (2026-11-16): `menu performance`.
+    {"performance", "fps_overlay", FlatRowRead::Allowlist},
+    {"performance", "fps_overlay_lock", FlatRowRead::Allowlist},
 };
 inline constexpr size_t kFlatPageRowCount = sizeof(kFlatPageRows) / sizeof(kFlatPageRows[0]);
 
@@ -82,29 +83,29 @@ inline constexpr FlatPageRow kFlatVisualRows[] = {
     // Haze and Light cones (2026-12-02): the game's scatter and lamp cones, each left out everywhere when off (haze_toggle.h). Live.
     {"visual", "haze", FlatRowRead::Allowlist},
     {"visual", "light_cones", FlatRowRead::Allowlist},
-    {"fix", "supercruise_dust", FlatRowRead::Allowlist},
-    {"fix", "normal_space_dust", FlatRowRead::Allowlist},
+    {"visual", "supercruise_dust", FlatRowRead::Allowlist},
+    {"visual", "normal_space_dust", FlatRowRead::Allowlist},
     // Normal-space dust appearance (2026-12-02): gain adds additive copies, offset copy adds one small viewport-offset copy.
     // Beside the other scene effects, not after the HDR rows where a scroll hid them. Both live, menu visual, and affect flat/vscreen dust draws.
-    {"fix", "normal_space_dust_gain", FlatRowRead::Allowlist},
-    {"fix", "normal_space_dust_offset_copy", FlatRowRead::Allowlist},
+    {"visual", "normal_space_dust_gain", FlatRowRead::Allowlist},
+    {"visual", "normal_space_dust_offset_copy", FlatRowRead::Allowlist},
     // Character motion (2026-11-14): on-foot characters' own motion for the temporal AA (the second skin, engine_velocity.cpp). Live.
-    {"fix", "character_motion", FlatRowRead::Allowlist},
-    // HDR output (2026-11-15): fix.hdr, takes a restart (the swapchain's format is settled when it is created); the menu marks a change pending.
-    {"fix", "hdr", FlatRowRead::Allowlist},
-    // HDR whites (2026-11-18): auto (macOS's SDR white, live) or a value in nits; advanced.hdr_*_nits, live (hdr_output.cpp refreshSettings).
+    {"visual", "character_motion", FlatRowRead::Allowlist},
+    // HDR output (2026-11-15): visual.hdr, takes a restart (the swapchain's format is settled when it is created); the menu marks a change pending.
+    {"visual", "hdr", FlatRowRead::Allowlist},
+    // HDR whites (2026-11-18): auto (macOS's SDR white, live) or a value in nits; visual.hdr_*_nits, live (hdr_output.cpp refreshSettings).
     // Dimmed unless HDR is running (menu.cpp hdrWhiteRowDisabled), so also until the restart after HDR output is switched on.
-    {"advanced", "hdr_scene_nits", FlatRowRead::Allowlist},
+    {"visual", "hdr_scene_nits", FlatRowRead::Allowlist},
     // HDR peak (live): Auto (display peak) or a nit cap; filtered live to what the active display can do.
-    {"advanced", "hdr_peak_nits", FlatRowRead::Allowlist},
+    {"visual", "hdr_peak_nits", FlatRowRead::Allowlist},
     // HDR map white (live): Auto (up to 203 nits) or a nit value used while System/Galaxy/Orrery map is open.
-    {"advanced", "hdr_map_nits", FlatRowRead::Allowlist},
+    {"visual", "hdr_map_nits", FlatRowRead::Allowlist},
     // HDR map peak: no F8 row; advanced.hdr_map_peak_nits = auto derives 2 x map white (capped at display peak) and remains an INI override.
-    // HDR gamma: advanced.hdr_gamma, sRGB (matches macOS SDR) or Gamma 2.2 (Elite's shader math); live.
-    {"advanced", "hdr_gamma", FlatRowRead::Allowlist},
-    // HDR probe (2026-12-02): advanced.hdr_probe, the centre probe as an on/off switch; live. Shown automatically once advanced.hdr_probe is on
+    // HDR gamma: visual.hdr_gamma, sRGB (matches macOS SDR) or Gamma 2.2 (Elite's shader math); live.
+    {"visual", "hdr_gamma", FlatRowRead::Allowlist},
+    // HDR probe (2026-12-02): visual.hdr_probe, the centre probe as an on/off switch; live. Shown automatically once visual.hdr_probe is on
     // (menu.cpp addFlatVisualRows, read as F8 opens: the flat pages are rebuilt at every open). Not dimmed: the probe reads the SDR picture too.
-    {"advanced", "hdr_probe", FlatRowRead::Allowlist},
+    {"visual", "hdr_probe", FlatRowRead::Allowlist},
     // HDR HUD highlights: a row 2026-12-02 to 2026-12-04; advanced.hdr_hud_peak is 1.0 by default and an ini override now.
 };
 inline constexpr size_t kFlatVisualRowCount = sizeof(kFlatVisualRows) / sizeof(kFlatVisualRows[0]);
@@ -112,7 +113,7 @@ inline constexpr size_t kFlatVisualRowCount = sizeof(kFlatVisualRows) / sizeof(k
 // The Controls tab's settings, below its key rows (2026-12-01; the tab was Hotkeys).
 inline constexpr FlatPageRow kFlatControlsRows[] = {
     // Mouse recentre: the hidden cursor kept off the display's edge (input_gate.cpp inputGateMouseRecentreTick). Live. On Visual until 2026-12-01.
-    {"fix", "mouse_recentre", FlatRowRead::Allowlist},
+    {"controls", "mouse_recentre", FlatRowRead::Allowlist},
 };
 
 // The Debug tab (2026-10-16). Both are [advanced] keys with `menu debug` on their ui: line in edvr.ini (a per-key exception of
@@ -121,12 +122,12 @@ inline constexpr FlatPageRow kFlatControlsRows[] = {
 //   flat_refusal_view Motion source view      the prep's per-pixel class painted over the resolved image
 // Order is the tab's: menu.cpp walks the generated schema (edvr.ini order) and keeps the `debug` rows named here.
 inline constexpr FlatPageRow kFlatDebugRows[] = {
-    {"advanced", "flat_cpu_timing",   FlatRowRead::Allowlist},
-    {"advanced", "flat_refusal_view", FlatRowRead::Allowlist},
-    // Haze count in the log (2026-12-02): advanced.haze_count, the 30 s "haze count" line (concourse_pane.cpp logHaze). Live, off by default.
-    {"advanced", "haze_count", FlatRowRead::Allowlist},
-    // HDR scene light in the log (2026-12-02): advanced.hdr_scene_log, the 30 s "hdr scene light" line. Live, off by default. After haze_count: edvr.ini order.
-    {"advanced", "hdr_scene_log", FlatRowRead::Allowlist},
+    {"debug", "flat_cpu_timing",   FlatRowRead::Allowlist},
+    {"debug", "flat_refusal_view", FlatRowRead::Allowlist},
+    // Haze count in the log (2026-12-02): debug.haze_count, the 30 s "haze count" line (concourse_pane.cpp logHaze). Live, off by default.
+    {"debug", "haze_count", FlatRowRead::Allowlist},
+    // HDR scene light in the log (2026-12-02): debug.hdr_scene_log, the 30 s "hdr scene light" line. Live, off by default. After haze_count: edup.ini order.
+    {"debug", "hdr_scene_log", FlatRowRead::Allowlist},
 };
 inline constexpr size_t kFlatDebugRowCount = sizeof(kFlatDebugRows) / sizeof(kFlatDebugRows[0]);
 // The generated page name the Debug rows carry (the `menu debug` token).

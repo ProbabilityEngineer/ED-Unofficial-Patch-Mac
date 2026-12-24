@@ -420,12 +420,12 @@ std::string dottedOf(const MenuRowDef& d) {
 
 bool menuRowControlsPages(const MenuRowDef& d) {
     // The DLSS preset, DittoSR's rows and the XeSS Frame Generation rows come and go with these choices.
-    return strcmp(d.section, "fix") == 0 &&
-        (strcmp(d.key, "temporal_aa") == 0 || strcmp(d.key, "xess_frame_generation") == 0);
+    return (strcmp(d.section, "performance") == 0 && strcmp(d.key, "temporal_aa") == 0) ||
+           (strcmp(d.section, "fix") == 0 && strcmp(d.key, "xess_frame_generation") == 0);
 }
 
 std::string rowValue(const MenuRowDef& d) {
-    if (strcmp(d.section, "fix") == 0 &&
+    if (strcmp(d.section, "performance") == 0 &&
         strcmp(d.key, "temporal_aa") == 0)
         return Config::get().requestedTemporalMode();
     // Intro movie (2026-12-10): the flat row offers stock and skip. screen, the VR profile's spelling and the old default,
@@ -439,7 +439,7 @@ std::string rowValue(const MenuRowDef& d) {
 
 bool flatDlssSelected() {
     for (int i = 0; i < kRowDefCount; ++i)
-        if (strcmp(kMenuRows[i].section, "fix") == 0 &&
+        if (strcmp(kMenuRows[i].section, "performance") == 0 &&
             strcmp(kMenuRows[i].key, "temporal_aa") == 0)
             return _stricmp(g_rows[i].value.c_str(), "dlss") == 0 ||
                    _stricmp(g_rows[i].value.c_str(), "dlaa") == 0;
@@ -487,7 +487,7 @@ bool dlssPresetDisabled() {
 // to act on: the row stays on the panel, dimmed, and stops responding, the way
 // the DLSS preset row does under a mode that does not read it.
 bool isSharpenRow(const MenuRowDef& d) {
-    return strcmp(d.section, "fix") == 0 && strcmp(d.key, "render_sharpness") == 0;
+    return strcmp(d.section, "performance") == 0 && strcmp(d.key, "render_sharpness") == 0;
 }
 
 bool sharpenRowDisabled() {
@@ -496,25 +496,25 @@ bool sharpenRowDisabled() {
 }
 
 bool isFrameInterpRow(const MenuRowDef& d) {
-    return strcmp(d.section, "fix") == 0 && strcmp(d.key, "frame_interpolation") == 0;
+    return strcmp(d.section, "performance") == 0 && strcmp(d.key, "frame_interpolation") == 0;
 }
 
 bool frameInterpRowDisabled() {
     return !temporalModeEnabled(Config::get().activeTemporalMode());
 }
 
-// fix.hud_antialiasing (the HUD Anti-Aliasing row, 2026-10-24 on the flat panel; on VR's Performance page too since 2026-11-03). It smooths the UI layer, which is
-// live only while fix.ui_quality is not off AND the profile's own anti-aliasing is on (flat_ui_layer.cpp for flat, ui_layer.cpp's uiLayerConfigure for VR), so with
+// performance.hud_antialiasing (the HUD Anti-Aliasing row, 2026-10-24 on the flat panel; on VR's Performance page too since 2026-11-03). It smooths the UI layer, which is
+// live only while performance.ui_quality is not off AND the profile's own anti-aliasing is on (flat_ui_layer.cpp for flat, ui_layer.cpp's uiLayerConfigure for VR), so with
 // either off the row stays on the page, dimmed, and stops responding. UI quality is read as the layer reads it (uiQualityParse, the shipped 100 for a missing line)
-// and the anti-aliasing as the running profile reads it (flat: the flat mode, requestedTemporalMode; VR: fix.temporal_aa), live, every time the page is drawn or a
+// and the anti-aliasing as the running profile reads it (flat: the flat mode, requestedTemporalMode; VR: performance.temporal_aa), live, every time the page is drawn or a
 // row is touched. The hint and the refused step name the cause that applies: UI quality first when it is off, else the anti-aliasing.
 bool isHudAntiAliasingRow(const MenuRowDef& d) {
-    return strcmp(d.section, "fix") == 0 && strcmp(d.key, "hud_antialiasing") == 0;
+    return strcmp(d.section, "performance") == 0 && strcmp(d.key, "hud_antialiasing") == 0;
 }
 
 
 bool hudAntiAliasingUiQualityOn() {
-    const std::string quality = Config::get().getString("fix.ui_quality", "100");
+    const std::string quality = Config::get().getString("performance.ui_quality", "100");
     return uiQualityParse(quality.c_str(), nullptr) > 0.0f;
 }
 
@@ -543,9 +543,10 @@ const char* hudAntiAliasingMergedHint() {
 // still taken and written: it applies once the cause is fixed, so the rows are not refused as an inactive setting's are.
 // Star glow too (the owner, 2026-12-04: it goes with F7's anti-aliasing off, so with the stand-down as well).
 bool isStandDownRow(const MenuRowDef& d) {
-    return (strcmp(d.section, "fix") == 0 &&
-            (strcmp(d.key, "render_sharpness") == 0 || strcmp(d.key, "hud_antialiasing") == 0 || strcmp(d.key, "character_motion") == 0)) ||
-           (strcmp(d.section, "visual") == 0 && strcmp(d.key, "star_glow") == 0);
+    return (strcmp(d.section, "performance") == 0 &&
+            (strcmp(d.key, "render_sharpness") == 0 || strcmp(d.key, "hud_antialiasing") == 0)) ||
+           (strcmp(d.section, "visual") == 0 &&
+            (strcmp(d.key, "star_glow") == 0 || strcmp(d.key, "character_motion") == 0));
 }
 
 const char* hudAntiAliasingRefusal() {
@@ -562,7 +563,7 @@ bool isXessFgToggleRow(const MenuRowDef& d) {
 
 // menu.fps_overlay: a file that still says on or off (a switch until 2026-11) is shown, and stepped from, as compact or off.
 bool isFpsOverlayRow(const MenuRowDef& d) {
-    return strcmp(d.section, "menu") == 0 && strcmp(d.key, "fps_overlay") == 0;
+    return strcmp(d.section, "performance") == 0 && strcmp(d.key, "fps_overlay") == 0;
 }
 
 bool isXessFgFramesRow(const MenuRowDef& d) {
@@ -579,15 +580,15 @@ const std::string& shownValue(const char* section, const char* key) {
 }
 
 bool isDustAppearanceRow(const MenuRowDef& d) {
-    return strcmp(d.section, "fix") == 0 &&
+    return strcmp(d.section, "visual") == 0 &&
            (strcmp(d.key, "normal_space_dust_gain") == 0 || strcmp(d.key, "normal_space_dust_offset_copy") == 0);
 }
 
 const char* dustAppearanceDisabledHint() {
     // Follow the menu's pending values so the row reacts in the same frame as a settings edit.
-    const bool dustOn = shownValue("fix", "normal_space_dust") != "off";
-    const bool qualityOn = uiQualityParse(shownValue("fix", "ui_quality").c_str(), nullptr) > 0.0f;
-    const bool aaOn = temporalModeEnabledFor(shownValue("fix", "temporal_aa"), true);
+    const bool dustOn = shownValue("visual", "normal_space_dust") != "off";
+    const bool qualityOn = uiQualityParse(shownValue("performance", "ui_quality").c_str(), nullptr) > 0.0f;
+    const bool aaOn = temporalModeEnabledFor(shownValue("performance", "temporal_aa"), true);
     return normalSpaceDustDisabledHint(dustOn, qualityOn, aaOn);
 }
 
@@ -599,7 +600,7 @@ bool dustAppearanceRowRefused(const MenuRowDef& d) {
     return true;
 }
 
-bool flatAntiAliasingIsXess() { return _stricmp(shownValue("fix", "temporal_aa").c_str(), "xess") == 0; }
+bool flatAntiAliasingIsXess() { return _stricmp(shownValue("performance", "temporal_aa").c_str(), "xess") == 0; }
 
 bool xessFgToggleOn() { return boolOf(shownValue("fix", "xess_frame_generation"), false); }
 
@@ -657,7 +658,7 @@ RestartState rowConditionalState(int def) {
     in.bridged = xessFgBridged();
     in.problemPresent = xessFgProblem() != nullptr;
     for (int i = 0; i < kRowDefCount; ++i) {
-        if (strcmp(kMenuRows[i].section, "fix") == 0 && strcmp(kMenuRows[i].key, "temporal_aa") == 0) {
+        if (strcmp(kMenuRows[i].section, "performance") == 0 && strcmp(kMenuRows[i].key, "temporal_aa") == 0) {
             in.aaChangedSinceLaunch = g_rows[i].value != g_rows[i].snapshot;
             break;
         }
@@ -696,10 +697,10 @@ const char* cockpitGlassDirtRefusal() { return "This row is inactive: set Cockpi
 // fix.station_window_distance (the Window 3D distance row, directly under Optimized stations on the flat panel's Performance tab). It is part of that setting, so with the setting
 // off the row stays on the page, dimmed, and stops responding, the way the Legacy glass dirt row does. Read as the station reads it: anything but "off" is on.
 bool isStationWindowDistanceRow(const MenuRowDef& d) {
-    return strcmp(d.section, "fix") == 0 && strcmp(d.key, "station_window_distance") == 0;
+    return strcmp(d.section, "performance") == 0 && strcmp(d.key, "station_window_distance") == 0;
 }
 
-bool stationWindowDistanceRowDisabled() { return Config::get().getString("fix.optimized_stations", "on") == "off"; }
+bool stationWindowDistanceRowDisabled() { return Config::get().getString("performance.optimized_stations", "on") == "off"; }
 
 const char* stationWindowDistanceHint() { return "Needs Optimized stations: turn it on above to use this."; }
 
@@ -712,7 +713,7 @@ bool isHazeOrLightConesRow(const MenuRowDef& d) {
 
 // fix.skip_rooms_behind_doors (the Skip rooms behind doors row, under Window 3D distance on the flat panel's Performance tab): part of Optimized stations too, so dimmed and
 // refused the same way while that is off.
-bool isRoomsBehindDoorsRow(const MenuRowDef& d) { return strcmp(d.section, "fix") == 0 && strcmp(d.key, "skip_rooms_behind_doors") == 0; }
+bool isRoomsBehindDoorsRow(const MenuRowDef& d) { return strcmp(d.section, "performance") == 0 && strcmp(d.key, "skip_rooms_behind_doors") == 0; }
 
 const char* roomsBehindDoorsRefusal() { return "Skip closed rooms is inactive: turn Optimized stations on above first."; }
 
@@ -724,19 +725,21 @@ const char* stationWindowDistanceRefusal() { return "Window 3D distance is inact
 // switching it on in the menu leaves these dimmed until the next game start, and HDR that was set on but stood down (an SDR display, shaders that would not
 // build) leaves them dimmed too. The hint says which of the three it is.
 bool isHdrWhiteRow(const MenuRowDef& d) {
-    return strcmp(d.section, "advanced") == 0 &&
-           (strcmp(d.key, "hdr_scene_nits") == 0 || strcmp(d.key, "hdr_map_nits") == 0 || strcmp(d.key, "hdr_ui_nits") == 0 ||
-            strcmp(d.key, "hdr_peak_nits") == 0 || strcmp(d.key, "hdr_map_peak_nits") == 0 ||
-            strcmp(d.key, "hdr_rolloff") == 0 || strcmp(d.key, "hdr_calibration") == 0 ||
-            strcmp(d.key, "hdr_release") == 0 || strcmp(d.key, "hdr_gamma") == 0);
+    return (strcmp(d.section, "visual") == 0 &&
+            (strcmp(d.key, "hdr_scene_nits") == 0 || strcmp(d.key, "hdr_map_nits") == 0 ||
+             strcmp(d.key, "hdr_peak_nits") == 0 || strcmp(d.key, "hdr_gamma") == 0)) ||
+           (strcmp(d.section, "advanced") == 0 &&
+            (strcmp(d.key, "hdr_ui_nits") == 0 || strcmp(d.key, "hdr_map_peak_nits") == 0 ||
+             strcmp(d.key, "hdr_rolloff") == 0 || strcmp(d.key, "hdr_calibration") == 0 ||
+             strcmp(d.key, "hdr_release") == 0));
 }
 
 bool hdrWhiteRowDisabled() { return !hdrOutputOn(); }
 
-// fix.hdr as the panel shows it now, and as it was when the game started (its snapshot: a restart row has one, takeSnapshot).
+// visual.hdr as the panel shows it now, and as it was when the game started (its snapshot: a restart row has one, takeSnapshot).
 bool hdrRowOn(bool atLaunch) {
     for (int i = 0; i < kRowDefCount; ++i)
-        if (strcmp(kMenuRows[i].section, "fix") == 0 && strcmp(kMenuRows[i].key, "hdr") == 0)
+        if (strcmp(kMenuRows[i].section, "visual") == 0 && strcmp(kMenuRows[i].key, "hdr") == 0)
             return boolOf(atLaunch ? g_rows[i].snapshot : g_rows[i].value, false);
     return false;
 }
@@ -820,10 +823,10 @@ std::vector<ChoiceItem> choicesOf(const MenuRowDef& d) {
                 c.value = item;
                 c.label = item;
             }
-            if (strcmp(d.section, "fix") == 0 && strcmp(d.key, "temporal_aa") == 0 && c.value == "dlss") {
+            if (strcmp(d.section, "performance") == 0 && strcmp(d.key, "temporal_aa") == 0 && c.value == "dlss") {
                 c.label = nvidiaLabel();
             }
-            if (strcmp(d.section, "fix") == 0 &&
+            if (strcmp(d.section, "performance") == 0 &&
                 strcmp(d.key, "temporal_aa") == 0) {
                 if (c.value == "off") c.label = "Off";
                 else if (c.value == "on") c.label = "TAA";
@@ -839,9 +842,10 @@ std::vector<ChoiceItem> choicesOf(const MenuRowDef& d) {
     }
     // The HDR scene white, UI white and peak rows (2026-11-29): Auto carries the value it gives now ("Auto (283)") and sits among the
     // numbers where that value falls, so stepping the row passes through it in order. Where there is no EDR reading it stays first.
-    if (strcmp(d.section, "advanced") == 0 &&
-        (strcmp(d.key, "hdr_scene_nits") == 0 || strcmp(d.key, "hdr_map_nits") == 0 || strcmp(d.key, "hdr_ui_nits") == 0 ||
-         strcmp(d.key, "hdr_peak_nits") == 0 || strcmp(d.key, "hdr_map_peak_nits") == 0)) {
+    if ((strcmp(d.section, "visual") == 0 &&
+         (strcmp(d.key, "hdr_scene_nits") == 0 || strcmp(d.key, "hdr_map_nits") == 0 || strcmp(d.key, "hdr_peak_nits") == 0)) ||
+        (strcmp(d.section, "advanced") == 0 &&
+         (strcmp(d.key, "hdr_ui_nits") == 0 || strcmp(d.key, "hdr_map_peak_nits") == 0))) {
         const bool isPeakKey = strcmp(d.key, "hdr_peak_nits") == 0 || strcmp(d.key, "hdr_map_peak_nits") == 0;
         float white = 0.0f, peak = 0.0f;
         size_t autoAt = out.size();
@@ -937,7 +941,7 @@ std::string switchWord(const MenuRowDef& d, const std::string& value) {
 }
 
 std::string displayValue(const MenuRowDef& d, const std::string& v) {
-    if (strcmp(d.section, "fix") == 0 && strcmp(d.key, "temporal_aa") == 0 && _stricmp(v.c_str(), "dlaa") == 0) {
+    if (strcmp(d.section, "performance") == 0 && strcmp(d.key, "temporal_aa") == 0 && _stricmp(v.c_str(), "dlaa") == 0) {
         return "DLAA"; // explicit legacy 1:1 mode, even below HMD Quality 1
     }
     switch (d.kind) {
@@ -948,9 +952,10 @@ std::string displayValue(const MenuRowDef& d, const std::string& v) {
             return menuFormatNumber(d, atof(v.c_str()));
         case MenuKind::Choice: {
             // The HDR whites' and peak's Auto shows the value it gives (choicesOf labels it, 2026-11-29); unset reads as Auto.
-            if (strcmp(d.section, "advanced") == 0 &&
-                (strcmp(d.key, "hdr_scene_nits") == 0 || strcmp(d.key, "hdr_map_nits") == 0 || strcmp(d.key, "hdr_ui_nits") == 0 ||
-                 strcmp(d.key, "hdr_peak_nits") == 0 || strcmp(d.key, "hdr_map_peak_nits") == 0)) {
+            if ((strcmp(d.section, "visual") == 0 &&
+                 (strcmp(d.key, "hdr_scene_nits") == 0 || strcmp(d.key, "hdr_map_nits") == 0 || strcmp(d.key, "hdr_peak_nits") == 0)) ||
+                (strcmp(d.section, "advanced") == 0 &&
+                 (strcmp(d.key, "hdr_ui_nits") == 0 || strcmp(d.key, "hdr_map_peak_nits") == 0))) {
                 if (v.empty() || _stricmp(v.c_str(), "auto") == 0) {
                     for (const ChoiceItem& c : choicesOf(d))
                         if (_stricmp(c.value.c_str(), "auto") == 0) return c.label;
@@ -1038,7 +1043,7 @@ static_assert(kFlatStatusMaxLines + FlatSettingsWarning::kMaxLines <= kMenuMaxLi
 std::string flatModeLabel() {
     const std::string value = Config::get().activeTemporalMode();
     for (int i = 0; i < kRowDefCount; ++i)
-        if (strcmp(kMenuRows[i].section, "fix") == 0 && strcmp(kMenuRows[i].key, "temporal_aa") == 0)
+        if (strcmp(kMenuRows[i].section, "performance") == 0 && strcmp(kMenuRows[i].key, "temporal_aa") == 0)
             return displayValue(kMenuRows[i], value);
     return value;
 }
@@ -1704,10 +1709,10 @@ void addFlatPerformanceRows(Page& p) {
 void addFlatVisualRows(Page& p) {
     // The HDR probe row is a diagnostic: shown automatically once advanced.hdr_probe is on (kept for the session so it can be toggled back on).
     static bool s_probeRowShown = false;
-    if (Config::get().getBool("advanced.hdr_probe", false)) s_probeRowShown = true;
+    if (Config::get().getBool("visual.hdr_probe", false)) s_probeRowShown = true;
     const bool probeRow = s_probeRowShown;
     for (const FlatPageRow& r : kFlatVisualRows) {
-        if (!probeRow && strcmp(r.section, "advanced") == 0 && strcmp(r.key, "hdr_probe") == 0) continue;
+        if (!probeRow && strcmp(r.section, "visual") == 0 && strcmp(r.key, "hdr_probe") == 0) continue;
         for (int i = 0; i < kRowDefCount; ++i) {
             const MenuRowDef& d = kMenuRows[i];
             if (d.tier != MenuTier::Fix || strcmp(d.section, r.section) != 0 || strcmp(d.key, r.key) != 0) continue;
@@ -1830,7 +1835,7 @@ bool entryKeepsBadgeLine(const Entry& e, bool flat) {
     if (e.kind != EntryKind::Setting || e.def < 0 || e.def >= kRowDefCount) return false;
     const auto& d = kMenuRows[e.def];
     return d.applies == 2 || d.applies == 0 || (flat && conditionalRestartFor(d.section, d.key) != nullptr) ||
-           (flat && strcmp(d.section, "fix") == 0 && strcmp(d.key, "temporal_aa") == 0);
+           (flat && strcmp(d.section, "performance") == 0 && strcmp(d.key, "temporal_aa") == 0);
 }
 // The most such rows in any window of `window` consecutive entries of a page: its height at its tallest scroll.
 int pageBadgeLines(const Page& p, int window, bool flat) {
@@ -2142,9 +2147,9 @@ void buildFlatStatus(MenuContent& c) {
         in.fgFactor = 1 + xessFgActiveGeneratedFrames();
     } else in.fg = FlatFgState::OnIdle;
 
-    const std::string sharpening = shownText("fix", "render_sharpness");
-    const std::string hud = shownText("fix", "ui_quality");
-    const std::string hudAa = _stricmp(shownValue("fix", "ui_quality").c_str(), "off") == 0 ? std::string() : shownText("fix", "hud_antialiasing");
+    const std::string sharpening = shownText("performance", "render_sharpness");
+    const std::string hud = shownText("performance", "ui_quality");
+    const std::string hudAa = _stricmp(shownValue("performance", "ui_quality").c_str(), "off") == 0 ? std::string() : shownText("performance", "hud_antialiasing");
     in.sharpening = sharpening.c_str();
     in.hudQuality = hud.c_str();
     in.hudAntiAliasing = hudAa.c_str();
@@ -2535,11 +2540,11 @@ void buildContent(MenuContent& c) {
                 const std::string mode = Config::get().requestedTemporalMode();
                 snprintf(l.left, sizeof(l.left), "%s preset", _stricmp(mode.c_str(), "dlaa") == 0 ? "DLAA" : nvidiaLabel());
             }
-            if (strcmp(d.section, "fix") == 0 &&
+            if (strcmp(d.section, "performance") == 0 &&
                 strcmp(d.key, "temporal_aa") == 0) {
                 strncpy(l.left, "Anti-aliasing", sizeof(l.left) - 1);
             }
-            if (strcmp(d.section, "advanced") == 0 && strcmp(d.key, "hdr_map_nits") == 0 &&
+            if (strcmp(d.section, "visual") == 0 && strcmp(d.key, "hdr_map_nits") == 0 &&
                 _stricmp(Config::get().getString("advanced.hdr_system_map_mode", "hdr").c_str(), "sdr") == 0) {
                 strncpy(l.left, "SDR map white", sizeof(l.left) - 1);
             }
@@ -2564,7 +2569,7 @@ void buildContent(MenuContent& c) {
             // that is not the setting: MetalFX chosen and FSR running (flatRuntimeMfxAsFsr; the value column has no room for the words,
             // flown 2026-11-19), or the anti-aliasing stood down (flatRuntimeStructuralRefusal; e.g. a resolution whose shape is not the
             // screen's). The status page says why it paused.
-            if (strcmp(d.section, "fix") == 0 && strcmp(d.key, "temporal_aa") == 0 && !editingThis && !waiting) {
+            if (strcmp(d.section, "performance") == 0 && strcmp(d.key, "temporal_aa") == 0 && !editingThis && !waiting) {
                 l.reserveBadge = true;
                 if (l.badge == kBadgeNone && _stricmp(r.value.c_str(), "off") != 0) {
                     const char* why = nullptr; bool standing = false;
@@ -3000,7 +3005,7 @@ void enqueueChange(WriteJob& job, bool held = false) {
                         conditionalRestartFor(w.section, w.key) ? kRestartReasonConditional : kRestartReasonSetting);
     }
     // An F8 pick of the anti-aliasing mode ends an AA comparison that is showing it off (aa_compare.h): the player's choice wins.
-    if (job.dotted == "fix.temporal_aa") aaCompareNoteMenuEdit();
+    if (job.dotted == "performance.temporal_aa") aaCompareNoteMenuEdit();
     if (menuRowControlsPages(d)) buildPages();
     s.lastWrite = job.headset.empty() ? "writing " + job.dotted + " = " + job.value
                                       : "writing " + job.headset + " = " + job.toValue;
@@ -3021,7 +3026,7 @@ std::string g_peakWritten;    // the last peak this tracking wrote, so a change 
 
 int hdrPeakDef() {
     for (int i = 0; i < kRowDefCount; ++i)
-        if (strcmp(kMenuRows[i].section, "advanced") == 0 && strcmp(kMenuRows[i].key, "hdr_peak_nits") == 0) return i;
+        if (strcmp(kMenuRows[i].section, "visual") == 0 && strcmp(kMenuRows[i].key, "hdr_peak_nits") == 0) return i;
     return -1;
 }
 
@@ -3034,7 +3039,7 @@ void notePeakPick(int defIndex, const std::string& value) {
 
 void trackHdrPeakForScene(int sceneDef, const std::string& sceneValue) {
     const MenuRowDef& sd = kMenuRows[sceneDef];
-    if (strcmp(sd.section, "advanced") != 0 || strcmp(sd.key, "hdr_scene_nits") != 0) return;
+    if (strcmp(sd.section, "visual") != 0 || strcmp(sd.key, "hdr_scene_nits") != 0) return;
     const int peakDef = hdrPeakDef();
     if (peakDef < 0) return;
     float scene = 0.0f;
@@ -4379,8 +4384,8 @@ static void setOverlayMode(FpsOverlayMode mode) {
 // flat_profile_keys.h); the yaw and pitch are the headset's and are read, with their defaults, in both.
 static void menuReadFpsOverlayKeys(Config& cfg) {
     State& s = g_s;
-    const FpsOverlayMode mode = parseFpsOverlay(cfg.getString("menu.fps_overlay", "off").c_str());
-    const bool ovLock = cfg.getBool("menu.fps_overlay_lock", false);
+    const FpsOverlayMode mode = parseFpsOverlay(cfg.getString("performance.fps_overlay", "off").c_str());
+    const bool ovLock = cfg.getBool("performance.fps_overlay_lock", false);
     float yaw = 0.0f;
     float pitch = 0.0f;
     if (!(yaw >= -60.0f) || yaw > 60.0f) yaw = 0.0f;
@@ -4722,7 +4727,7 @@ void menuTick(ID3D11Device* dev) {
             if (menuMonitorPanelToggle(s.monitorKey.pressed(), false, hotkeysPage && s.captureEntry >= 0)) {
                 const FpsOverlayMode next = nextFpsOverlay(s.overlayMode);
                 for (int i = 0; i < kRowDefCount; ++i) {
-                    if (strcmp(kMenuRows[i].section, "menu") == 0 && strcmp(kMenuRows[i].key, "fps_overlay") == 0) {
+                    if (strcmp(kMenuRows[i].section, "performance") == 0 && strcmp(kMenuRows[i].key, "fps_overlay") == 0) {
                         applyChange(i, fpsOverlayWord(next));
                         break;
                     }

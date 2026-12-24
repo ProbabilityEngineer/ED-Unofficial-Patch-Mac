@@ -3244,7 +3244,7 @@ void armSkinLocked() {
     if (state == SkinHookState::Armed) Log::get().note("%s", line);
     else Log::get().note("skin join: %s", line);
     g_skinWanted.store(true, std::memory_order_release);
-    Log::get().note("skin join: the second skin is live (flat, fix.character_motion): the skinned characters' vertex shaders (vs_D99A, 61AE, 114A, 7B0D, 8B58, A6A3) compute last frame's position "
+    Log::get().note("skin join: the second skin is live (flat, visual.character_motion): the skinned characters' vertex shaders (vs_D99A, 61AE, 114A, 7B0D, 8B58, A6A3) compute last frame's position "
                     "from last frame's palette and pose and the keyed pixel shaders export it to target 7; identity from the %s, checked against the palette "
                     "chain's own job table every frame. A character it cannot join has no history for that frame, never a guess.",
                     state == SkinHookState::Armed ? "game's entry list (read-only hook), the table's prefix as the fallback" : "job table's prefix");
@@ -3289,7 +3289,7 @@ void engineVelocityConfigure(bool on) {
     live.store(true, std::memory_order_release);
     if (!g_emitLive.load(std::memory_order_acquire)) { logStoodDown(); return; }
     armSkinLocked();
-    Log::get().note("engine motion: engine-record velocity live (with fix.temporal_aa): FUN_1443A0C60's records carry "
+    Log::get().note("engine motion: engine-record velocity live (with performance.temporal_aa): FUN_1443A0C60's records carry "
                     "their previous engine pose when it is continuous and proven; the pool families' own draws write the "
                     "pool slot and depth at MRT6 under an unblended state; the temporal pass takes exact record motion "
                     "there, masks rig records it cannot follow, and keeps the camera term elsewhere. Per-30 s lines "
@@ -3308,13 +3308,13 @@ bool engineVelocitySetFlatSkin(bool want) {
     g_skinFlatWanted.store(want, std::memory_order_release);
     // The skinned VR-only families are keyed in flat only while the key is on (engine_velocity_families.h); the caller clears the pair facts.
     engine_velocity_family::g_flatSkinnedFamilies.store(want, std::memory_order_relaxed);
-    Log::get().note("skin join: fix.character_motion %s: the flat profile %s the skinned characters' families (vs_8B58, 7B0D, 114A, D99A, A6A3, 01DA, 33A5).",
+    Log::get().note("skin join: visual.character_motion %s: the flat profile %s the skinned characters' families (vs_8B58, 7B0D, 114A, D99A, A6A3, 01DA, 33A5).",
                     want ? "on" : "off", want ? "keys" : "no longer keys");
     if (want) {
         if (live.load(std::memory_order_acquire) && g_emitLive.load(std::memory_order_acquire) && !g_skinWanted.load(std::memory_order_acquire))
             armSkinLocked();
         else
-            Log::get().note("skin join: fix.character_motion on; the second skin arms when engine motion goes live (it is %s).",
+            Log::get().note("skin join: visual.character_motion on; the second skin arms when engine motion goes live (it is %s).",
                             live.load(std::memory_order_acquire) ? "live but its emit is not" : "not live");
         return true;
     }
@@ -3323,7 +3323,7 @@ bool engineVelocitySetFlatSkin(bool want) {
         g_skinDeclinedFlat = true;
         Eye& e = g_eyes[kEngineVelocitySourceEye];
         e.skin.Reset(); e.skinRtv.Reset(); e.skinSrv.Reset(); e.skinBound = false; e.skinWrittenFrame = ~0u; e.skinClearedFrame = ~0u;
-        Log::get().note("skin join: fix.character_motion off: the second skin stands down in the flat profile; skinned characters keep the camera term, as before.");
+        Log::get().note("skin join: visual.character_motion off: the second skin stands down in the flat profile; skinned characters keep the camera term, as before.");
     }
     return true;
 }

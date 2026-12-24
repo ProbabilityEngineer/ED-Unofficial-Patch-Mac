@@ -1672,8 +1672,8 @@ inline bool uiLayerRippleLiveFor(bool temporal, bool jitterAsShipped, bool stood
     return temporal && jitterAsShipped && !stoodDown;
 }
 inline const char* uiLayerNotLiveReasonFor(float target, bool temporal, bool jitterAsShipped, bool stoodDown) {
-    if (!(target > 0.0f)) return "fix.ui_quality is off";
-    if (!temporal) return "no temporal mode is on (fix.temporal_aa is off)";
+    if (!(target > 0.0f)) return "performance.ui_quality is off";
+    if (!temporal) return "no temporal mode is on (performance.temporal_aa is off)";
     if (!jitterAsShipped) return "the eye jitter is not as shipped";
     if (stoodDown) return "the layer stood down for the session";
     return nullptr;

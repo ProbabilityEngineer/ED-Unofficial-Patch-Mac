@@ -185,7 +185,7 @@ mfx::ContextExt1 *extension(ID3D11DeviceContext *ctx, const char **why) {
         if (why) *why = c.reason;
         if (!g_saidInterface) {
             g_saidInterface = true;
-            Log::get().note("MFX: DXMT temporal interface unavailable (%s); fix.temporal_aa = mfx is inert on this "
+            Log::get().note("MFX: DXMT temporal interface unavailable (%s); performance.temporal_aa = mfx is inert on this "
                             "device. MetalFX is reached through DXMT's own interface, not a vendor extension.",
                             c.reason);
         }
@@ -571,7 +571,7 @@ mfx::ContextExt5 *frameInterpExt5(ID3D11DeviceContext *ctx) {
 }
 
 int parseFrameInterpMode() {
-    const std::string v = Config::get().getString("fix.frame_interpolation", "off");
+    const std::string v = Config::get().getString("performance.frame_interpolation", "off");
     if (_stricmp(v.c_str(), "auto") == 0) return 1;
     if (_stricmp(v.c_str(), "on") == 0 || v == "1" || _stricmp(v.c_str(), "true") == 0) return 2;
     return 0;

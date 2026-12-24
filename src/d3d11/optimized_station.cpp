@@ -3070,13 +3070,13 @@ void concourseNamesOnlyRecord(uintptr_t record) noexcept {
 
 // Once, at install: reads fix.optimized_stations (on in VR, off in flat; the flat profile does not read it).
 void optimizedStationInstall(bool flatProfile) {
-    const std::string text = Config::get().getString("fix.optimized_stations", "on");
+    const std::string text = Config::get().getString("performance.optimized_stations", "on");
     const bool on = text != "off";
     g_setting.store(on, std::memory_order_release);
     g_summaryStartMs = GetTickCount64();
     g_flatProfile.store(flatProfile, std::memory_order_relaxed);
     if (on) applySetting(true, 0);
-    Log::get().note("optimized station: fix.optimized_stations = %s (%s).", on ? "on" : "off",
+    Log::get().note("optimized station: performance.optimized_stations = %s (%s).", on ? "on" : "off",
                     flatProfile ? "flat profile" : "VR profile");
 }
 
@@ -3462,7 +3462,7 @@ void concoursePoll(uint64_t now) {
     }
     // How much of the view a window fills when it clears: the shipped share at fix.station_window_distance's 100, unless diag.concourse_clear_share names a number.
     float clearPct = cc::windowClearPercent(20.0f,
-                                            cfg.getIntInRange("fix.station_window_distance", cc::kWindowDistanceDefault, cc::kWindowDistanceMin, cc::kWindowDistanceMax));
+                                            cfg.getIntInRange("performance.station_window_distance", cc::kWindowDistanceDefault, cc::kWindowDistanceMin, cc::kWindowDistanceMax));
     {
         const std::string clearText = cfg.getString("diag.concourse_clear_share", "auto");
         char* end = nullptr;
@@ -3472,7 +3472,7 @@ void concoursePoll(uint64_t now) {
     if (!(clearPct > 0.0f)) clearPct = 0.0f;
     if (clearPct > 100.0f) clearPct = 100.0f;
     if (!g_concEnterSeen || clearPct / 100.0f != g_concEnterShare) {
-        Log::get().note("concourse cull: a window clears at %.1f percent of the view (fix.station_window_distance, or diag.concourse_clear_share; 0 never clears)", static_cast<double>(clearPct));
+        Log::get().note("concourse cull: a window clears at %.1f percent of the view (performance.station_window_distance, or diag.concourse_clear_share; 0 never clears)", static_cast<double>(clearPct));
         g_concEnterSeen = true;
         g_concEnterShare = clearPct / 100.0f;
     }
@@ -3487,9 +3487,9 @@ void concoursePoll(uint64_t now) {
     }
     // fix.skip_rooms_behind_doors: the door rule, its own switch under Optimized stations (anything but "off" is on). Off, the rule stands down whatever its hotkey says.
     {
-        const bool doorsOn = cfg.getString("fix.skip_rooms_behind_doors", "on") != "off";
+        const bool doorsOn = cfg.getString("performance.skip_rooms_behind_doors", "on") != "off";
         if (!g_doorsSettingSeen || doorsOn != g_doorsSetting) {
-            Log::get().note("concourse doors: fix.skip_rooms_behind_doors = %s", doorsOn ? "on" : "off");
+            Log::get().note("concourse doors: performance.skip_rooms_behind_doors = %s", doorsOn ? "on" : "off");
             g_doorsSettingSeen = true;
             g_doorsSetting = doorsOn;
         }
@@ -3668,7 +3668,7 @@ void concourseSettingOffTick(uint64_t now) {
     if (g_camHooked && g_camMode != 0) {
         g_camMode = 0;
         concourseCameraTestControl(0, false, false);
-        Log::get().note("concourse camera test: fix.optimized_stations is off: the mode is off");
+        Log::get().note("concourse camera test: performance.optimized_stations is off: the mode is off");
     }
     g_liftWasOn = false;
     g_concWasCull = false;
@@ -3684,7 +3684,7 @@ void concourseSettingOffTick(uint64_t now) {
     concoursePaneSetFeed(ConcoursePaneFeed{});
     if ((g_concKeyOn || wasActive) && !g_concSettingOffLogged) {
         g_concSettingOffLogged = true;
-        Log::get().note("concourse cull: off (fix.optimized_stations is off; the cull is part of it)");
+        Log::get().note("concourse cull: off (performance.optimized_stations is off; the cull is part of it)");
     } else if (!g_concKeyOn && !wasActive) {
         g_concSettingOffLogged = false;
     }
@@ -4473,7 +4473,7 @@ void concourseTick(uint64_t now, uint32_t frame) {
         g_doorMode = cc::doorRuleNext(g_doorMode);
         Log::get().note("concourse doors: the rule is %s by hotkey.concourse_room_test%s%s", cc::doorRuleName(g_doorMode),
                         g_concLayout->slabCuts > 0 ? "" : " (this room has no doors known, so it does nothing here)",
-                        g_doorsSetting ? "" : " (fix.skip_rooms_behind_doors is off, so it stays off)");
+                        g_doorsSetting ? "" : " (performance.skip_rooms_behind_doors is off, so it stays off)");
         char text[64];
         std::snprintf(text, sizeof(text), "Doors: %s%s", cc::doorRuleName(g_doorMode), g_doorsSetting ? "" : " (setting off)");
         concoursePaneQueueToast(text);
@@ -5127,7 +5127,7 @@ void optimizedStationFrame(uint32_t frame) {
 void optimizedStationFrameBody(uint32_t frame) {
     if (++g_settingPoll >= kSettingPollFrames) {
         g_settingPoll = 0;
-        const std::string text = Config::get().getString("fix.optimized_stations", "on");   // on in VR and in flat (built v14.34)
+        const std::string text = Config::get().getString("performance.optimized_stations", "on");   // on in VR and in flat (built v14.34)
         const bool on = text != "off";
         if (on != g_setting.load(std::memory_order_acquire)) {
             g_setting.store(on, std::memory_order_release);

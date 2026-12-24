@@ -300,8 +300,8 @@ void netKeepaliveInstall() noexcept {
     if (!g_ran.compare_exchange_strong(expected, true)) return;
 
     // Fast login (fix.fast_login, the F8 Performance tab), off by default: read here, once, so a change takes a restart.
-    if (!Config::get().getBool("fix.fast_login", false)) {
-        Log::get().note("connection reuse: off (fix.fast_login, Fast Login in F8); the game's loading is untouched");
+    if (!Config::get().getBool("performance.fast_login", false)) {
+        Log::get().note("connection reuse: off (performance.fast_login, Fast Login in F8); the game's loading is untouched");
         return;
     }
     if (!gameBuildKnown()) {

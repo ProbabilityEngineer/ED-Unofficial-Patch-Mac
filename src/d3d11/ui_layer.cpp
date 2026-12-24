@@ -233,7 +233,7 @@ void weaponsStandDown(const char* why) {
     g_weaponsBackOffNo = g_flatBackOffs;
     Log::get().note("sharp weapons: stands down for %llu s (back-off %u this session) -- %s. The weapons fire (and the scope's gunsight mark) is drawn in the scene as it always was (the "
                     "rest of the layer is unaffected). It re-arms by itself after the back-off, and a failure in a row backs off longer (2 s, 4, 8, 16, then 30 s); "
-                    "turning fix.ui_quality off and on re-arms it at once.",
+                    "turning performance.ui_quality off and on re-arms it at once.",
                     static_cast<unsigned long long>(ms / 1000), g_flatBackOffs, why ? why : "a refusal");
 }
 
@@ -289,7 +289,7 @@ void rippleStandDown(const char* why, bool permanent = false) {
     g_rippleBackOffNo = g_flatBackOffs;
     Log::get().note("shield ripple: stands down for %llu s (back-off %u this session) -- %s. The game's 820E draw stays in the scene as it always was (the rest of the "
                     "layer is unaffected). It re-arms by itself after the back-off, and a failure in a row backs off longer (2 s, 4, 8, 16, then 30 s); "
-                    "turning fix.ui_quality off and on re-arms it at once.",
+                    "turning performance.ui_quality off and on re-arms it at once.",
                     static_cast<unsigned long long>(ms / 1000), g_flatBackOffs, why ? why : "a refusal");
 }
 
@@ -314,7 +314,7 @@ void standDown(const char* why) {
         Log::get().note(
             "ui quality: the layer stands down until the next native render-mode change -- %s. The UI goes into "
             "the game's frame as before (and gets the UI depth and reactive mask again); the "
-            "panels stay as they are. Turning fix.ui_quality off and on re-arms it at once.",
+            "panels stay as they are. Turning performance.ui_quality off and on re-arms it at once.",
             why ? why : "a refusal");
         return;
     }
@@ -2488,7 +2488,7 @@ bool beginInner(ID3D11DeviceContext* ctx, int which) {
                 g_holoReliefNoted[slot] = true;
                 g_holoReliefSourceNoted[source] = true;
                 Log::get().note("crisp holo remap: relief radius applied to PS %016llX (VS %016llX): k %.4f (layer %ux%u over the game's %ux%u), cb1[120].z %.4f from %s, "
-                                "radius factor %.4f = k x max(z, 1); said once per program (fix.ui_quality off draws the game's own shader).",
+                                "radius factor %.4f = k x max(z, 1); said once per program (performance.ui_quality off draws the game's own shader).",
                                 static_cast<unsigned long long>(g_draw.holoPsHash), static_cast<unsigned long long>(ui_holo_remap::kVs),
                                 1.0 / std::sqrt(double(holoParams.x) * double(holoParams.y)), layerW, layerH, g_draw.targetW, g_draw.targetH,
                                 static_cast<double>(sceneZ), ui_holo_remap::reliefSourceName(source), static_cast<double>(holoParams.relief));
@@ -3440,7 +3440,7 @@ bool mapsGate(uint64_t now, uint64_t gateFrame, bool today, bool known, bool onF
     }
     if (keyOn && !smLive) {
         ++m.win.notLive;
-        mapsNoteNotLive("screen motion is not live (fix.temporal_aa is off, or it stood down)");
+        mapsNoteNotLive("screen motion is not live (performance.temporal_aa is off, or it stood down)");
     } else if (keyOn) {
         m.notLiveWhy = nullptr;
     }
@@ -3625,7 +3625,7 @@ std::string sceneLineLayerText(UiLayerFamily family, double frames) {
 void logSharpWeapons() {
     if (!g_weaponsLive) {
         Log::get().note("sharp weapons: not live this window (%s).",
-                        !g_temporal ? "fix.temporal_aa is off" : "the weapons path stood down for the session");
+                        !g_temporal ? "performance.temporal_aa is off" : "the weapons path stood down for the session");
         return;
     }
     const double frames = g_win.frames ? static_cast<double>(g_win.frames) : 1.0;
@@ -3995,13 +3995,13 @@ void uiLayerConfigure(Config& cfg) {
     // The fallback, for an ini with no such line (a hand-copied DLL over an old
     // file, a deleted line), is the shipped default: 100 since 2026-09-29. A line
     // that is present and not off/100/125/150/200 is refused below and reads as off.
-    const std::string text = cfg.getString("fix.ui_quality", "100");
+    const std::string text = cfg.getString("performance.ui_quality", "100");
     bool recognized = true;
     const char* newSpelling = nullptr;
     const float target = uiQualityParse(text.c_str(), &recognized, &newSpelling);
     if (newSpelling && !g_aliasNoted) {
         g_aliasNoted = true;
-        Log::get().note("ui quality: fix.ui_quality = %s is the first spelling, read as %s (%s); write "
+        Log::get().note("ui quality: performance.ui_quality = %s is the first spelling, read as %s (%s); write "
                         "ui_quality = %s -- the old one is read for this release only.",
                         text.c_str(), newSpelling, uiQualityLabel(target), newSpelling);
     }
@@ -4010,7 +4010,7 @@ void uiLayerConfigure(Config& cfg) {
         static bool clampNoted = false;
         if (!clampNoted) {
             clampNoted = true;
-            Log::get().note("ui quality: fix.ui_quality = 200 is above the 150%% ceiling and is read as 150%%.");
+            Log::get().note("ui quality: performance.ui_quality = 200 is above the 150%% ceiling and is read as 150%%.");
         }
     }
     g_hudAaVr = HudAaMode::kOff;
@@ -4046,7 +4046,7 @@ void uiLayerConfigure(Config& cfg) {
         g_rippleNoted = true;
         Log::get().note("shield ripple: on -- the game's 820E draw is taken out of the scene and re-issued into a displacement layer; the door rewrites "
                         "the upscaled picture over the bubble from it, before the weapons/HUD composite%s",
-                        temporal ? "." : "; it waits: fix.temporal_aa is off, and the layer is composited at that pass's door.");
+                        temporal ? "." : "; it waits: performance.temporal_aa is off, and the layer is composited at that pass's door.");
     }
     {
         const bool changedSharp = !g_sharpNoted || temporal != g_sharpNotedTemporal || (target > 0.0f) != g_sharpNotedQuality;
@@ -4055,11 +4055,11 @@ void uiLayerConfigure(Config& cfg) {
             g_sharpNotedTemporal = temporal;
             g_sharpNotedQuality = target > 0.0f;
             Log::get().note(
-                "sharp weapons: on (fix.ui_quality is %s and independent) -- the weapons fire (beams and bolts, multicannon "
+                "sharp weapons: on (performance.ui_quality is %s and independent) -- the weapons fire (beams and bolts, multicannon "
                 "rounds, the shield strike's additive part) is drawn into its own additive HDR layer at the upscaled picture's size and "
                 "composited after the upscale, by tonemap difference T(F_up + L) - T(F_up) through the game's own tonemap draw%s.",
                 target > 0.0f ? "on" : "off",
-                temporal ? "" : "; it waits: fix.temporal_aa is off, and the layer is composited at that pass's door");
+                temporal ? "" : "; it waits: performance.temporal_aa is off, and the layer is composited at that pass's door");
         }
     }
     uiSurfacesSetTarget(target);
@@ -4068,7 +4068,7 @@ void uiLayerConfigure(Config& cfg) {
     if (!changed) return;
     g_keyNoted = true;
     if (!recognized) {
-        Log::get().note("ui quality: fix.ui_quality = '%s' is not off, 100, 125, 150 or 200 -- off.",
+        Log::get().note("ui quality: performance.ui_quality = '%s' is not off, 100, 125, 150 or 200 -- off.",
                         text.c_str());
         return;
     }
@@ -5553,7 +5553,7 @@ void rippleIdleTick() {
 // has a zero form; a window with no 820E draw says so.
 void logShieldRipple() {
     if (!g_rippleLive) {
-        Log::get().note("shield ripple: not live this window (%s).", !g_temporal ? "fix.temporal_aa is off" : "stood down for the session");
+        Log::get().note("shield ripple: not live this window (%s).", !g_temporal ? "performance.temporal_aa is off" : "stood down for the session");
         return;
     }
     const double frames = g_win.frames ? static_cast<double>(g_win.frames) : 1.0;
@@ -5635,7 +5635,7 @@ bool crispCoveragePass(ID3D11DeviceContext* ctx, Eye& e, int eye, uint64_t seq) 
         const bool triedBefore = g_crispDeferredTried;
         if (!crispCoverageContextReady(ctx)) {
             if (triedBefore) return false;
-            Log::get().note("crisp hud: no deferred context for the coverage pass; the crisp-HUD half of fix.ui_quality "
+            Log::get().note("crisp hud: no deferred context for the coverage pass; the crisp-HUD half of performance.ui_quality "
                             "stands down (the cockpit HUD is drawn as it always was).");
             crispStandDown("no deferred context for the coverage pass");
             return false;
@@ -6370,7 +6370,7 @@ void uiLayerCrispToneEnd(ID3D11DeviceContext* ctx) {
         retireFailedCrispCoverage(e, seq);
         if (!g_crispStoodDown) {
             Log::get().note("crisp hud: the coverage pass failed; the HUD misses this frame, and "
-                            "the crisp-HUD half of fix.ui_quality stands down (the cockpit HUD is drawn as it always "
+                            "the crisp-HUD half of performance.ui_quality stands down (the cockpit HUD is drawn as it always "
                             "was).");
             crispStandDown("the coverage pass failed");
         }
@@ -6909,7 +6909,7 @@ void settleIssueFence(ID3D11DeviceContext* ctx) {
     case ui_holo_remap::Settle::kSettled:
         Log::get().note("ui quality: the hologram shader/b13 the layer could not put back was restored at the "
                         "frame boundary (after %u failed boundaries) -- game draws resume; the layer stays "
-                        "stood down (turning fix.ui_quality off and on re-arms it).", failedBefore);
+                        "stood down (turning performance.ui_quality off and on re-arms it).", failedBefore);
         break;
     case ui_holo_remap::Settle::kFailOpen:
         Log::get().note("ui quality: the hologram shader/b13 could NOT be put back in %u frame boundaries -- "
@@ -7048,7 +7048,7 @@ void uiLayerFrameBoundary(ID3D11DeviceContext* ctx) {
         Log::get().note("ui quality: layer: not live -- both eyes' layers and composite outputs "
                         "released.");
     } else if (detail::g_uiLayerLive && !detail::g_uiQualityLive && releaseQualityOnlyLayers()) {
-        Log::get().note("ui quality: layer: fix.ui_quality is off and the weapons fire on -- the interface's HDR layers, transmittance and depth "
+        Log::get().note("ui quality: layer: performance.ui_quality is off and the weapons fire on -- the interface's HDR layers, transmittance and depth "
                         "targets released; the weapons layer and the 8-bit layer it composites through stay.");
     }
     uiSurfacesFrameBoundary();

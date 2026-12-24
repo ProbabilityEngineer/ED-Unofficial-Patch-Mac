@@ -2437,7 +2437,7 @@ bool uiDepthIsExcluded(uint64_t vsHash) {
 void uiDepthConfigure(Config& cfg) {
     g_cockpitMetres = kTemporalShipMetres;
     // UI and smoke depth are required inputs of every temporal mode.
-    const std::string aa = cfg.getString("fix.temporal_aa", "off");
+    const std::string aa = cfg.getString("performance.temporal_aa", "off");
     g_passOn = temporalModeEnabledFor(aa, true);
     g_keyOn = g_passOn;
     // The legacy fixed bias is NVIDIA-only. Coverage and adaptive history
@@ -2807,7 +2807,7 @@ static bool classifyEyeDraw(ID3D11DeviceContext* ctx, classifiermemo::Exit* exit
         noteFamily(h, ph, h == kHoloGuiFxOffVs || h == kHoloNoShadowVs
                               ? "the cockpit holo panel with Disable GUI effects on, or close to a planet's surface: no depth stand-in "
                                 "(its output signature is not the stand-in's input); the UI layer takes it out of the scene, and "
-                                "with fix.ui_quality off it is left alone and still swims"
+                                "with performance.ui_quality off it is left alone and still swims"
                               : "samples a learned surface but has no depth shader of "
                                 "its own yet, and none of this build's stands in; "
                                 "left alone -- this composite still swims");

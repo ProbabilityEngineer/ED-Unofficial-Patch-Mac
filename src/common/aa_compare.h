@@ -74,7 +74,7 @@ struct Machine {
         menuEditMs = nowMs;
     }
 
-    // Between presses, every frame. `overrideInForce` is Config::hasRuntimeOverride("fix.temporal_aa").
+    // Between presses, every frame. `overrideInForce` is Config::hasRuntimeOverride("performance.temporal_aa").
     Seen observe(const std::string& configured, bool overrideInForce, uint64_t nowMs) {
         if (!off) return Seen::Nothing;
         if (!overrideInForce) {

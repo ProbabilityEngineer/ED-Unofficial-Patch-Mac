@@ -25,7 +25,7 @@ namespace edvr {
 template <typename Cfg>
 inline std::string readTextureLodBiasKey(const Cfg& cfg, bool flatProfile) {
     const std::string temporalMode =
-        flatProfile ? cfg.requestedTemporalMode() : cfg.getString("fix.temporal_aa", "off");
+        flatProfile ? cfg.requestedTemporalMode() : cfg.getString("performance.temporal_aa", "off");
     const bool temporal = temporalModeEnabledFor(temporalMode, flatProfile);
     return cfg.getString("advanced.texture_lod_bias", temporal ? "auto" : "0");
 }

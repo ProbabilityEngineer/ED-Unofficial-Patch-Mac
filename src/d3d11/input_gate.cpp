@@ -2156,10 +2156,10 @@ void inputGateMouseRecentreTick() {
     static uint64_t s_recentres = 0, s_windowStart = 0;
     static uint64_t s_windowCount = 0;
     static int s_loggedState = -1;
-    const bool on = runtimeFeaturesAllowed() && Config::get().getBool("fix.mouse_recentre", false);
+    const bool on = runtimeFeaturesAllowed() && Config::get().getBool("controls.mouse_recentre", false);
     if (s_loggedState != int(on)) {
         s_loggedState = int(on);
-        Log::get().note("mouse: fix.mouse_recentre %s: %s", on ? "on" : "off",
+        Log::get().note("mouse: controls.mouse_recentre %s: %s", on ? "on" : "off",
                         on ? "while Elite has the focus and the cursor is hidden, a cursor near the window's edge goes back to its centre"
                            : "the hidden cursor is left where Elite and Wine put it");
     }
@@ -2193,7 +2193,7 @@ void inputGateMouseRecentreTick() {
     const uint64_t now = GetTickCount64();
     if (s_recentres == 1) {
         Log::get().note("mouse: the hidden cursor reached %ld,%ld near the edge of the %ldx%ld window at %ld,%ld; put back to %ld,%ld "
-                        "(fix.mouse_recentre; dinput reads=%llu, spikes trimmed=%llu, WM_MOUSEMOVE=%u, WM_INPUT=%u; counted every 60 s from here)",
+                        "(controls.mouse_recentre; dinput reads=%llu, spikes trimmed=%llu, WM_MOUSEMOVE=%u, WM_INPUT=%u; counted every 60 s from here)",
                         p.x, p.y, w, h, client.left, client.top, targetX, targetY,
                         static_cast<unsigned long long>(g_gameMouseReads.load(std::memory_order_relaxed)),
                         static_cast<unsigned long long>(g_mouseSpikesTrimmed.load(std::memory_order_relaxed)),

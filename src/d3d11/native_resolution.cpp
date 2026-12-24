@@ -102,26 +102,38 @@ WindowCount gameWindows() {
     return c;
 }
 
-// advanced.native_resolution, read before Config opens (the game measures the display before ED-UP starts): the flat
-// profile's settings file beside the DLL, edup-flat.ini or else the legacy edvr-flat.ini, as Config chooses it.
-// GetPrivateProfileStringW needs no ED-UP state. On (the default, 2026-12-10) when neither file holds the key.
-bool earlySettingOn(const std::wstring& dir) {
-    if (dir.empty()) return true;
+// Read an early flat INI string before Config opens (the game measures the display before ED-UP starts).
+std::string earlyFlatIniString(const std::wstring& dir, const wchar_t* section, const wchar_t* key,
+                               const wchar_t* def) {
+    if (dir.empty()) {
+        std::string d;
+        for (const wchar_t* p = def; *p; ++p) d.push_back(*p < 128 ? static_cast<char>(*p) : '?');
+        return d;
+    }
     for (const wchar_t* name : {L"edup-flat.ini", L"edvr-flat.ini"}) {
         const std::wstring path = dir + L"\\" + name;
         if (GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES) continue;
-        wchar_t wide[32] = {};
-        GetPrivateProfileStringW(L"advanced", L"native_resolution", L"on", wide, 32, path.c_str());
-        char text[32] = {};
-        for (int i = 0; i < 31 && wide[i]; ++i) text[i] = wide[i] < 128 ? static_cast<char>(wide[i]) : '?';
-        return nativeres::settingOn(text);
+        wchar_t wide[64] = {};
+        GetPrivateProfileStringW(section, key, def, wide, 64, path.c_str());
+        std::string text;
+        for (int i = 0; i < 63 && wide[i]; ++i) text.push_back(wide[i] < 128 ? static_cast<char>(wide[i]) : '?');
+        return text;
     }
-    return true;
+    std::string d;
+    for (const wchar_t* p = def; *p; ++p) d.push_back(*p < 128 ? static_cast<char>(*p) : '?');
+    return d;
+}
+
+bool earlySettingOn(const std::wstring& dir) {
+    // Check performance.native_resolution first, falling back to legacy advanced.native_resolution.
+    const std::string perfVal = earlyFlatIniString(dir, L"performance", L"native_resolution", L"");
+    if (!perfVal.empty()) return nativeres::settingOn(perfVal.c_str());
+    return nativeres::settingOn(earlyFlatIniString(dir, L"advanced", L"native_resolution", L"on").c_str());
 }
 
 struct EarlyDpiResult {
     const char* firstQuery = nullptr;   // null: nativeResolutionStartup ran before any hooked screen query
-    bool settingOn = false;             // advanced.native_resolution as read here
+    bool settingOn = false;             // performance.native_resolution as read early
     RuntimeProfile profile = RuntimeProfile::Passthrough;
     nativeres::Awareness before = nativeres::Awareness::Unknown;
     nativeres::Awareness after = nativeres::Awareness::Unknown;
@@ -143,13 +155,13 @@ BOOL CALLBACK dpiOnceCallback(PINIT_ONCE, PVOID param, PVOID*) {
     const char* api = static_cast<const char*>(param);
     EarlyDpiResult r{};
     r.firstQuery = api;
+    const std::wstring modDir = g_moduleDir ? std::wstring(g_moduleDir) : std::wstring();
     if (api) {
-        const std::wstring modDir = g_moduleDir ? std::wstring(g_moduleDir) : std::wstring();
         r.profile = runtimeProfileEvaluate(modDir, executableDirectory()).active;
     } else {
         r.profile = runtimeProfileValue();
     }
-    r.settingOn = earlySettingOn(g_moduleDir ? std::wstring(g_moduleDir) : std::wstring());
+    r.settingOn = earlySettingOn(modDir);
     const User32Dpi u = resolveUser32();
     r.before = processAwareness(u);
     r.action = nativeres::decide(r.profile == RuntimeProfile::Flat, r.settingOn, r.before);
@@ -254,14 +266,14 @@ void nativeResolutionStartup() {
                         g_patchesApplied);
     }
     // The same key through Config, now that it is open: a change after the early read applies at the next start.
-    const bool configOn = nativeres::settingOn(Config::get().getString("advanced.native_resolution", "on").c_str());
+    const bool configOn = nativeres::settingOn(Config::get().getString("performance.native_resolution", "on").c_str());
     if (configOn != r.settingOn)
-        Log::get().note("native resolution: advanced.native_resolution now reads %s, but it was %s when the game first "
+        Log::get().note("native resolution: performance.native_resolution now reads %s, but it was %s when the game first "
                         "measured the display; the change applies at the next start.", configOn ? "on" : "off",
                         r.settingOn ? "on" : "off");
     switch (r.action) {
     case nativeres::Action::Off:
-        Log::get().note("native resolution: off (advanced.native_resolution = off); the game stays %s, as Wine starts it.",
+        Log::get().note("native resolution: off (performance.native_resolution = off); the game stays %s, as Wine starts it.",
                         nativeres::awarenessName(r.before));
         return;
     case nativeres::Action::NotFlat:

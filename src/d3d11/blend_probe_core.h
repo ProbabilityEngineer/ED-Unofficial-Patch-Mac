@@ -234,7 +234,7 @@ inline const char* refusalText(Refusal r) noexcept {
         case Refusal::kQueriesUnanswered:
             return "some coverage queries had not answered by the time the report was written; those rows show cov=?";
         case Refusal::kNoGrid:
-            return "no motion grid: the temporal pass staged none in the captured frames (fix.temporal_aa is off, the upscaler "
+            return "no motion grid: the temporal pass staged none in the captured frames (performance.temporal_aa is off, the upscaler "
                    "path is not the NVIDIA one, or the pass never reached eye 0)";
         default: return "";
     }

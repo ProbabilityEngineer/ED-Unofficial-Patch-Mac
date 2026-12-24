@@ -171,7 +171,7 @@ import sys
 # on. [visual] (2026-10-22) is the exception that is exposed: it holds the options
 # that change how the picture looks, which somebody does come here to turn on, and
 # its keys are user settings exactly as [fix]'s are.
-EXPOSED_SECTIONS = ('fix', 'visual')
+EXPOSED_SECTIONS = ('fix', 'performance', 'visual', 'controls', 'debug')
 # Individual keys outside EXPOSED_SECTIONS that also belong in the installer's
 # desktop settings window (the menu hotkey is the one key someone needs to reach
 # from the desktop when F8 clashes with another app before ever opening the menu).
@@ -181,7 +181,7 @@ EXPOSED_KEYS = ('hotkey.menu',)
 # key is its LABEL and its CHOICES in the in-headset menu, so that demoting a
 # setting from [fix] to [experimental] costs it its tier and its page but not
 # the words somebody already wrote for it.
-UI_SECTIONS = ('fix', 'visual', 'advanced', 'experimental', 'menu', 'hotkey')
+UI_SECTIONS = ('fix', 'performance', 'visual', 'controls', 'debug', 'advanced', 'experimental', 'menu', 'hotkey')
 # [hotkey] is the one section whose keys are rows by annotation alone, and whose
 # TIER is the annotation that carries the `hotkey` token (2026-10-08, the F8
 # menu's Hotkeys page): a `# ui:` line is a row everyone sees, a `# dev:` line is a
@@ -194,7 +194,7 @@ HOTKEY_PAGE = 'hotkeys'
 # [menu] keys anyone would reach for while wearing the headset. All are Fix
 # tier: none is a developer instrument, and none is hidden behind
 # menu.developer.
-MENU_ROW_SECTIONS = ('fix', 'visual', 'menu')
+MENU_ROW_SECTIONS = ('fix', 'performance', 'visual', 'controls', 'debug', 'menu')
 # Exceptions: [advanced] keys that carry a `menu <page>` token on their ui: line and are rows of the in-headset menu for everyone (Fix tier), not
 # developer-tier rows. The flat profile's Debug tab (2026-10-16): two toggles every flat user may reach, labelled debug. Flat-only keys, so VR's
 # developer tier loses nothing by their having no row of their own there. Their page is `debug`, which only the flat panel builds.
@@ -922,7 +922,7 @@ def run(root, out, check):
     # the tab's rows are [fix] and [menu] keys ([menu] since 2026-11-19: menu.monitor_panel_view, the flat monitor panel's view).
     flatOnly = [s for s in settings if s.menuPage == FLAT_PERFORMANCE_PAGE]
     if flatOnly:
-        wrongSection = [s for s in flatOnly if s.section not in ('fix', 'menu')]
+        wrongSection = [s for s in flatOnly if s.section not in ('fix', 'performance', 'menu')]
         if wrongSection:
             print('gen_settings_schema: ERROR: `menu %s` belongs to a [fix] or [menu] setting: the flat Performance tab '
                   'lists [fix] and [menu] rows (the Visual and Debug tabs have their own tokens).' % FLAT_PERFORMANCE_PAGE)
@@ -2034,7 +2034,7 @@ def self_test():
     name = 'visual-dev-line-refused'
     said = case(name, '[visual]\n# A glow. Live.\n# dev: choices a, b\nglow = a\n',
                 {'a.cpp': 'std::string g = cfg.getString("visual.glow", "a");\n'}, 1)
-    expect_in(name, said, 'a dev: line belongs outside [fix]/[visual]')
+    expect_in(name, said, 'a dev: line belongs outside [fix]/[performance]/[visual]/[controls]/[debug]')
     name = 'visual-key-nothing-reads'
     said = case(name, '[visual]\n# A glow. Live.\n# ui: Glow | choices 100, 125 | live | menu visual\nglow = 100\n',
                 {'a.cpp': 'int unrelated = 0;\n'}, 1)

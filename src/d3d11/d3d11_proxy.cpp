@@ -499,6 +499,8 @@ BOOL CALLBACK initOnceCallback(PINIT_ONCE, PVOID, PVOID*) {
     if (seeded == edvr::SeedIniResult::Created) {
         edvr::Log::get().note("%s: no settings file found; created default %s at %S",
                               cfg.iniName(), cfg.iniName(), cfg.path().c_str());
+    } else if (seeded == edvr::SeedIniResult::AlreadyExists) {
+        cfg.normalizeFlatIniIfNeeded();
     } else if (seeded == edvr::SeedIniResult::Failed) {
         edvr::Log::get().note("WARNING: no settings file found and creating default %s at %S failed (err=%lu)",
                               cfg.iniName(), cfg.path().c_str(), static_cast<unsigned long>(seedErr));
