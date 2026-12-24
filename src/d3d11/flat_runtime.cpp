@@ -767,10 +767,10 @@ struct State {
     FlatLivePhase phase;
     Ptr<ID3D11Resource> phaseDepth,phaseHdr;
     bool frameCoverage = true, temporalAccepted = false;
-    // advanced.temporal_aa_jitter_phases as of the last read (8 to 64, default 8), and the one value the log has said it could not use,
+    // advanced.temporal_aa_jitter_phases as of the last read (auto or 8 to 64, default auto), and the one value the log has said it could not use,
     // so a bad value is said once and not every frame. The count a frame runs is flatCameraPhaseCount(route, jitterPhases).
     uint32_t jitterPhases = kTemporalJitterCount;
-    bool jitterPhasesBadSaid = false; int jitterPhasesBad = 0;
+    bool jitterPhasesBadSaid = false; std::string jitterPhasesBad;
     uint32_t phaseWidth = 0, phaseHeight = 0;
     uint64_t jitteredFrames = 0, jitterDraws = 0, jitterDispatches = 0, jitterRefusals = 0;
     const char* jitterReason = "warming";
@@ -5028,43 +5028,58 @@ void flatRuntimePresent(IDXGISwapChain* swap, uint64_t frame, HRESULT hr, UINT f
             s.prefix.unsupportedFamilyDraws!=0,s.frameVetoByFamily);
     }
     s.frameVetoByFamily=false;
-    // The jitter cycle's length, read live (advanced.temporal_aa_jitter_phases: a whole number from 8 to 64, default 8).
-    // A value the cycle cannot use reads as 8: one Config could not parse says so itself (once), and one outside the range is said here, once
-    // per value. A change starts a new cycle, so the phase and the resolver's history restart as the jitter toggle's do, and the log names it.
+    // The jitter cycle's length, read live (advanced.temporal_aa_jitter_phases: auto or a whole number from 8 to 64, default auto).
+    // "auto" picks ceil(8 * scale^2) from the active render and evaluation sizes (8 at native, 32 at 0.5x, 70 at 0.34x, 72 at 1/3x).
+    // An unusable value falls back to auto and is logged once per distinct string. A change starts a new cycle, so the phase and
+    // the resolver's history restart as the jitter toggle's do, and the log names it.
     {
-        const int asked=Config::get().getInt("advanced.temporal_aa_jitter_phases",8);
-        bool usable=false;
-        const uint32_t configured=temporalJitterPhases(asked,&usable);
-        uint32_t phases=configured;
+        const std::string asked=Config::get().getString("advanced.temporal_aa_jitter_phases","auto");
+        const TemporalJitterPhasesSetting setting=temporalParseJitterPhases(asked.c_str());
+        uint32_t phases=setting.fixed;
         uint32_t xessMinimum=kTemporalJitterCount;
-        if(s.engine==FlatMonoResolveMode::Xess && s.haveResolvePlan) {
+        uint32_t autoRenderW=0,autoRenderH=0,autoEvalW=0,autoEvalH=0;
+        bool usedAuto=false;
+        if(s.haveResolvePlan) {
             const auto& plan=s.plannedResolve;
             const auto route=flatResolveRoute(plan.mode,plan.renderWidth,plan.renderHeight,
                                               plan.outputWidth,plan.outputHeight);
             if(!route.refused) {
                 const uint32_t evalW=plan.evalWidth&&plan.evalHeight?plan.evalWidth:route.evalWidth;
                 const uint32_t evalH=plan.evalWidth&&plan.evalHeight?plan.evalHeight:route.evalHeight;
-                xessMinimum=temporalXessJitterPhases(kTemporalJitterCount,
-                    plan.renderWidth,plan.renderHeight,evalW,evalH);
-                phases=temporalXessJitterPhases(configured,
-                    plan.renderWidth,plan.renderHeight,evalW,evalH);
+                if(setting.automatic) {
+                    phases=temporalAutoJitterPhases(plan.renderWidth,plan.renderHeight,evalW,evalH);
+                    autoRenderW=plan.renderWidth;autoRenderH=plan.renderHeight;
+                    autoEvalW=evalW;autoEvalH=evalH;
+                    usedAuto=true;
+                } else if(s.engine==FlatMonoResolveMode::Xess) {
+                    xessMinimum=temporalXessJitterPhases(kTemporalJitterCount,
+                        plan.renderWidth,plan.renderHeight,evalW,evalH);
+                    phases=temporalXessJitterPhases(setting.fixed,
+                        plan.renderWidth,plan.renderHeight,evalW,evalH);
+                }
             }
         }
-        if(!usable) {
+        if(!setting.usable) {
             if(!s.jitterPhasesBadSaid || s.jitterPhasesBad!=asked) {
                 s.jitterPhasesBadSaid=true;s.jitterPhasesBad=asked;
-                Log::get().note("flat jitter: advanced.temporal_aa_jitter_phases = %d is outside %u..%u, so the default %u is used",
-                    asked,kTemporalJitterPhasesMin,kTemporalJitterPhasesMax,kTemporalJitterCount);
+                Log::get().note("flat jitter: advanced.temporal_aa_jitter_phases = '%s' is not auto or %u..%u, so auto is used",
+                    asked.c_str(),kTemporalJitterPhasesMin,kTemporalJitterPhasesMax);
             }
         } else s.jitterPhasesBadSaid=false;
         if(phases!=s.jitterPhases) {
             const FlatCameraRoute route=flatCameraInjectRoute();
-            Log::get().note("flat jitter: the cycle is %u phases (advanced.temporal_aa_jitter_phases, was %u); the %s camera route runs %u; "
-                            "the phase and the resolver's history restart",
-                phases,s.jitterPhases,flatCameraRouteName(route),flatCameraPhaseCount(route,phases));
+            if(usedAuto)
+                Log::get().note("flat jitter: the cycle is %u phases (auto for %ux%u -> %ux%u, was %u); the %s camera route runs %u; "
+                                "the phase and the resolver's history restart",
+                    phases,autoRenderW,autoRenderH,autoEvalW,autoEvalH,
+                    s.jitterPhases,flatCameraRouteName(route),flatCameraPhaseCount(route,phases));
+            else
+                Log::get().note("flat jitter: the cycle is %u phases (advanced.temporal_aa_jitter_phases, was %u); the %s camera route runs %u; "
+                                "the phase and the resolver's history restart",
+                    phases,s.jitterPhases,flatCameraRouteName(route),flatCameraPhaseCount(route,phases));
             if(s.engine==FlatMonoResolveMode::Xess)
                 Log::get().note("flat jitter: XeSS-SR minimum=%u configured=%u effective=%u camera=%s actual=%u",
-                    xessMinimum,configured,phases,flatCameraRouteName(route),flatCameraPhaseCount(route,phases));
+                    xessMinimum,setting.fixed,phases,flatCameraRouteName(route),flatCameraPhaseCount(route,phases));
             s.phase.resetHistory();reset();
             s.jitterPhases=phases;
         }
