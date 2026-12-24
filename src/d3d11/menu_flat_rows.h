@@ -38,9 +38,8 @@ inline constexpr FlatPageRow kFlatPageRows[] = {
     {"performance", "render_sharpness",  FlatRowRead::Allowlist},
     // MetalFX Frame Interpolation (macOS 26+, Apple Silicon M1+): off | auto | on. Live, dimmed when AA is off.
     {"performance", "frame_interpolation", FlatRowRead::Allowlist},
-    // Native resolution (DPI awareness) and render scale (re-applied on startup before Elite reads its graphics config). Restart-required.
+    // Native resolution (DPI awareness). Restart-required.
     {"performance", "native_resolution", FlatRowRead::Allowlist},
-    {"performance", "render_scale",      FlatRowRead::Allowlist},
     {"performance", "ui_quality",        FlatRowRead::Allowlist},
     // HUD Anti-Aliasing (2026-10-24), directly under UI quality: flat only. Its `menu flat_performance` token (tools\gen_settings_schema.py) is a page VR's
     // menu builds none of, so the row is on this tab and not on VR's Performance page; the generator fails the build for a `flat_performance` row not listed here.

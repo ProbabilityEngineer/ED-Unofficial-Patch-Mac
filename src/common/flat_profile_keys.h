@@ -125,9 +125,8 @@ inline bool flatProfileReadsKey(const char* key) {
         // MetalFX Frame Interpolation (metal_fx_engine.cpp): off | auto | on, live, Performance tab row, plus its auto-mode fps floor.
         std::strcmp(key, "performance.frame_interpolation") == 0 ||
         std::strcmp(key, "advanced.frame_interpolation_min_fps") == 0 ||
-        // Native resolution (DPI awareness) and render scale (native_resolution.cpp): applied on startup.
+        // Native resolution (DPI awareness, native_resolution.cpp): applied on startup.
         std::strcmp(key, "performance.native_resolution") == 0 ||
-        std::strcmp(key, "performance.render_scale") == 0 ||
         // Texture mip bias (device_hook.cpp): "auto" derives log2(SSAAMultiplier) in flat when temporal AA/upscaling is active,
         // or a numeric bias override. Unlisted, getString answered "off" here and flat upscaling always got 0 mip bias (#253).
         std::strcmp(key, "advanced.texture_lod_bias") == 0 ||
