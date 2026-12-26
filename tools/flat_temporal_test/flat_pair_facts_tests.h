@@ -97,6 +97,11 @@ inline int flatPairFactsTests() {
     expect(flatUiFamilyOf(0x8F0406C30FE7F2DCull, 0xF98A4172A82672DDull) == UiLayerFamily::kHoloGeneric &&
                flatUiFamilyOf(0x9611A454527F7FEBull, 0x17CAE5374E4920D6ull) == UiLayerFamily::kHoloGeneric,
            "...the target sphere and a radar contact are named in it");
+    expect(flatUiFamilyOf(kFlatUiTargetReticleVs, kFlatUiTargetReticlePs) == UiLayerFamily::kHoloGeneric &&
+               flatPairFactsFresh(kFlatUiTargetReticleVs, kFlatUiTargetReticlePs, true).uiMayAsk &&
+               flatUiFamilyOf(kFlatUiTargetReticleVs, 0) == UiLayerFamily::kNone &&
+               !flatPairFactsFresh(kFlatUiTargetReticleVs, 0, true).uiMayAsk,
+           "flat admits the target direction triangles (71DD8B8B / 2D037A04) by exact pair into kHoloGeneric");
     // ---- the backing's darken-only issue (2026-11-21): the layer's light times (1 - alpha), its transmittance untouched; over shapes only ----
     {
         UiBlendRt premul;

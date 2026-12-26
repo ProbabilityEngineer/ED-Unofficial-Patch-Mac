@@ -1475,6 +1475,11 @@ void testFlatLayerRules() {
         check(flatUiFamilyOf(0x65A104DD004F56B8ull, 0x912477AEF6958379ull) == UiLayerFamily::kNone &&
                   !flatUiLayerTakesFamily(flatUiFamilyOf(0x65A104DD004F56B8ull, 0x912477AEF6958379ull)),
               "flat layer: the star glare pair (kHoloContactE / 912477AE) is not named, so it stays in the scene");
+        check(flatUiFamilyOf(kFlatUiTargetReticleVs, kFlatUiTargetReticlePs) == UiLayerFamily::kHoloGeneric &&
+                  flatUiLayerTakesFamily(flatUiFamilyOf(kFlatUiTargetReticleVs, kFlatUiTargetReticlePs)) &&
+                  flatUiFamilyOf(kFlatUiTargetReticleVs, 0) == UiLayerFamily::kNone &&
+                  flatUiFamilyOf(kFlatUiTargetReticleVs, kFlatUiTargetReticlePs ^ 1) == UiLayerFamily::kNone,
+              "flat layer: the target direction triangles (kHoloWorldMarkerReticle / 2D037A04) are named kHoloGeneric by exact pair");
         static const uint64_t kRadarVs[] = {0x2A6B42C61152A2B2ull, 0x8D82BA2B60F10B95ull, 0x9611A454527F7FEBull};
         static const uint64_t kRadarPs[] = {0x76BF170A625F18E3ull, 0x9FDA9FAB05B654BDull, 0x5270C41523EAF95Aull};
         bool allTaken = true;
