@@ -65,8 +65,17 @@ constexpr uint64_t kFlatUiGlareVs = 0x65A104DD004F56B8ull;
 constexpr uint64_t kFlatUiGlarePs = 0x912477AEF6958379ull;
 inline bool flatUiGlarePair(uint64_t vs, uint64_t ps) { return vs == kFlatUiGlareVs && ps == kFlatUiGlarePs; }
 
+// THE TARGET DIRECTION TRIANGLES (flat only, 2026-12-26; census #2 #2001 of edvr_gfx_20261225_235818, n=72, ds=00wZ, additive):
+// the three 3D triangular prisms around a targeted ship (holo_families.h kHoloWorldMarkerReticle). Left in H they stayed at render
+// resolution (temporally upscaled) and picked up scene bloom while the target brackets and text beside them ran in the crisp HUD
+// layer. Admitted by exact pair into kHoloGeneric; flat_projection_recipes.h already carries its ForwardDp4 unjitter recipe.
+constexpr uint64_t kFlatUiTargetReticleVs = kHoloWorldMarkerReticle;
+constexpr uint64_t kFlatUiTargetReticlePs = 0x2D037A047171BF3Bull;
+inline bool flatUiTargetReticlePair(uint64_t vs, uint64_t ps) { return vs == kFlatUiTargetReticleVs && ps == kFlatUiTargetReticlePs; }
+
 inline UiLayerFamily flatUiFamilyOf(uint64_t vs, uint64_t ps, bool legacyGlass = false) {
     if (flatUiPanelGlassPair(vs, ps) || flatUiPanelBackingPair(vs, ps)) return UiLayerFamily::kHolo;
+    if (flatUiTargetReticlePair(vs, ps)) return UiLayerFamily::kHoloGeneric;
     if (flatUiGlarePair(vs, ps)) return UiLayerFamily::kNone;
     UiFamilyFacts f;
     f.vs = vs;
